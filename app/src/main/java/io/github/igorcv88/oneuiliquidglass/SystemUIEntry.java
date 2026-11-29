@@ -3,6 +3,7 @@ package io.github.igorcv88.oneuiliquidglass;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import io.github.igorcv88.oneuiliquidglass.clock.ClockHooks;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
 import io.github.igorcv88.oneuiliquidglass.hooks.HeadsUpHooks;
 
@@ -20,6 +21,7 @@ public final class SystemUIEntry implements IXposedHookLoadPackage {
             Probe.log("CONFIG", "enabled=" + enabled + " readable=" + readable);
             // Unreadable file: the value is fetched from ConfigProvider once SystemUI has a Context.
             new HeadsUpHooks(p.classLoader, readable ? Boolean.valueOf(enabled) : null).install();
+            ClockHooks.install(p.classLoader);
         } catch (RuntimeException | LinkageError e) { Probe.error("INSTALL_FAILED", e); }
     }
 }

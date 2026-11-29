@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import io.github.igorcv88.oneuiliquidglass.clock.ClockHooks;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
 import io.github.igorcv88.oneuiliquidglass.glass.EnergyPolicy;
 
@@ -89,6 +90,7 @@ public final class ConfigClient {
                                             () -> {
                                                 try {
                                                     onEnabled.accept(on);
+                                                    ClockHooks.onConfigChanged();
                                                     // Callback completed; not proof that a visible
                                                     // Compose/notification node has been repainted.
                                                     Probe.log("CONFIG_DISPATCH", "revision=" + published
@@ -172,6 +174,7 @@ public final class ConfigClient {
                     () -> {
                         try {
                             onEnabled.accept(on);
+                            ClockHooks.onConfigChanged();
                         } catch (RuntimeException | LinkageError e) {
                             Probe.error("ENERGY_DISPATCH_FAILED", e);
                         }

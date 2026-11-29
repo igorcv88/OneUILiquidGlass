@@ -251,6 +251,10 @@ Guardados em `glass` SharedPreferences, entregues ao SystemUI pelo `ConfigProvid
 | `surface.liveactivity.enabled` | hooks/ongoing/LiveSurfaceHooks (`allows`) | pílula e cartões de atividades ao vivo e mídia voltam ao fundo nativo | inativo (opt-in) | ativo | ativo |
 | `surface.nowbar.enabled` | hooks/ongoing/LiveSurfaceHooks (`allows`) | cartão da Now Bar e cápsula compacta de mídia voltam ao fundo nativo; mídia expandida e AOD permanecem nativos | inativo (opt-in) | ativo | ativo |
 | `surface.toast.enabled` | hooks/ongoing/LiveSurfaceHooks (`allows`) | toasts voltam ao fundo nativo | inativo (opt-in) | ativo | ativo |
+| `surface.clock.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
+| `surface.clock.adaptive.enabled` | clock/AdaptiveClock | fonte nativa na próxima criação do relógio | inativo (opt-in) | ativo | ativo |
+| `surface.clock.geometry.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
+| `surface.clock.fill.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
 
 ## Funções sem propriedade
 

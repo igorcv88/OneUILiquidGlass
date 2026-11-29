@@ -1,0 +1,469 @@
+package io.github.igorcv88.oneuiliquidglass.clock;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RuntimeShader;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Display;
+import android.view.View;
+import android.view.ViewParent;
+import android.widget.TextView;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
+import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+public final class ClockHooks {
+    private static final String TAG = "OULG_CLOCK";
+    private static final String PLUGIN_MANAGER = "com.android.systemui.facewidget.plugin.PluginFaceWidgetManager";
+    private static final String PLUGIN_INTERFACE = "com.android.systemui.plugins.Plugin";
+    private static final String PLUGIN = "com.samsung.android.app.facewidget.plugin.PluginKeyguardStatusViewImpl";
+    private static final String TRANSACTION = "oulg.clock.draw";
+    private static final Set<String> TIME_IDS = Set.of("common_hour", "common_minute", "common_colon",
+            "common_sec_colon", "common_second", "common_hourMin", "common_hourMinSec", "common_hour10th",
+            "common_hour1st", "common_minute10th", "common_minute1st", "common_stretch_hour10th",
+            "common_stretch_hour1st", "common_stretch_colon", "common_stretch_minute10th", "common_stretch_minute1st");
+    private static final Map<View, Glyph> GLYPHS = new WeakHashMap<>();
+    private static final Map<String, Long> LAST_EVENTS = new HashMap<>();
+    private static final Paint OUTLINE = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ThreadPoolExecutor DISTANCE = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(8), runnable -> new Thread(runnable, "oulg-clock-path"));
+    private static final int VISIBLE_GLYPH_LIMIT = 16;
+    private static volatile ClockBackdrop backdrop;
+    private static volatile Binding binding;
+    private static boolean installed;
+
+    static {
+        OUTLINE.setStyle(Paint.Style.STROKE);
+        OUTLINE.setStrokeWidth(1.5f);
+        OUTLINE.setColor(0xff50f7ce);
+    }
+
+    public static synchronized void install(ClassLoader systemUi) {
+        if (installed || !ClockContract.supportedDevice()) return;
+        installed = true;
+        try {
+            Class<?> manager = ClockContract.owned(systemUi, PLUGIN_MANAGER);
+            Class<?> plugin = ClockContract.owned(systemUi, PLUGIN_INTERFACE);
+            Class<?> wrapper = ClockContract.owned(systemUi, "com.android.systemui.plugins.PluginWrapper");
+            Method unwrap = ClockContract.method(wrapper, "getPlugin", Object.class);
+            Method connected = ClockContract.method(manager, "onPluginConnected", void.class,
+                    plugin, Context.class);
+            Method disconnected = ClockContract.method(manager, "onPluginDisconnected", void.class, plugin);
+            XposedBridge.hookMethod(connected, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    Context context = (Context) p.args[1];
+                    Object instance = p.args[0];
+                    if (instance == null || context == null || !ClockContract.AOD.equals(context.getPackageName())) return;
+                    ClassLoader loader = pluginLoader(instance, wrapper, unwrap);
+                    if (loader != null) bind(context, loader);
+                }
+            });
+            XposedBridge.hookMethod(disconnected, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.args[0] == null) return;
+                    Binding current = binding;
+                    if (current != null && current.loader == pluginLoader(p.args[0], wrapper, unwrap)) {
+                        current.active = false;
+                        MAIN.post(() -> {
+                            GLYPHS.values().forEach(Glyph::clearOptics);
+                            invalidateGlyphs();
+                        });
+                    }
+                }
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
+            return;
+        }
+        try {
+            backdrop = new ClockBackdrop(systemUi);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            event("CLOCK_BACKDROP_UNAVAILABLE", e.getClass().getSimpleName());
+        }
+    }
+
+    private static ClassLoader pluginLoader(Object instance, Class<?> wrapper, Method unwrap) {
+        try {
+            Object original = wrapper.isInstance(instance) ? unwrap.invoke(instance) : instance;
+            return original != null && PLUGIN.equals(original.getClass().getName())
+                    ? original.getClass().getClassLoader() : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    static boolean loaderActive(ClassLoader loader) {
+        Binding current = binding;
+        return current != null && current.active && current.loader == loader;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static synchronized void bind(Context context, ClassLoader instanceLoader) {
+        ClassLoader loader = context.getClassLoader();
+        if (loader == null || loader != instanceLoader) return;
+        if (binding != null && binding.loader == loader) {
+            binding.active = true;
+            return;
+        }
+        if (binding != null) {
+            event("CLOCK_LOADER_UNAVAILABLE", "changedLoader");
+            return;
+        }
+        try {
+            long version = context.getPackageManager().getPackageInfo(ClockContract.AOD, 0).getLongVersionCode();
+            if (version != ClockContract.AOD_VERSION) return;
+            ClockContract.owned(loader, PLUGIN);
+            binding = new Binding(loader);
+            event("CLOCK_LOADER_RESOLVED", "pluginVersion=" + version);
+        } catch (ReflectiveOperationException | PackageManager.NameNotFoundException | RuntimeException | LinkageError e) {
+            event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
+        }
+    }
+
+    static boolean enabled(String flag) {
+        return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(flag);
+    }
+
+    public static void onConfigChanged() {
+        if (!installed) return;
+        ClockBackdrop source = backdrop;
+        if (source != null) source.configurationChanged();
+        invalidateGlyphs();
+    }
+
+    static void invalidateGlyphs() {
+        boolean clearGlass = !enabled(ProductFlags.CLOCK_GLASS);
+        GLYPHS.forEach((view, state) -> {
+            if (clearGlass) state.clearOptics();
+            view.invalidate();
+        });
+    }
+
+    static synchronized void event(String name, String detail) {
+        long now = SystemClock.uptimeMillis();
+        Long last = LAST_EVENTS.get(name);
+        if (last != null && now - last < 2000) return;
+        LAST_EVENTS.put(name, now);
+        Log.i(TAG, name + " " + detail);
+    }
+
+    private static final class Binding {
+        final ClassLoader loader;
+        volatile boolean active = true;
+        final Class<?> horizontal, vertical, abs, noPadding, basic;
+        final Field dozing, dozeAmount, mediaExpanded, blur, paddingMode, rotate, translateX, translateY, stroked;
+        final Method category, noPaddingPath, basicPath;
+        final ThreadLocal<Draw> current = new ThreadLocal<>();
+
+        Binding(ClassLoader loader) throws ReflectiveOperationException {
+            this.loader = loader;
+            abs = ClockContract.owned(loader, ClockContract.ABS);
+            horizontal = ClockContract.owned(loader, ClockContract.WIDGET + "clock.DigitalHorizontalClockView");
+            vertical = ClockContract.owned(loader, ClockContract.WIDGET + "clock.DigitalVerticalClockView");
+            noPadding = ClockContract.owned(loader, ClockContract.WIDGET + "ClockNonePaddingTextView");
+            basic = ClockContract.owned(loader, ClockContract.WIDGET + "ClockTextView");
+            Class<?> parent = ClockContract.owned(loader, ClockContract.WIDGET + "NonePaddingTextView");
+            if (noPadding.getSuperclass() != parent || basic.getSuperclass() != TextView.class) {
+                throw new ClassNotFoundException("renderer lineage");
+            }
+            Class<?> type = ClockContract.owned(loader, "com.samsung.android.clockpack.plugins.Category");
+            category = ClockContract.method(abs, "getCategory", type);
+            dozing = ClockContract.field(abs, "s0", boolean.class);
+            dozeAmount = ClockContract.field(abs, "t0", float.class);
+            blur = ClockContract.field(abs, "u", Boolean.class);
+            mediaExpanded = ClockContract.field(abs, "d1", boolean.class);
+            paddingMode = ClockContract.field(parent, "o", boolean.class);
+            rotate = ClockContract.field(parent, "A", boolean.class);
+            stroked = ClockContract.field(parent, "S", boolean.class);
+            translateX = ClockContract.field(parent, "O", float.class);
+            translateY = ClockContract.field(parent, "P", float.class);
+            noPaddingPath = ClockContract.method(noPadding, "getPathForBlur", Path.class);
+            basicPath = ClockContract.method(basic, "getPathForBlur", Path.class);
+            Method draw = ClockContract.method(parent, "onDraw", void.class, Canvas.class);
+            Method glyphPass = ClockContract.method(parent, "f", void.class);
+            Method plainDraw = ClockContract.method(basic, "onDraw", void.class, Canvas.class);
+            List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
+            try {
+                hooks.add(XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        begin(p);
+                    }
+
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        end(p);
+                    }
+                }));
+                hooks.add(XposedBridge.hookMethod(glyphPass, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        Draw session = current.get();
+                        if (session != null && session.view == p.thisObject && session.mode != 0) {
+                            prepareNativeFill(session);
+                        }
+                    }
+                }));
+                hooks.add(XposedBridge.hookMethod(plainDraw, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (!active || p.hasThrowable() || !enabled(ProductFlags.CLOCK_GEOMETRY)) return;
+                        TextView view = (TextView) p.thisObject;
+                        try {
+                            if (glyph(view) != null) tracePath(view, (Canvas) p.args[0], basicPath, false);
+                        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                            event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
+                        }
+                    }
+                }));
+            } catch (RuntimeException | LinkageError e) {
+                for (XC_MethodHook.Unhook hook : hooks) hook.unhook();
+                throw e;
+            }
+            try {
+                new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER), abs);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                event("CLOCK_PRESET_FALLBACK", "contract:" + e.getClass().getSimpleName());
+            }
+        }
+
+        private void begin(XC_MethodHook.MethodHookParam p) {
+            if (!active || p.thisObject.getClass() != noPadding || Looper.myLooper() != Looper.getMainLooper()) return;
+            boolean diagnostic = enabled(ProductFlags.CLOCK_GEOMETRY);
+            int mode = enabled(ProductFlags.CLOCK_GLASS) ? 2 : enabled(ProductFlags.CLOCK_FILL) ? 1 : 0;
+            if (!diagnostic && mode == 0) return;
+            TextView view = (TextView) p.thisObject;
+            Canvas canvas = (Canvas) p.args[0];
+            try {
+                if (!canvas.isHardwareAccelerated() || view.getPaint().getShader() != null) return;
+                Glyph glyph = glyph(view);
+                if (glyph == null) return;
+                if (!paddingMode.getBoolean(view) || stroked.getBoolean(view) || glyph.nativeBlur) mode = 0;
+                Draw draw = new Draw(view, glyph, canvas, diagnostic, mode, current.get());
+                p.setObjectExtra(TRANSACTION, draw);
+                current.set(draw);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
+            }
+        }
+
+        private Glyph glyph(TextView view) throws ReflectiveOperationException {
+            if (!view.isAttachedToWindow() || !view.isShown() || view.getDisplay() == null
+                    || view.getDisplay().getState() != Display.STATE_ON || view.getDisplay().getDisplayId() != 0) return null;
+            View owner = null;
+            for (ViewParent parent = view.getParent(); parent instanceof View ancestor; parent = ancestor.getParent()) {
+                if (ancestor.getAlpha() != 1f) return null;
+                if (owner != null || !abs.isInstance(ancestor)) continue;
+                if (ancestor.getClass() != horizontal && ancestor.getClass() != vertical) return null;
+                if (dozing.getBoolean(ancestor) || dozeAmount.getFloat(ancestor) != 0f
+                        || mediaExpanded.getBoolean(ancestor)) return null;
+                Object role = category.invoke(ancestor);
+                if (!(role instanceof Enum<?>) || !"LOCK_SCREEN".equals(((Enum<?>) role).name())) return null;
+                owner = ancestor;
+            }
+            if (owner == null || view.getAlpha() != 1f) return null;
+            Glyph state = GLYPHS.get(view);
+            if (state == null) {
+                KeyguardManager lock = view.getContext().getSystemService(KeyguardManager.class);
+                if (lock == null || GLYPHS.size() >= VISIBLE_GLYPH_LIMIT) return null;
+                String id = view.getResources().getResourceEntryName(view.getId());
+                if (!TIME_IDS.contains(id)) return null;
+                state = new Glyph(lock);
+                GLYPHS.put(view, state);
+                view.addOnAttachStateChangeListener(DETACH);
+                event("CLOCK_OWNER_ATTACH", "family=" + owner.getClass().getSimpleName() + " slot=" + id);
+            }
+            if (!state.lock.isKeyguardLocked()) return null;
+            state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
+            return state;
+        }
+
+        private void prepareNativeFill(Draw draw) {
+            TextView view = draw.view;
+            Paint paint = view.getPaint();
+            if (paint.getShader() != null || paint.getAlpha() != 255
+                    || paint.getStyle() != Paint.Style.FILL || paint.getColorFilter() != null) return;
+            try {
+                if (draw.mode == 1) {
+                    draw.apply(new android.graphics.LinearGradient(0, -view.getTextSize(), 0, 0,
+                            0xff5ce8df, 0xff96bcfa, Shader.TileMode.CLAMP));
+                    return;
+                }
+                ClockBackdrop source = backdrop;
+                ClockBackdrop.Frame frame = source == null ? null : source.forView(view);
+                if (frame == null) {
+                    draw.glyph.shader = null;
+                    draw.glyph.frame = null;
+                    event("CLOCK_FALLBACK_NATIVE", "wallpaper");
+                    return;
+                }
+                Glyph glyph = draw.glyph;
+                Shape key = new Shape(view.getText().toString(), paint.getTypeface(), paint.getTextSize(),
+                        paint.getTextScaleX(), paint.getTextSkewX(), paint.getFlags(),
+                        paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
+                        view.getFontFeatureSettings(), view.getLetterSpacing());
+                if (key.text().isEmpty() || key.text().length() > 16) return;
+                if (!key.equals(glyph.shape)) requestGeometry(view, glyph, key, paint);
+                if (glyph.geometry == null) return;
+                if (glyph.shader == null || glyph.frame != frame) {
+                    glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height());
+                    glyph.frame = frame;
+                }
+                Matrix transform = glyph.matrix;
+                transform.reset();
+                view.transformMatrixToGlobal(transform);
+                if (rotate.getBoolean(view)) {
+                    transform.preTranslate(view.getWidth(), 0);
+                    transform.preRotate(90f);
+                }
+                transform.preTranslate(translateX.getFloat(view), translateY.getFloat(view));
+                if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) draw.apply(glyph.shader);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
+                draw.glyph.clearOptics();
+                event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
+            }
+        }
+
+        private void end(XC_MethodHook.MethodHookParam p) {
+            Object extra = p.getObjectExtra(TRANSACTION);
+            if (!(extra instanceof Draw draw)) return;
+            if (draw.previous == null) current.remove();
+            else current.set(draw.previous);
+            if (draw.paint != null) {
+                draw.paint.setShader(null);
+                if (!p.hasThrowable()) event("CLOCK_DRAW_COMMIT", draw.mode == 2 ? "glass" : "debugFill");
+            }
+            if (draw.diagnostic && !p.hasThrowable()) {
+                try {
+                    tracePath(draw.view, draw.canvas, noPaddingPath, rotate.getBoolean(draw.view));
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
+                }
+            }
+        }
+
+        private void tracePath(TextView view, Canvas canvas, Method path, boolean rotated)
+                throws ReflectiveOperationException {
+            Path nativePath = (Path) path.invoke(view);
+            if (nativePath == null || nativePath.isEmpty()) return;
+            int save = canvas.save();
+            try {
+                if (rotated) {
+                    canvas.translate(view.getWidth(), 0);
+                    canvas.rotate(90f);
+                }
+                canvas.drawPath(nativePath, OUTLINE);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+            event("CLOCK_GLYPH_PATH_READY", "overlay=true");
+        }
+    }
+
+    private static void requestGeometry(View view, Glyph glyph, Shape key, Paint paint) {
+        glyph.clearOptics();
+        glyph.shape = key;
+        Path path = new Path();
+        paint.getTextPath(key.text(), 0, key.text().length(), 0f, 0f, path);
+        if (path.isEmpty()) return;
+        WeakReference<View> reference = new WeakReference<>(view);
+        DISTANCE.execute(() -> {
+            GlyphGlass.Geometry result;
+            try {
+                result = GlyphGlass.rasterize(path);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                event("CLOCK_FALLBACK_NATIVE", "distanceBudget");
+                return;
+            }
+            if (result == null) return;
+            MAIN.post(() -> {
+                View active = reference.get();
+                if (active == null || GLYPHS.get(active) != glyph || glyph.shape != key) return;
+                glyph.geometry = result;
+                active.invalidate();
+            });
+        });
+    }
+
+    private record Shape(String text, Typeface typeface, float size, float scale, float skew,
+            int flags, Paint.Align align, android.os.LocaleList locales, boolean elegant,
+            String features, float spacing) {}
+
+    private static final class Draw {
+        final TextView view;
+        final Glyph glyph;
+        final Canvas canvas;
+        final Draw previous;
+        final boolean diagnostic;
+        final int mode;
+        Paint paint;
+
+        Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, Draw previous) {
+            this.view = view;
+            this.glyph = glyph;
+            this.canvas = canvas;
+            this.diagnostic = diagnostic;
+            this.mode = mode;
+            this.previous = previous;
+        }
+
+        void apply(Shader shader) {
+            Paint p = view.getPaint();
+            p.setShader(shader);
+            paint = p;
+        }
+    }
+
+    private static final class Glyph {
+        final KeyguardManager lock;
+        final Matrix matrix = new Matrix();
+        final float[] matrixValues = new float[9];
+        boolean nativeBlur;
+        Shape shape;
+        GlyphGlass.Geometry geometry;
+        RuntimeShader shader;
+        ClockBackdrop.Frame frame;
+
+        Glyph(KeyguardManager lock) { this.lock = lock; }
+
+        void clearOptics() {
+            shape = null;
+            geometry = null;
+            shader = null;
+            frame = null;
+        }
+    }
+
+    private static final View.OnAttachStateChangeListener DETACH = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View v) {}
+
+        @Override public void onViewDetachedFromWindow(View v) {
+            GLYPHS.remove(v);
+            v.removeOnAttachStateChangeListener(this);
+            event("CLOCK_OWNER_RELEASED", "detached");
+        }
+    };
+
+    private ClockHooks() {}
+}

@@ -13,8 +13,13 @@ public final class ProductFlags {
     public static final String LIVE_ACTIVITY = "surface.liveactivity.enabled";
     public static final String NOW_BAR = "surface.nowbar.enabled";
     public static final String TOAST = "surface.toast.enabled";
+    public static final String CLOCK_GLASS = "surface.clock.enabled";
+    public static final String CLOCK_ADAPTIVE = "surface.clock.adaptive.enabled";
+    public static final String CLOCK_GEOMETRY = "surface.clock.geometry.enabled";
+    public static final String CLOCK_FILL = "surface.clock.fill.enabled";
     public static final List<String> OPT_IN =
-            Collections.unmodifiableList(Arrays.asList(QUICK_SETTINGS, LIVE_ACTIVITY, NOW_BAR, TOAST));
+            Collections.unmodifiableList(Arrays.asList(QUICK_SETTINGS, LIVE_ACTIVITY, NOW_BAR, TOAST,
+                    CLOCK_GLASS, CLOCK_ADAPTIVE, CLOCK_GEOMETRY, CLOCK_FILL));
     public static final List<String> SURFACES =
             Collections.unmodifiableList(Arrays.asList("headsup", "keyguard", "shade"));
     public static final List<String> FEATURES =

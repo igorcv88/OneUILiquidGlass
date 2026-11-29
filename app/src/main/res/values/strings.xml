@@ -535,4 +535,12 @@
     <string name="details_title">Details</string>
     <string name="restore_group_nothing">Nothing to restore in this group</string>
     <string name="search_path_main">Main</string>
+    <string name="home_clock_glass">Native Clock Glass (preview)</string>
+    <string name="home_clock_glass_desc">Glass for eligible digits on a static lock wallpaper</string>
+    <string name="home_clock_adaptive">Rounded Adaptive Clock (preview)</string>
+    <string name="home_clock_adaptive_desc">Uses the native stretch and height controls. Recreate the clock after changing this option.</string>
+    <string name="home_clock_geometry">Clock outline diagnostic</string>
+    <string name="home_clock_geometry_desc">Draws a trace over the native time glyphs</string>
+    <string name="home_clock_fill">Clock fill diagnostic</string>
+    <string name="home_clock_fill_desc">Colors the native glyph fill when clock glass is off</string>
 </resources>
