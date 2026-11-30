@@ -369,16 +369,19 @@ public final class ClockHooks {
                         boolean nativePath = stroked.getBoolean(draw.view);
                         if (path != nativePath || (path ? p.args[0] != nativeOutline.get(draw.view)
                                 : (float) p.args[1] != 0f || (float) p.args[2] != 0f)) return;
+                        draw.primitive = path ? "path" : "text";
                         draw.reached = true;
-                        draw.log("CLOCK_PREPARE_HOOK_REACHED", path ? "primitive=path" : "primitive=text");
+                        draw.log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + draw.primitive);
                         Shader shader = prepareNativeFill(draw, paint, path ? (Path) p.args[0] : null);
                         if (shader == null) return;
                         p.args[paintIndex] = GlyphFill.withShader(paint, shader);
                         p.setObjectExtra(TRANSACTION, draw);
+                        draw.outcome("shader");
                         draw.log("CLOCK_SHADER_APPLIED", "mode=" + draw.mode);
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
                         draw.glyph.clearOptics();
                         draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;
+                        draw.outcome(e.getClass().getSimpleName());
                         draw.log("CLOCK_DRAW_REJECTED", "reason=" + e.getClass().getSimpleName());
                     }
                 }
@@ -426,6 +429,7 @@ public final class ClockHooks {
         private Shader prepareNativeFill(Draw draw, Paint paint, Path outline) throws ReflectiveOperationException {
             String rejection = GlyphFill.paintRejection(paint, outline != null);
             if (rejection != null) {
+                draw.outcome(rejection);
                 draw.log("CLOCK_PAINT_REJECTED", "reason=" + rejection);
                 return null;
             }
@@ -440,6 +444,7 @@ public final class ClockHooks {
             if (frame == null) {
                 glyph.shader = null;
                 glyph.frame = null;
+                draw.outcome("wallpaper");
                 draw.log("CLOCK_DRAW_REJECTED", "reason=wallpaper");
                 return null;
             }
@@ -452,6 +457,7 @@ public final class ClockHooks {
                 requestGeometry(view, glyph, key, paint, outline);
             }
             if (glyph.geometry == null) {
+                draw.outcome("distancePending");
                 draw.log("CLOCK_DRAW_REJECTED", "reason=distancePending");
                 return null;
             }
@@ -468,6 +474,7 @@ public final class ClockHooks {
             }
             transform.preTranslate(translateX.getFloat(view), translateY.getFloat(view));
             if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) return glyph.shader;
+            draw.outcome("transform");
             draw.log("CLOCK_DRAW_REJECTED", "reason=transform");
             return null;
         }
@@ -478,6 +485,7 @@ public final class ClockHooks {
             if (draw.previous == null) current.remove();
             else current.set(draw.previous);
             if (draw.mode != 0 && !draw.reached) {
+                draw.outcome("recordingPrimitiveNotReached");
                 draw.log("CLOCK_DRAW_REJECTED", "reason=recordingPrimitiveNotReached");
             }
             if (draw.diagnostic && !p.hasThrowable()) {
@@ -545,8 +553,9 @@ public final class ClockHooks {
         final long started = SystemClock.elapsedRealtimeNanos();
         final boolean diagnostic;
         final int mode;
-        final long traceId;
+        long traceId;
         boolean reached;
+        String primitive;
 
         Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, Draw previous, boolean tracing) {
             this.view = view;
@@ -556,6 +565,17 @@ public final class ClockHooks {
             this.mode = mode;
             this.previous = previous;
             traceId = tracing ? nextTraceId() : 0;
+        }
+
+        void outcome(String outcome) {
+            if (outcome.equals(glyph.lastOutcome)) return;
+            glyph.lastOutcome = outcome;
+            if (traceId != 0) return;
+            traceId = nextTraceId();
+            glyph.tracedAt = SystemClock.uptimeMillis();
+            log("CLOCK_MODE_REQUESTED", "mode=" + mode);
+            log("CLOCK_DRAW_ADMITTED", "mode=" + mode);
+            if (reached) log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + primitive);
         }
 
         void log(String event, String details) {
@@ -570,6 +590,7 @@ public final class ClockHooks {
         long tracedAt;
         int lastMode;
         String lastRejection;
+        String lastOutcome;
         final Matrix matrix = new Matrix();
         final float[] matrixValues = new float[9];
         boolean nativeBlur;

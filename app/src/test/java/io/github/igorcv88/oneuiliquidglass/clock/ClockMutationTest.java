@@ -7,6 +7,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -61,4 +62,36 @@ public class ClockMutationTest {
         assertEquals("fontPath", AdaptiveClock.rejection(801, "imported", null));
         assertEquals("fontHeights", AdaptiveClock.rejection(801, "", List.of(Float.NaN)));
     }
+    @Test public void nativeFontPayloadIsReversibleAndVisiblePaintAttestsThePreset() throws Exception {
+        List<Float> heights = new ArrayList<>(List.of(1f, 1.6f, 1.1f, 1.2f));
+        FontDataFixture original = new FontDataFixture(805, "", 500, -1, heights);
+        AdaptiveClock.FontState state = new AdaptiveClock.FontState();
+        state.remember(original);
+        FontDataFixture preset = (FontDataFixture) AdaptiveClock.roundedData(
+                FontDataFixture.class.getDeclaredConstructor(int.class, String.class,
+                        Integer.class, Integer.class, List.class), 802, heights);
+        assertEquals(802, preset.type());
+        assertEquals(Integer.valueOf(650), preset.weight());
+        assertEquals(heights, preset.heights());
+        assertNotSame(heights, preset.heights());
+
+        Paint paint = new Paint();
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, original.weight(), false));
+        Typeface originalTypeface = paint.getTypeface();
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, preset.weight(), false));
+        assertNotEquals(originalTypeface, paint.getTypeface());
+        assertNull(AdaptiveClock.renderRejection(preset.type(), 802, "'wght' 650, 'HEGT' 200",
+                true, paint.getTypeface() != null));
+        assertEquals("renderTypeface", AdaptiveClock.renderRejection(preset.type(), 802,
+                "'wght' 650", false, paint.getTypeface() != null));
+
+        FontDataFixture restored = (FontDataFixture) state.nativeData;
+        assertSame(original, restored);
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, restored.weight(), false));
+        assertEquals(originalTypeface, paint.getTypeface());
+        assertEquals(List.of(1f, 1.6f, 1.1f, 1.2f), restored.heights());
+    }
+
+    public record FontDataFixture(int type, String path, Integer weight, Integer roundedCorners,
+            List<Float> heights) {}
 }

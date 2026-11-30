@@ -24,6 +24,7 @@ final class AdaptiveClock {
     private final ClassLoader loader;
     private final Class<?> horizontal, vertical;
     private final Method setFont, getType, getPath, getHeights, admitted, clockType, category;
+    private final Method create, prepare, measure;
     private final Constructor<?> fontData;
     private final Field currentData, slotType, slotAxes, variable;
     private boolean lastEnabled;
@@ -49,9 +50,9 @@ final class AdaptiveClock {
         slotType = ClockContract.field(digit, "b0", int.class);
         slotAxes = ClockContract.field(digit, "d0", String.class);
         variable = ClockContract.field(digit.getSuperclass(), "G", boolean.class);
-        Method create = ClockContract.method(provider, "getClockView", clock, int.class);
-        Method prepare = ClockContract.method(provider, "getClockView", clock, int.class, boolean.class);
-        Method measure = ClockContract.method(provider, "measureClockSize", pair, int.class);
+        create = ClockContract.method(provider, "getClockView", clock, int.class);
+        prepare = ClockContract.method(provider, "getClockView", clock, int.class, boolean.class);
+        measure = ClockContract.method(provider, "measureClockSize", pair, int.class);
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         try {
             hooks.add(XposedBridge.hookMethod(create, scope("visible")));
@@ -132,9 +133,7 @@ final class AdaptiveClock {
             FontState state;
             synchronized (owners) {
                 state = owners.computeIfAbsent(view, ignored -> new FontState());
-                state.nativeData = input;
-                state.applied = null;
-                state.seenSlots.clear();
+                state.remember(input);
             }
             if (!active()) return;
             Scope scope = providerScope.get();
@@ -159,8 +158,7 @@ final class AdaptiveClock {
                 ClockHooks.trace("CLOCK_PRESET_REJECTED", context, "reason=" + rejection);
                 return;
             }
-            p.args[0] = fontData.newInstance(rounded, "", WEIGHT, -1,
-                    heights == null ? null : new ArrayList<>((List<?>) heights));
+            p.args[0] = roundedData(fontData, rounded, (List<?>) heights);
             p.setObjectExtra(TX, new FontRequest(id, rounded, input, context));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=" + e.getClass().getSimpleName());
@@ -176,6 +174,9 @@ final class AdaptiveClock {
         primed = true;
         // The body is large, but a compiled caller can still bypass the hook's method entry.
         ClockHooks.deoptimize(setFont);
+        ClockHooks.deoptimize(create);
+        ClockHooks.deoptimize(prepare);
+        ClockHooks.deoptimize(measure);
     }
 
     void configurationChanged() {
@@ -210,9 +211,11 @@ final class AdaptiveClock {
             if (state == null || state.applied == null || state.seenSlots.contains(slot.getId())) return;
             try {
                 String axes = (String) slotAxes.get(slot);
-                if (slotType.getInt(slot) != state.applied.rounded || axes == null || !axes.contains("wght")
-                        || !axes.contains(Integer.toString(WEIGHT)) || !variable.getBoolean(slot)
-                        || slot.getPaint().getTypeface() == null) {
+                String rejection = renderRejection(slotType.getInt(slot), state.applied.rounded, axes,
+                        variable.getBoolean(slot), slot.getPaint().getTypeface() != null);
+                if (rejection != null) {
+                    if (state.rejectedSlots.add(slot.getId())) ClockHooks.trace("CLOCK_PRESET_REJECTED",
+                            slotContext + " fontTx=" + state.applied.id, "reason=" + rejection);
                     return;
                 }
                 state.seenSlots.add(slot.getId());
@@ -222,6 +225,21 @@ final class AdaptiveClock {
                 ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=renderInspection");
             }
         }
+    }
+
+    static String renderRejection(int slotType, int wanted, String axes, boolean variable,
+            boolean hasTypeface) {
+        if (slotType != wanted) return "renderFontType";
+        if (axes == null || !axes.contains("wght") || !axes.contains(Integer.toString(WEIGHT))) {
+            return "renderWeight";
+        }
+        return !variable || !hasTypeface ? "renderTypeface" : null;
+    }
+
+    static Object roundedData(Constructor<?> constructor, int rounded, List<?> heights)
+            throws ReflectiveOperationException {
+        return constructor.newInstance(rounded, "", WEIGHT, -1,
+                heights == null ? null : new ArrayList<>(heights));
     }
 
     static int roundedType(int selected) {
@@ -255,10 +273,18 @@ final class AdaptiveClock {
         ClockHooks.trace(event, r.context, message);
     }
 
-    private static final class FontState {
+    static final class FontState {
         Object nativeData;
         FontRequest applied;
         final Set<Integer> seenSlots = new HashSet<>();
+        final Set<Integer> rejectedSlots = new HashSet<>();
+
+        void remember(Object data) {
+            nativeData = data;
+            applied = null;
+            seenSlots.clear();
+            rejectedSlots.clear();
+        }
     }
 
     private record FontRequest(long id, int rounded, Object original, String context) {}
