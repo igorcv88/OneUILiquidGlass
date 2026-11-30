@@ -543,4 +543,24 @@
     <string name="home_clock_geometry_desc">Draws a trace over the native time glyphs</string>
     <string name="home_clock_fill">Clock fill diagnostic</string>
     <string name="home_clock_fill_desc">Colors the native glyph fill when clock glass is off</string>
+    <string name="clock_title">Clock</string>
+    <string name="clock_style">Style</string>
+    <string name="clock_style_samsung">Samsung</string>
+    <string name="clock_style_apple">Apple style</string>
+    <string name="clock_style_note">Samsung keeps the native figures and stretch. Apple style draws the OULG Adaptive Clock figures with the same native stretch; manual expansion stays in the Samsung lock screen editor.</string>
+    <string name="clock_style_apple_on">Apple-style clock on</string>
+    <string name="clock_style_samsung_on">Samsung clock restored</string>
+    <string name="clock_depth">Depth effect</string>
+    <string name="clock_depth_unavailable">Not available yet: feasibility audit in progress</string>
+    <string name="clock_glass">Liquid Glass</string>
+    <string name="clock_glass_on">Clock glass on</string>
+    <string name="clock_glass_off">Clock glass off</string>
+    <string name="clock_glass_refraction">Refraction</string>
+    <string name="clock_glass_blur">Blur</string>
+    <string name="clock_glass_light">Lighting</string>
+    <string name="clock_advanced">Advanced</string>
+    <string name="clock_advanced_desc">Diagnostics</string>
+    <string name="clock_summary">%1$s · %2$s</string>
+    <string name="clock_glass_on_short">glass on</string>
+    <string name="clock_glass_off_short">glass off</string>
 </resources>

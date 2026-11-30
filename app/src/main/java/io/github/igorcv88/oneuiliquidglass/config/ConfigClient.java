@@ -68,6 +68,10 @@ public final class ConfigClient {
                                     else if (ProductFlags.known(key)
                                             && (value.equals("1") || value.equals("0")))
                                         next.put(key, value);
+                                    else if (ClockSettings.known(key)) {
+                                        try { next.put(key, ClockSettings.validate(key, value)); }
+                                        catch (IllegalArgumentException ignored) { }
+                                    }
                                     else if (key.equals("enabled")
                                             || key.equals("schemaVersion")
                                             || key.equals("generation")) next.put(key, value);

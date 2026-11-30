@@ -285,6 +285,8 @@ final class ClockBackdrop {
     }
 
     void configurationChanged() {
+        backdrop.setBlur(io.github.igorcv88.oneuiliquidglass.config.ClockSettings.factor(
+                ConfigClient.override(io.github.igorcv88.oneuiliquidglass.config.ClockSettings.BLUR)));
         backdrop.setEnabled(glassEnabled());
         if (glassEnabled()) backdrop.request();
     }

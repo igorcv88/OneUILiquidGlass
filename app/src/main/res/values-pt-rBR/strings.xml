@@ -543,4 +543,24 @@
     <string name="home_clock_geometry_desc">Traça o contorno dos dígitos nativos</string>
     <string name="home_clock_fill">Diagnóstico do preenchimento do relógio</string>
     <string name="home_clock_fill_desc">Colore o preenchimento nativo quando o vidro do relógio está desligado</string>
+    <string name="clock_title">Clock</string>
+    <string name="clock_style">Estilo</string>
+    <string name="clock_style_samsung">Samsung</string>
+    <string name="clock_style_apple">Estilo Apple</string>
+    <string name="clock_style_note">Samsung mantém os números e o esticamento nativos. Estilo Apple desenha os números OULG Adaptive Clock com o mesmo esticamento nativo; a expansão manual continua no editor da tela de bloqueio Samsung.</string>
+    <string name="clock_style_apple_on">Relógio estilo Apple ligado</string>
+    <string name="clock_style_samsung_on">Relógio Samsung restaurado</string>
+    <string name="clock_depth">Efeito de profundidade</string>
+    <string name="clock_depth_unavailable">Ainda não disponível: auditoria de viabilidade em andamento</string>
+    <string name="clock_glass">Liquid Glass</string>
+    <string name="clock_glass_on">Vidro do relógio ligado</string>
+    <string name="clock_glass_off">Vidro do relógio desligado</string>
+    <string name="clock_glass_refraction">Refração</string>
+    <string name="clock_glass_blur">Desfoque</string>
+    <string name="clock_glass_light">Iluminação</string>
+    <string name="clock_advanced">Avançado</string>
+    <string name="clock_advanced_desc">Diagnóstico</string>
+    <string name="clock_summary">%1$s · %2$s</string>
+    <string name="clock_glass_on_short">vidro ligado</string>
+    <string name="clock_glass_off_short">vidro desligado</string>
 </resources>

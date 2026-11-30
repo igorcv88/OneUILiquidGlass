@@ -322,6 +322,17 @@ public final class AppModel {
         notifyChanged();
     }
 
+    /** Clock glass level in percent (ClockSettings); refuses invalid values. */
+    public boolean clockLevel(String key, int percent) {
+        try {
+            repo.clockLevel(key, Integer.toString(percent));
+            notifyChanged();
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     public void master(boolean on) {
         repo.flag(Config.KEY_ENABLED, on);
         notifyChanged();

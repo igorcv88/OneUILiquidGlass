@@ -21,6 +21,7 @@ import android.view.ViewParent;
 import android.widget.TextView;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
+import io.github.igorcv88.oneuiliquidglass.config.ClockSettings;
 import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
 import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
 import java.lang.ref.WeakReference;
@@ -501,9 +502,13 @@ public final class ClockHooks {
                 draw.log("CLOCK_DRAW_REJECTED", "reason=distancePending");
                 return null;
             }
-            if (glyph.shader == null || glyph.frame != frame) {
-                glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height());
+            float gain = GlyphGlass.REFRACTION_GAIN * ClockSettings.factor(ConfigClient.override(ClockSettings.REFRACTION));
+            float lit = ClockSettings.factor(ConfigClient.override(ClockSettings.LIGHT));
+            if (glyph.shader == null || glyph.frame != frame || glyph.gain != gain || glyph.lit != lit) {
+                glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height(), gain, lit);
                 glyph.frame = frame;
+                glyph.gain = gain;
+                glyph.lit = lit;
             }
             Matrix transform = glyph.matrix;
             transform.reset();
@@ -643,6 +648,7 @@ public final class ClockHooks {
         GlyphGlass.Geometry geometry;
         RuntimeShader shader;
         LockBackdropSource.Frame frame;
+        float gain, lit;
 
         Glyph(KeyguardManager lock, View owner, String slot) {
             this.lock = lock;
