@@ -1,0 +1,16 @@
+# DZIF re-test after the first physical session
+
+The attached first run has 22 path events, 7 owner attachments, 4 detachments and 2 loader resolutions. T07 brackets a restart and a reattachment, with no commit or preset events. The old callbacks did not record whether the draw mode, Paint, empty virtual callback or provider scope rejected a run. The native APK and framework bodies confirm an empty `NonePaddingTextView.f()`, exact text/path recorder methods and the shared native font setter used by visible/offscreen creation. The new recorder hook only replaces the Paint argument of the verified call inside an active clock draw and leaves the native Paint intact. Native Samsung paint shaders retain their existing passes. Animated clock families remain native.
+
+Use the new signed PR artifact and existing SystemUI scope. Start with all four clock flags off. Keep [Termux collection](physical-validation.md#collect-metadata-in-termux) in one session and use these markers in the second session.
+
+| ID | Action | Expected evidence |
+| --- | --- | --- |
+| T07 | Turn on fill diagnostic only. Lock/unlock and inspect a static horizontal clock, a stock stretch clock and a vertical clock. Turn fill off. | Colored digits without a second pass. Same owner/slot/tx through `CLOCK_MODE_REQUESTED`, `CLOCK_DRAW_ADMITTED`, `CLOCK_PREPARE_HOOK_REACHED`, `CLOCK_SHADER_APPLIED`, `CLOCK_DRAW_COMMIT`. Turning it off restores the original colors. |
+| T08 | Turn off diagnostic fill and turn on Native Clock Glass. Use a static, lock-only photo with stripes or a checkerboard and a native clock color without Samsung Blur. If the engine has not redrawn after enabling the flag, reload the lockscreen wallpaper or restart SystemUI using the existing procedure. | Mode 2 commits only with a qualified wallpaper frame. Compare position, holes and blur on the outer edge versus the interior. Change to a live wallpaper, then back to verify native fallback and fresh alignment. |
+| T15 | Turn on Rounded Adaptive Clock separately, with a standard or stock stretch font selected. Test horizontal and vertical, including unequal stretch heights. | `CLOCK_FONT_DATA_INTERCEPTED stage=nativeSetter`, `CLOCK_PRESET_SELECTED`, then `CLOCK_PRESET_RENDER_APPLIED` for visible slots. The latter requires the OEM slot type, the requested weight and a real variable Typeface on the draw Paint. Check typographic change and native geometry by sight. |
+| T16 | Turn the preset off. Lock/unlock and compare with the original style. | `CLOCK_PRESET_RESTORED` and the original native font and stretch ratios. The Samsung picker retains its original selection. |
+
+A rejected fill logs a reason under the same draw ID, including `textLayout`, `nativeShader`, `nativeBlur`, `wallpaper` or `recordingPrimitiveNotReached`. The direct diagnostic deliberately accepts OEM blur when the native Paint remains eligible. For optics, the Samsung blur host keeps ownership whenever enabled. Preset rejection reports the font type, custom path presence, ratios or OEM stretch gate without dumping the path, the ratios or the actual text.
+
+The final Apple-inspired font and animated styles are outside this retest. Physical glass appearance and startup behavior remain pending. The PR stays in draft.

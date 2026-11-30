@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RecordingCanvas;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -23,6 +24,7 @@ import de.robv.android.xposed.XposedBridge;
 import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
 import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicLong;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
@@ -41,6 +43,7 @@ public final class ClockHooks {
     private static final String PLUGIN_MANAGER = "com.android.systemui.facewidget.plugin.PluginFaceWidgetManager";
     private static final String PLUGIN_INTERFACE = "com.android.systemui.plugins.Plugin";
     private static final String PLUGIN = "com.samsung.android.app.facewidget.plugin.PluginKeyguardStatusViewImpl";
+    private static final AtomicLong TRACE_IDS = new AtomicLong();
     private static final String TRANSACTION = "oulg.clock.draw";
     private static final Set<String> TIME_IDS = Set.of("common_hour", "common_minute", "common_colon",
             "common_sec_colon", "common_second", "common_hourMin", "common_hourMinSec", "common_hour10th",
@@ -162,7 +165,10 @@ public final class ClockHooks {
     public static void onConfigChanged() {
         if (!installed) return;
         Binding current = binding;
-        if (current != null) current.prime();
+        if (current != null) {
+            current.prime();
+            if (current.adaptive != null) current.adaptive.configurationChanged();
+        }
         ClockBackdrop source = backdrop;
         if (source != null) source.configurationChanged();
         invalidateGlyphs();
@@ -186,15 +192,24 @@ public final class ClockHooks {
         Log.i(TAG, name + " " + detail);
     }
 
+    static long nextTraceId() { return TRACE_IDS.incrementAndGet(); }
+
+    static void trace(String event, String context, String details) {
+        Log.i(TAG, event + " " + context + " " + details);
+    }
+
     private static final class Binding {
         final ClassLoader loader;
         volatile boolean active = true;
         final Class<?> horizontal, vertical, abs, noPadding, basic;
-        final Field dozing, dozeAmount, mediaExpanded, blur, paddingMode, rotate, translateX, translateY, stroked;
+        final Field dozing, dozeAmount, mediaExpanded, blur, paddingMode, rotate, translateX, translateY, stroked,
+                nativeOutline;
         final Method category, noPaddingPath, basicPath, parentDraw, glyphDraw;
         final AdaptiveClock adaptive;
+        final boolean recordingHooks;
         private boolean prepared;
         final ThreadLocal<Draw> current = new ThreadLocal<>();
+        final ThreadLocal<Object> nativeShaderOwner = new ThreadLocal<>();
 
         Binding(ClassLoader loader) throws ReflectiveOperationException {
             this.loader = loader;
@@ -216,13 +231,13 @@ public final class ClockHooks {
             paddingMode = ClockContract.field(parent, "o", boolean.class);
             rotate = ClockContract.field(parent, "A", boolean.class);
             stroked = ClockContract.field(parent, "S", boolean.class);
+            nativeOutline = ClockContract.field(parent, "U", Path.class);
             translateX = ClockContract.field(parent, "O", float.class);
             translateY = ClockContract.field(parent, "P", float.class);
             noPaddingPath = ClockContract.method(noPadding, "getPathForBlur", Path.class);
             basicPath = ClockContract.method(basic, "getPathForBlur", Path.class);
             parentDraw = ClockContract.method(parent, "onDraw", void.class, Canvas.class);
             glyphDraw = ClockContract.method(noPadding, "onDraw", void.class, Canvas.class);
-            Method glyphPass = ClockContract.method(parent, "f", void.class);
             Method plainDraw = ClockContract.method(basic, "onDraw", void.class, Canvas.class);
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
             try {
@@ -235,12 +250,21 @@ public final class ClockHooks {
                         end(p);
                     }
                 }));
-                hooks.add(XposedBridge.hookMethod(glyphPass, new XC_MethodHook() {
+                hooks.add(XposedBridge.hookMethod(glyphDraw, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        if (!enabled(ProductFlags.CLOCK_GLASS) && !enabled(ProductFlags.CLOCK_FILL)) return;
+                        p.setObjectExtra("oulg.clock.nativeShaderTracked", Boolean.TRUE);
+                        p.setObjectExtra("oulg.clock.nativeShaderPrevious", nativeShaderOwner.get());
+                        TextView view = (TextView) p.thisObject;
+                        if (view.getPaint().getShader() == null) nativeShaderOwner.remove();
+                        else nativeShaderOwner.set(view);
+                    }
+
                     @Override protected void afterHookedMethod(MethodHookParam p) {
-                        Draw session = current.get();
-                        if (session != null && session.view == p.thisObject && session.mode != 0) {
-                            prepareNativeFill(session);
-                        }
+                        if (p.getObjectExtra("oulg.clock.nativeShaderTracked") == null) return;
+                        Object previous = p.getObjectExtra("oulg.clock.nativeShaderPrevious");
+                        if (previous == null) nativeShaderOwner.remove();
+                        else nativeShaderOwner.set(previous);
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(plainDraw, new XC_MethodHook() {
@@ -258,9 +282,28 @@ public final class ClockHooks {
                 for (XC_MethodHook.Unhook hook : hooks) hook.unhook();
                 throw e;
             }
+            boolean record = false;
+            List<XC_MethodHook.Unhook> primitiveHooks = new ArrayList<>();
+            try {
+                Class<?> recorder = Class.forName("android.graphics.BaseRecordingCanvas", false, null);
+                if (RecordingCanvas.class.getSuperclass() != recorder) {
+                    throw new ClassNotFoundException("recording canvas lineage");
+                }
+                Method drawText = ClockContract.method(recorder, "drawText", void.class,
+                        String.class, float.class, float.class, Paint.class);
+                Method drawPath = ClockContract.method(recorder, "drawPath", void.class, Path.class, Paint.class);
+                primitiveHooks.add(XposedBridge.hookMethod(drawText, primitive(false)));
+                primitiveHooks.add(XposedBridge.hookMethod(drawPath, primitive(true)));
+                record = true;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                for (XC_MethodHook.Unhook hook : primitiveHooks) hook.unhook();
+                event("CLOCK_DRAW_REJECTED", "reason=recorderContract detail=" + e.getClass().getSimpleName());
+            }
+            recordingHooks = record;
             AdaptiveClock preset = null;
             try {
-                preset = new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER), abs);
+                preset = new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER),
+                        abs, horizontal, vertical, noPadding, category);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 event("CLOCK_PRESET_FALLBACK", "contract:" + e.getClass().getSimpleName());
             }
@@ -271,7 +314,7 @@ public final class ClockHooks {
             if (!prepared && (enabled(ProductFlags.CLOCK_GLASS) || enabled(ProductFlags.CLOCK_FILL)
                     || enabled(ProductFlags.CLOCK_GEOMETRY))) {
                 prepared = true;
-                // ART can inline the bridge into the child and the empty preparation into the base.
+                // Keep the audited widget-to-recorder calls observable under ART inlining.
                 deoptimize(glyphDraw);
                 deoptimize(parentDraw);
             }
@@ -282,20 +325,71 @@ public final class ClockHooks {
             if (!active || p.thisObject.getClass() != noPadding || Looper.myLooper() != Looper.getMainLooper()) return;
             boolean diagnostic = enabled(ProductFlags.CLOCK_GEOMETRY);
             int mode = enabled(ProductFlags.CLOCK_GLASS) ? 2 : enabled(ProductFlags.CLOCK_FILL) ? 1 : 0;
-            if (!diagnostic && mode == 0) return;
+            boolean preset = adaptive != null && enabled(ProductFlags.CLOCK_ADAPTIVE);
+            if (!diagnostic && mode == 0 && !preset) return;
             TextView view = (TextView) p.thisObject;
             Canvas canvas = (Canvas) p.args[0];
             try {
-                if (!canvas.isHardwareAccelerated() || view.getPaint().getShader() != null) return;
+                diagnostic &= canvas.isHardwareAccelerated() && view.getPaint().getShader() == null;
+                if (!diagnostic && mode == 0 && !preset) return;
                 Glyph glyph = glyph(view);
-                if (glyph == null) return;
-                if (!paddingMode.getBoolean(view) || stroked.getBoolean(view) || glyph.nativeBlur) mode = 0;
-                Draw draw = new Draw(view, glyph, canvas, diagnostic, mode, current.get());
+                if (glyph == null) {
+                    if (mode != 0) event("CLOCK_DRAW_REJECTED", "reason=ownerOrVisibility");
+                    return;
+                }
+                String rejection = !recordingHooks ? "recorderContract" : GlyphFill.drawRejection(mode,
+                        canvas instanceof RecordingCanvas,
+                        paddingMode.getBoolean(view), glyph.nativeBlur,
+                        nativeShaderOwner.get() == view || view.getPaint().getShader() != null);
+                Draw draw = new Draw(view, glyph, canvas, diagnostic, rejection == null ? mode : 0,
+                        current.get(), mode != 0 && glyph.shouldTrace(mode, rejection));
+                if (mode != 0) {
+                    draw.log("CLOCK_MODE_REQUESTED", "mode=" + mode);
+                    draw.log(rejection == null ? "CLOCK_DRAW_ADMITTED" : "CLOCK_DRAW_REJECTED",
+                            rejection == null ? "mode=" + mode : "reason=" + rejection);
+                }
+                if (preset) adaptive.observe(glyph.owner.get(), view, glyph.context);
+                if (!diagnostic && draw.mode == 0) return;
                 p.setObjectExtra(TRANSACTION, draw);
                 current.set(draw);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
             }
+        }
+
+        private XC_MethodHook primitive(boolean path) {
+            int paintIndex = path ? 1 : 3;
+            return new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    Draw draw = current.get();
+                    if (draw == null || draw.mode == 0 || draw.reached || p.thisObject != draw.canvas) return;
+                    Paint paint = (Paint) p.args[paintIndex];
+                    if (!GlyphFill.matches(draw.canvas, p.thisObject, draw.view.getPaint(), paint)) return;
+                    try {
+                        boolean nativePath = stroked.getBoolean(draw.view);
+                        if (path != nativePath || (path ? p.args[0] != nativeOutline.get(draw.view)
+                                : (float) p.args[1] != 0f || (float) p.args[2] != 0f)) return;
+                        draw.reached = true;
+                        draw.log("CLOCK_PREPARE_HOOK_REACHED", path ? "primitive=path" : "primitive=text");
+                        Shader shader = prepareNativeFill(draw, paint, path ? (Path) p.args[0] : null);
+                        if (shader == null) return;
+                        p.args[paintIndex] = GlyphFill.withShader(paint, shader);
+                        p.setObjectExtra(TRANSACTION, draw);
+                        draw.log("CLOCK_SHADER_APPLIED", "mode=" + draw.mode);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
+                        draw.glyph.clearOptics();
+                        draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;
+                        draw.log("CLOCK_DRAW_REJECTED", "reason=" + e.getClass().getSimpleName());
+                    }
+                }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.getObjectExtra(TRANSACTION) instanceof Draw draw && !p.hasThrowable()) {
+                        draw.log("CLOCK_DRAW_COMMIT", "mode=" + draw.mode + " drawNs="
+                                + (SystemClock.elapsedRealtimeNanos() - draw.started));
+                    }
+                }
+            };
         }
 
         private Glyph glyph(TextView view) throws ReflectiveOperationException {
@@ -319,7 +413,7 @@ public final class ClockHooks {
                 if (lock == null || GLYPHS.size() >= VISIBLE_GLYPH_LIMIT) return null;
                 String id = view.getResources().getResourceEntryName(view.getId());
                 if (!TIME_IDS.contains(id)) return null;
-                state = new Glyph(lock);
+                state = new Glyph(lock, owner, id);
                 GLYPHS.put(view, state);
                 view.addOnAttachStateChangeListener(DETACH);
                 event("CLOCK_OWNER_ATTACH", "family=" + owner.getClass().getSimpleName() + " slot=" + id);
@@ -329,53 +423,53 @@ public final class ClockHooks {
             return state;
         }
 
-        private void prepareNativeFill(Draw draw) {
-            TextView view = draw.view;
-            Paint paint = view.getPaint();
-            if (paint.getShader() != null || paint.getAlpha() != 255
-                    || paint.getStyle() != Paint.Style.FILL || paint.getColorFilter() != null) return;
-            try {
-                if (draw.mode == 1) {
-                    draw.apply(new android.graphics.LinearGradient(0, -view.getTextSize(), 0, 0,
-                            0xff5ce8df, 0xff96bcfa, Shader.TileMode.CLAMP));
-                    return;
-                }
-                ClockBackdrop source = backdrop;
-                ClockBackdrop.Frame frame = source == null ? null : source.forView(view);
-                if (frame == null) {
-                    draw.glyph.shader = null;
-                    draw.glyph.frame = null;
-                    event("CLOCK_FALLBACK_NATIVE", "wallpaper");
-                    return;
-                }
-                Glyph glyph = draw.glyph;
-                Shape key = new Shape(view.getText().toString(), paint.getTypeface(), paint.getTextSize(),
-                        paint.getTextScaleX(), paint.getTextSkewX(), paint.getFlags(),
-                        paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
-                        view.getFontFeatureSettings(), view.getLetterSpacing());
-                if (key.text().isEmpty() || key.text().length() > 16) return;
-                if (!key.equals(glyph.shape) && SystemClock.uptimeMillis() >= glyph.retryAt) {
-                    requestGeometry(view, glyph, key, paint);
-                }
-                if (glyph.geometry == null) return;
-                if (glyph.shader == null || glyph.frame != frame) {
-                    glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height());
-                    glyph.frame = frame;
-                }
-                Matrix transform = glyph.matrix;
-                transform.reset();
-                view.transformMatrixToGlobal(transform);
-                if (rotate.getBoolean(view)) {
-                    transform.preTranslate(view.getWidth(), 0);
-                    transform.preRotate(90f);
-                }
-                transform.preTranslate(translateX.getFloat(view), translateY.getFloat(view));
-                if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) draw.apply(glyph.shader);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
-                draw.glyph.clearOptics();
-                draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;
-                event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
+        private Shader prepareNativeFill(Draw draw, Paint paint, Path outline) throws ReflectiveOperationException {
+            String rejection = GlyphFill.paintRejection(paint, outline != null);
+            if (rejection != null) {
+                draw.log("CLOCK_PAINT_REJECTED", "reason=" + rejection);
+                return null;
             }
+            TextView view = draw.view;
+            if (draw.mode == 1) {
+                return new android.graphics.LinearGradient(0, -view.getTextSize(), 0, 0,
+                        0xff5ce8df, 0xff96bcfa, Shader.TileMode.CLAMP);
+            }
+            ClockBackdrop source = backdrop;
+            ClockBackdrop.Frame frame = source == null ? null : source.forView(view);
+            Glyph glyph = draw.glyph;
+            if (frame == null) {
+                glyph.shader = null;
+                glyph.frame = null;
+                draw.log("CLOCK_DRAW_REJECTED", "reason=wallpaper");
+                return null;
+            }
+            Shape key = new Shape(view.getText().toString(), paint.getTypeface(), paint.getTextSize(),
+                    paint.getTextScaleX(), paint.getTextSkewX(), paint.getFlags(),
+                    paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
+                    view.getFontFeatureSettings(), view.getLetterSpacing(), paint.getStrokeWidth(), paint.getStyle());
+            if (key.text().isEmpty() || key.text().length() > 16) return null;
+            if (!key.equals(glyph.shape) && SystemClock.uptimeMillis() >= glyph.retryAt) {
+                requestGeometry(view, glyph, key, paint, outline);
+            }
+            if (glyph.geometry == null) {
+                draw.log("CLOCK_DRAW_REJECTED", "reason=distancePending");
+                return null;
+            }
+            if (glyph.shader == null || glyph.frame != frame) {
+                glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height());
+                glyph.frame = frame;
+            }
+            Matrix transform = glyph.matrix;
+            transform.reset();
+            view.transformMatrixToGlobal(transform);
+            if (rotate.getBoolean(view)) {
+                transform.preTranslate(view.getWidth(), 0);
+                transform.preRotate(90f);
+            }
+            transform.preTranslate(translateX.getFloat(view), translateY.getFloat(view));
+            if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) return glyph.shader;
+            draw.log("CLOCK_DRAW_REJECTED", "reason=transform");
+            return null;
         }
 
         private void end(XC_MethodHook.MethodHookParam p) {
@@ -383,11 +477,8 @@ public final class ClockHooks {
             if (!(extra instanceof Draw draw)) return;
             if (draw.previous == null) current.remove();
             else current.set(draw.previous);
-            if (draw.paint != null) {
-                draw.paint.setShader(null);
-                if (!p.hasThrowable()) event("CLOCK_DRAW_COMMIT",
-                        (draw.mode == 2 ? "glass" : "debugFill") + " drawNs="
-                                + (SystemClock.elapsedRealtimeNanos() - draw.started));
+            if (draw.mode != 0 && !draw.reached) {
+                draw.log("CLOCK_DRAW_REJECTED", "reason=recordingPrimitiveNotReached");
             }
             if (draw.diagnostic && !p.hasThrowable()) {
                 try {
@@ -416,11 +507,12 @@ public final class ClockHooks {
         }
     }
 
-    private static void requestGeometry(View view, Glyph glyph, Shape key, Paint paint) {
+    private static void requestGeometry(View view, Glyph glyph, Shape key, Paint paint, Path outline) {
         glyph.clearOptics();
         glyph.shape = key;
         Path path = new Path();
-        paint.getTextPath(key.text(), 0, key.text().length(), 0f, 0f, path);
+        if (outline == null) paint.getTextPath(key.text(), 0, key.text().length(), 0f, 0f, path);
+        else if (!paint.getFillPath(outline, path)) path.set(outline);
         if (path.isEmpty()) return;
         WeakReference<View> reference = new WeakReference<>(view);
         DISTANCE.execute(() -> {
@@ -443,7 +535,7 @@ public final class ClockHooks {
 
     private record Shape(String text, Typeface typeface, float size, float scale, float skew,
             int flags, Paint.Align align, android.os.LocaleList locales, boolean elegant,
-            String features, float spacing) {}
+            String features, float spacing, float strokeWidth, Paint.Style style) {}
 
     private static final class Draw {
         final TextView view;
@@ -453,26 +545,31 @@ public final class ClockHooks {
         final long started = SystemClock.elapsedRealtimeNanos();
         final boolean diagnostic;
         final int mode;
-        Paint paint;
+        final long traceId;
+        boolean reached;
 
-        Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, Draw previous) {
+        Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, Draw previous, boolean tracing) {
             this.view = view;
             this.glyph = glyph;
             this.canvas = canvas;
             this.diagnostic = diagnostic;
             this.mode = mode;
             this.previous = previous;
+            traceId = tracing ? nextTraceId() : 0;
         }
 
-        void apply(Shader shader) {
-            Paint p = view.getPaint();
-            p.setShader(shader);
-            paint = p;
+        void log(String event, String details) {
+            if (traceId != 0) trace(event, glyph.context + " tx=" + traceId, details);
         }
     }
 
     private static final class Glyph {
         final KeyguardManager lock;
+        final WeakReference<View> owner;
+        final String context;
+        long tracedAt;
+        int lastMode;
+        String lastRejection;
         final Matrix matrix = new Matrix();
         final float[] matrixValues = new float[9];
         boolean nativeBlur;
@@ -482,7 +579,22 @@ public final class ClockHooks {
         RuntimeShader shader;
         ClockBackdrop.Frame frame;
 
-        Glyph(KeyguardManager lock) { this.lock = lock; }
+        Glyph(KeyguardManager lock, View owner, String slot) {
+            this.lock = lock;
+            this.owner = new WeakReference<>(owner);
+            context = "owner=" + Integer.toHexString(System.identityHashCode(owner)) + " family="
+                    + owner.getClass().getSimpleName() + " slot=" + slot;
+        }
+
+        boolean shouldTrace(int mode, String rejection) {
+            long now = SystemClock.uptimeMillis();
+            if (lastMode == mode && java.util.Objects.equals(lastRejection, rejection)
+                    && now - tracedAt < 3000) return false;
+            tracedAt = now;
+            lastMode = mode;
+            lastRejection = rejection;
+            return true;
+        }
 
         void clearOptics() {
             shape = null;
