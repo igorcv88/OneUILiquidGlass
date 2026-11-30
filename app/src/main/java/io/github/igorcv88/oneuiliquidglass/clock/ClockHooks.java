@@ -93,6 +93,7 @@ public final class ClockHooks {
                     if (current != null && current.loader == pluginLoader(p.args[0], wrapper, unwrap)) {
                         current.active = false;
                         MAIN.post(() -> {
+                            current.prime();
                             GLYPHS.values().forEach(Glyph::clearOptics);
                             invalidateGlyphs();
                         });
@@ -140,6 +141,7 @@ public final class ClockHooks {
         if (loader == null || loader != instanceLoader) return;
         if (binding != null && binding.loader == loader) {
             binding.active = true;
+            binding.prime();
             return;
         }
         if (binding != null) {
@@ -206,7 +208,10 @@ public final class ClockHooks {
                 nativeOutline;
         final Method category, noPaddingPath, basicPath, parentDraw, glyphDraw;
         final AdaptiveClock adaptive;
-        final boolean recordingHooks;
+        final Method recorderText, recorderPath;
+        final List<XC_MethodHook.Unhook> recorderHooks = new ArrayList<>(2);
+        volatile boolean recordingHooks;
+        private boolean recorderRequested;
         private boolean prepared;
         final ThreadLocal<Draw> current = new ThreadLocal<>();
         final ThreadLocal<Object> nativeShaderOwner = new ThreadLocal<>();
@@ -282,24 +287,20 @@ public final class ClockHooks {
                 for (XC_MethodHook.Unhook hook : hooks) hook.unhook();
                 throw e;
             }
-            boolean record = false;
-            List<XC_MethodHook.Unhook> primitiveHooks = new ArrayList<>();
+            Method text = null, path = null;
             try {
                 Class<?> recorder = Class.forName("android.graphics.BaseRecordingCanvas", false, null);
                 if (RecordingCanvas.class.getSuperclass() != recorder) {
                     throw new ClassNotFoundException("recording canvas lineage");
                 }
-                Method drawText = ClockContract.method(recorder, "drawText", void.class,
+                text = ClockContract.method(recorder, "drawText", void.class,
                         String.class, float.class, float.class, Paint.class);
-                Method drawPath = ClockContract.method(recorder, "drawPath", void.class, Path.class, Paint.class);
-                primitiveHooks.add(XposedBridge.hookMethod(drawText, primitive(false)));
-                primitiveHooks.add(XposedBridge.hookMethod(drawPath, primitive(true)));
-                record = true;
+                path = ClockContract.method(recorder, "drawPath", void.class, Path.class, Paint.class);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                for (XC_MethodHook.Unhook hook : primitiveHooks) hook.unhook();
                 event("CLOCK_DRAW_REJECTED", "reason=recorderContract detail=" + e.getClass().getSimpleName());
             }
-            recordingHooks = record;
+            recorderText = text;
+            recorderPath = path;
             AdaptiveClock preset = null;
             try {
                 preset = new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER),
@@ -311,6 +312,7 @@ public final class ClockHooks {
         }
 
         synchronized void prime() {
+            updateRecorderHooks(active && (enabled(ProductFlags.CLOCK_GLASS) || enabled(ProductFlags.CLOCK_FILL)));
             if (!prepared && (enabled(ProductFlags.CLOCK_GLASS) || enabled(ProductFlags.CLOCK_FILL)
                     || enabled(ProductFlags.CLOCK_GEOMETRY))) {
                 prepared = true;
@@ -318,7 +320,27 @@ public final class ClockHooks {
                 deoptimize(glyphDraw);
                 deoptimize(parentDraw);
             }
-            if (adaptive != null && enabled(ProductFlags.CLOCK_ADAPTIVE)) adaptive.prime();
+            if (active && adaptive != null && enabled(ProductFlags.CLOCK_ADAPTIVE)) adaptive.prime();
+        }
+
+        private void updateRecorderHooks(boolean wanted) {
+            if (wanted == recorderRequested) return;
+            recorderRequested = wanted;
+            if (wanted && recorderText != null && recorderPath != null) {
+                try {
+                    recorderHooks.add(XposedBridge.hookMethod(recorderText, primitive(false)));
+                    recorderHooks.add(XposedBridge.hookMethod(recorderPath, primitive(true)));
+                    recordingHooks = true;
+                    // Attaching the recorder hooks after the diagnostic ran must re-deoptimize the caller.
+                    if (prepared) deoptimize(parentDraw);
+                    return;
+                } catch (RuntimeException | LinkageError e) {
+                    event("CLOCK_DRAW_REJECTED", "reason=recorderHook detail=" + e.getClass().getSimpleName());
+                }
+            }
+            recordingHooks = false;
+            for (XC_MethodHook.Unhook hook : recorderHooks) hook.unhook();
+            recorderHooks.clear();
         }
 
         private void begin(XC_MethodHook.MethodHookParam p) {
