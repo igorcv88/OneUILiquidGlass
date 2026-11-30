@@ -45,6 +45,7 @@ public final class ClockHooks {
     private static final String PLUGIN = "com.samsung.android.app.facewidget.plugin.PluginKeyguardStatusViewImpl";
     private static final AtomicLong TRACE_IDS = new AtomicLong();
     private static final String TRANSACTION = "oulg.clock.draw";
+    private static final String SCOPE = "oulg.clock.widgetScope";
     private static final Set<String> TIME_IDS = Set.of("common_hour", "common_minute", "common_colon",
             "common_sec_colon", "common_second", "common_hourMin", "common_hourMinSec", "common_hour10th",
             "common_hour1st", "common_minute10th", "common_minute1st", "common_stretch_hour10th",
@@ -213,8 +214,7 @@ public final class ClockHooks {
         volatile boolean recordingHooks;
         private boolean recorderRequested;
         private boolean prepared;
-        final ThreadLocal<Draw> current = new ThreadLocal<>();
-        final ThreadLocal<Object> nativeShaderOwner = new ThreadLocal<>();
+        final GlyphRouter router = new GlyphRouter();
 
         Binding(ClassLoader loader) throws ReflectiveOperationException {
             this.loader = loader;
@@ -256,20 +256,18 @@ public final class ClockHooks {
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(glyphDraw, new XC_MethodHook() {
+                    // Captures the OEM palette shader before the shadow pass removes it.
                     @Override protected void beforeHookedMethod(MethodHookParam p) {
-                        if (!enabled(ProductFlags.CLOCK_GLASS) && !enabled(ProductFlags.CLOCK_FILL)) return;
-                        p.setObjectExtra("oulg.clock.nativeShaderTracked", Boolean.TRUE);
-                        p.setObjectExtra("oulg.clock.nativeShaderPrevious", nativeShaderOwner.get());
+                        if (!active || Looper.myLooper() != Looper.getMainLooper()
+                                || (!enabled(ProductFlags.CLOCK_GLASS) && !enabled(ProductFlags.CLOCK_FILL))) return;
                         TextView view = (TextView) p.thisObject;
-                        if (view.getPaint().getShader() == null) nativeShaderOwner.remove();
-                        else nativeShaderOwner.set(view);
+                        p.setObjectExtra(SCOPE, Boolean.TRUE);
+                        p.setObjectExtra(SCOPE + ".previous", router.enterWidget(view, view.getPaint()));
                     }
 
                     @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (p.getObjectExtra("oulg.clock.nativeShaderTracked") == null) return;
-                        Object previous = p.getObjectExtra("oulg.clock.nativeShaderPrevious");
-                        if (previous == null) nativeShaderOwner.remove();
-                        else nativeShaderOwner.set(previous);
+                        if (p.getObjectExtra(SCOPE) == null) return;
+                        router.exitWidget((GlyphFill.Scope) p.getObjectExtra(SCOPE + ".previous"));
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(plainDraw, new XC_MethodHook() {
@@ -352,28 +350,33 @@ public final class ClockHooks {
             TextView view = (TextView) p.thisObject;
             Canvas canvas = (Canvas) p.args[0];
             try {
-                diagnostic &= canvas.isHardwareAccelerated() && view.getPaint().getShader() == null;
+                Paint paint = view.getPaint();
+                diagnostic &= canvas.isHardwareAccelerated() && paint.getShader() == null;
                 if (!diagnostic && mode == 0 && !preset) return;
                 Glyph glyph = glyph(view);
                 if (glyph == null) {
                     if (mode != 0) event("CLOCK_DRAW_REJECTED", "reason=ownerOrVisibility");
                     return;
                 }
-                String rejection = !recordingHooks ? "recorderContract" : GlyphFill.drawRejection(mode,
-                        canvas instanceof RecordingCanvas,
-                        paddingMode.getBoolean(view), glyph.nativeBlur,
-                        nativeShaderOwner.get() == view || view.getPaint().getShader() != null);
-                Draw draw = new Draw(view, glyph, canvas, diagnostic, rejection == null ? mode : 0,
-                        current.get(), mode != 0 && glyph.shouldTrace(mode, rejection));
-                if (mode != 0) {
-                    draw.log("CLOCK_MODE_REQUESTED", "mode=" + mode);
+                if (preset) adaptive.observe(glyph.owner.get(), view, glyph.context);
+                GlyphFill.Role role = router.role(view, paint);
+                // The OEM shadow pass is native output by contract; only the body pass is requested.
+                boolean requested = mode != 0 && role != GlyphFill.Role.SHADOW;
+                String rejection = !requested ? null : !recordingHooks ? "recorderContract"
+                        : GlyphFill.drawRejection(mode, canvas instanceof RecordingCanvas,
+                                paddingMode.getBoolean(view), glyph.nativeBlur, role);
+                int admitted = requested && rejection == null ? mode : 0;
+                Draw draw = new Draw(view, glyph, canvas, diagnostic, admitted,
+                        requested && glyph.shouldTrace(mode, rejection));
+                if (requested) {
+                    draw.log("CLOCK_MODE_REQUESTED", "mode=" + mode + " pass=" + role.name().toLowerCase());
                     draw.log(rejection == null ? "CLOCK_DRAW_ADMITTED" : "CLOCK_DRAW_REJECTED",
                             rejection == null ? "mode=" + mode : "reason=" + rejection);
                 }
-                if (preset) adaptive.observe(glyph.owner.get(), view, glyph.context);
                 if (!diagnostic && draw.mode == 0) return;
+                draw.pass = router.begin(view, canvas, paint, role, draw.mode);
+                draw.pass.tag = draw;
                 p.setObjectExtra(TRANSACTION, draw);
-                current.set(draw);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
             }
@@ -383,23 +386,32 @@ public final class ClockHooks {
             int paintIndex = path ? 1 : 3;
             return new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
-                    Draw draw = current.get();
-                    if (draw == null || draw.mode == 0 || draw.reached || p.thisObject != draw.canvas) return;
+                    GlyphRouter.Pass pass = router.active();
+                    if (pass == null || pass.mode == 0 || pass.reached || p.thisObject != pass.canvas
+                            || !(pass.tag instanceof Draw draw)) return;
                     Paint paint = (Paint) p.args[paintIndex];
-                    if (!GlyphFill.matches(draw.canvas, p.thisObject, draw.view.getPaint(), paint)) return;
                     try {
-                        boolean nativePath = stroked.getBoolean(draw.view);
-                        if (path != nativePath || (path ? p.args[0] != nativeOutline.get(draw.view)
-                                : (float) p.args[1] != 0f || (float) p.args[2] != 0f)) return;
-                        draw.primitive = path ? "path" : "text";
-                        draw.reached = true;
-                        draw.log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + draw.primitive);
-                        Shader shader = prepareNativeFill(draw, paint, path ? (Path) p.args[0] : null);
-                        if (shader == null) return;
-                        p.args[paintIndex] = GlyphFill.withShader(paint, shader);
+                        Object[] nativeArgs = p.args.clone();
+                        Paint replacement = router.primitive(p.thisObject, paint, path,
+                                path ? p.args[0] : null,
+                                path ? 0f : (float) p.args[1], path ? 0f : (float) p.args[2],
+                                stroked.getBoolean(draw.view), (Path) nativeOutline.get(draw.view),
+                                (target, nativePaint, outline) -> material(draw, nativePaint, outline),
+                                () -> XposedBridge.invokeOriginalMethod(p.method, p.thisObject, nativeArgs));
+                        if (!pass.reached) return;
+                        draw.log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + pass.primitive);
+                        if (replacement == null) {
+                            if (pass.outcome != null) {
+                                draw.outcome(pass.outcome);
+                                draw.log("CLOCK_PAINT_REJECTED", "reason=" + pass.outcome);
+                            }
+                            return;
+                        }
+                        p.args[paintIndex] = replacement;
                         p.setObjectExtra(TRANSACTION, draw);
                         draw.outcome("shader");
-                        draw.log("CLOCK_SHADER_APPLIED", "mode=" + draw.mode);
+                        draw.log("CLOCK_SHADER_APPLIED", "mode=" + draw.mode + " pass="
+                                + pass.role.name().toLowerCase() + " nativeShadow=" + pass.nativeShadowDrawn);
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
                         draw.glyph.clearOptics();
                         draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;
@@ -448,18 +460,9 @@ public final class ClockHooks {
             return state;
         }
 
-        private Shader prepareNativeFill(Draw draw, Paint paint, Path outline) throws ReflectiveOperationException {
-            String rejection = GlyphFill.paintRejection(paint, outline != null);
-            if (rejection != null) {
-                draw.outcome(rejection);
-                draw.log("CLOCK_PAINT_REJECTED", "reason=" + rejection);
-                return null;
-            }
+        private Shader material(Draw draw, Paint paint, Path outline) throws ReflectiveOperationException {
             TextView view = draw.view;
-            if (draw.mode == 1) {
-                return new android.graphics.LinearGradient(0, -view.getTextSize(), 0, 0,
-                        0xff5ce8df, 0xff96bcfa, Shader.TileMode.CLAMP);
-            }
+            if (draw.mode == 1) return GlyphFill.diagnosticFill(view.getTextSize());
             ClockBackdrop source = backdrop;
             ClockBackdrop.Frame frame = source == null ? null : source.forView(view);
             Glyph glyph = draw.glyph;
@@ -504,9 +507,8 @@ public final class ClockHooks {
         private void end(XC_MethodHook.MethodHookParam p) {
             Object extra = p.getObjectExtra(TRANSACTION);
             if (!(extra instanceof Draw draw)) return;
-            if (draw.previous == null) current.remove();
-            else current.set(draw.previous);
-            if (draw.mode != 0 && !draw.reached) {
+            router.end(draw.pass);
+            if (draw.mode != 0 && !draw.pass.reached) {
                 draw.outcome("recordingPrimitiveNotReached");
                 draw.log("CLOCK_DRAW_REJECTED", "reason=recordingPrimitiveNotReached");
             }
@@ -571,21 +573,18 @@ public final class ClockHooks {
         final TextView view;
         final Glyph glyph;
         final Canvas canvas;
-        final Draw previous;
+        GlyphRouter.Pass pass;
         final long started = SystemClock.elapsedRealtimeNanos();
         final boolean diagnostic;
         final int mode;
         long traceId;
-        boolean reached;
-        String primitive;
 
-        Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, Draw previous, boolean tracing) {
+        Draw(TextView view, Glyph glyph, Canvas canvas, boolean diagnostic, int mode, boolean tracing) {
             this.view = view;
             this.glyph = glyph;
             this.canvas = canvas;
             this.diagnostic = diagnostic;
             this.mode = mode;
-            this.previous = previous;
             traceId = tracing ? nextTraceId() : 0;
         }
 
@@ -597,7 +596,7 @@ public final class ClockHooks {
             glyph.tracedAt = SystemClock.uptimeMillis();
             log("CLOCK_MODE_REQUESTED", "mode=" + mode);
             log("CLOCK_DRAW_ADMITTED", "mode=" + mode);
-            if (reached) log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + primitive);
+            if (pass != null && pass.reached) log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + pass.primitive);
         }
 
         void log(String event, String details) {

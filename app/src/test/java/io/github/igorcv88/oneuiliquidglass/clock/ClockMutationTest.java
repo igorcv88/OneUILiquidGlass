@@ -20,11 +20,37 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ClockMutationTest {
     @Test public void admitsDirectRecorderButKeepsNativeOwnersForUnsupportedStates() {
-        assertNull(GlyphFill.drawRejection(1, true, true, true, false));
-        assertEquals("nativeBlur", GlyphFill.drawRejection(2, true, true, true, false));
-        assertEquals("nativeShader", GlyphFill.drawRejection(1, true, true, false, true));
-        assertEquals("textLayout", GlyphFill.drawRejection(1, true, false, false, false));
-        assertEquals("recordingCanvas", GlyphFill.drawRejection(1, false, true, false, false));
+        GlyphFill.Role single = GlyphFill.Role.SINGLE;
+        assertNull(GlyphFill.drawRejection(1, true, true, true, single));
+        assertEquals("nativeBlur", GlyphFill.drawRejection(2, true, true, true, single));
+        // The OEM palette shader no longer excludes the clock: its body pass is admitted.
+        assertNull(GlyphFill.drawRejection(1, true, true, false, GlyphFill.Role.BODY));
+        assertNull(GlyphFill.drawRejection(2, true, true, false, GlyphFill.Role.BODY));
+        assertEquals("foreignShader", GlyphFill.drawRejection(1, true, true, false, GlyphFill.Role.FOREIGN_SHADER));
+        assertEquals("untrackedWidget", GlyphFill.drawRejection(1, true, true, false, GlyphFill.Role.UNTRACKED));
+        assertEquals("textLayout", GlyphFill.drawRejection(1, true, false, false, single));
+        assertEquals("recordingCanvas", GlyphFill.drawRejection(1, false, true, false, single));
+    }
+
+    @Test public void classifiesTheOemShadowAndBodyPassesByShaderIdentity() {
+        Object view = new Object();
+        Shader palette = new LinearGradient(0, 0, 0, 10, Color.RED, Color.YELLOW, Shader.TileMode.CLAMP);
+        GlyphFill.Scope scope = new GlyphFill.Scope(view, palette, null);
+        assertEquals(GlyphFill.Role.SHADOW, GlyphFill.role(scope, view, null, true));
+        assertEquals(GlyphFill.Role.BODY, GlyphFill.role(scope, view, palette, false));
+        assertEquals(GlyphFill.Role.FOREIGN_SHADER, GlyphFill.role(scope, view, palette, true));
+        assertEquals(GlyphFill.Role.FOREIGN_SHADER, GlyphFill.role(scope, view,
+                new LinearGradient(0, 0, 0, 10, Color.RED, Color.YELLOW, Shader.TileMode.CLAMP), false));
+        assertEquals(GlyphFill.Role.SINGLE, GlyphFill.role(new GlyphFill.Scope(view, null, null), view, null, false));
+        assertEquals(GlyphFill.Role.FOREIGN_SHADER,
+                GlyphFill.role(new GlyphFill.Scope(view, null, null), view, palette, false));
+        // Without the widget entry even a shader-free pass may be the OEM shadow pass.
+        assertEquals(GlyphFill.Role.UNTRACKED, GlyphFill.role(null, view, null, true));
+        assertEquals(GlyphFill.Role.UNTRACKED, GlyphFill.role(null, view, palette, false));
+        // A scope captured for another slot never leaks into this one.
+        assertEquals(GlyphFill.Role.UNTRACKED, GlyphFill.role(scope, new Object(), palette, false));
+        assertFalse(GlyphFill.owned(GlyphFill.Role.SHADOW));
+        assertTrue(GlyphFill.owned(GlyphFill.Role.BODY));
     }
 
     @Test public void substitutesOnlyTheExactCanvasAndPaintWithoutMutatingNativeState() {
@@ -51,45 +77,49 @@ public class ClockMutationTest {
         assertEquals(nativePaint.getStrokeWidth(), replacement.getStrokeWidth(), 0);
         assertEquals(nativePaint.getStyle(), replacement.getStyle());
         assertEquals("existingShader", GlyphFill.paintRejection(replacement, true));
+        assertNull(GlyphFill.paintRejection(replacement, true, shader));
     }
 
-    @Test public void mapsNativeFontByRendererAndRejectsImportedOrCorruptData() {
-        assertEquals(801, AdaptiveClock.roundedType(0, false));
-        assertEquals(802, AdaptiveClock.roundedType(804, true));
-        assertEquals(801, AdaptiveClock.roundedType(805, false));
-        assertNull(AdaptiveClock.rejection(802, "", List.of(1f, 1.4f, 1f, 1.2f)));
+    @Test public void movesTheFlatOneUiSansFamilyToTheRoundHegtFileAndLeavesThatFileNative() {
+        // AOD 8.9.67.3 g0: rl2.u -> slot 801/802 (OneUISansClockHRd), rl2.t -> 804/805 (9_One_Stretch_Clock_H).
+        // HEAD mapped 0/800/801 to 801, i.e. the file those clocks already draw.
+        for (int start : new int[] {0, 800, 801, 802}) {
+            assertEquals(804, AdaptiveClock.roundedType(start, false));
+            assertEquals(805, AdaptiveClock.roundedType(start, true));
+        }
+        for (int start : new int[] {803, 804, 805}) {
+            assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(start, false));
+            assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(start, true));
+        }
+        assertEquals(0, AdaptiveClock.roundedType(812, false));
+        assertEquals(0, AdaptiveClock.roundedType(700, false));
+        assertNull(AdaptiveClock.rejection(805, "", List.of(1f, 1.4f, 1f, 1.2f)));
         assertEquals("fontType", AdaptiveClock.rejection(0, "", null));
-        assertEquals("fontPath", AdaptiveClock.rejection(801, "imported", null));
-        assertEquals("fontHeights", AdaptiveClock.rejection(801, "", List.of(Float.NaN)));
+        assertEquals("fontPath", AdaptiveClock.rejection(804, "imported", null));
+        assertEquals("fontHeights", AdaptiveClock.rejection(804, "", List.of(Float.NaN)));
     }
-    @Test public void nativeFontPayloadIsReversibleAndVisiblePaintAttestsThePreset() throws Exception {
-        List<Float> heights = new ArrayList<>(List.of(1f, 1.6f, 1.1f, 1.2f));
-        FontDataFixture original = new FontDataFixture(805, "", 500, -1, heights);
+
+    @Test public void nativeFontPayloadIsReversibleAndKeepsWeightCornersAndSlotHeights() throws Exception {
+        List<Float> heights = new ArrayList<>(List.of(1f, 1.6f, 1.1f, 1.2f, 1f));
+        FontDataFixture original = new FontDataFixture(800, "", 430, -1, heights);
         AdaptiveClock.FontState state = new AdaptiveClock.FontState();
         state.remember(original);
+        state.verified.put(7, new Object());
         FontDataFixture preset = (FontDataFixture) AdaptiveClock.roundedData(
                 FontDataFixture.class.getDeclaredConstructor(int.class, String.class,
-                        Integer.class, Integer.class, List.class), 802, heights);
-        assertEquals(802, preset.type());
-        assertEquals(Integer.valueOf(650), preset.weight());
+                        Integer.class, Integer.class, List.class), 804, original.weight(),
+                original.roundedCorners(), heights);
+        assertEquals(804, preset.type());
+        assertEquals(Integer.valueOf(430), preset.weight());
+        assertEquals(Integer.valueOf(-1), preset.roundedCorners());
         assertEquals(heights, preset.heights());
         assertNotSame(heights, preset.heights());
+        assertSame(original, state.nativeData);
 
-        Paint paint = new Paint();
-        paint.setTypeface(Typeface.create(Typeface.DEFAULT, original.weight(), false));
-        Typeface originalTypeface = paint.getTypeface();
-        paint.setTypeface(Typeface.create(Typeface.DEFAULT, preset.weight(), false));
-        assertNotEquals(originalTypeface, paint.getTypeface());
-        assertNull(AdaptiveClock.renderRejection(preset.type(), 802, "'wght' 650, 'HEGT' 200",
-                true, paint.getTypeface() != null));
-        assertEquals("renderTypeface", AdaptiveClock.renderRejection(preset.type(), 802,
-                "'wght' 650", false, paint.getTypeface() != null));
-
-        FontDataFixture restored = (FontDataFixture) state.nativeData;
-        assertSame(original, restored);
-        paint.setTypeface(Typeface.create(Typeface.DEFAULT, restored.weight(), false));
-        assertEquals(originalTypeface, paint.getTypeface());
-        assertEquals(List.of(1f, 1.6f, 1.1f, 1.2f), restored.heights());
+        // A new native payload resets every slot verification (Typeface cache identity).
+        state.remember(new FontDataFixture(801, "", null, null, null));
+        assertTrue(state.verified.isEmpty());
+        assertNull(state.applied);
     }
 
     public record FontDataFixture(int type, String path, Integer weight, Integer roundedCorners,

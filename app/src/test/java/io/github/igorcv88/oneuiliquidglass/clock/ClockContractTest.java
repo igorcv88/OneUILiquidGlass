@@ -48,10 +48,11 @@ public class ClockContractTest {
     }
 
     @Test public void roundedPresetKeepsAxisCompatibilityAndRejectsCorruptRatios() {
-        assertEquals(801, AdaptiveClock.roundedType(804));
-        assertEquals(802, AdaptiveClock.roundedType(805));
-        assertEquals(0, AdaptiveClock.roundedType(700));
-        assertEquals(0, AdaptiveClock.roundedType(812));
+        assertEquals(804, AdaptiveClock.roundedType(801, false));
+        assertEquals(805, AdaptiveClock.roundedType(802, true));
+        assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(804, false));
+        assertEquals(0, AdaptiveClock.roundedType(700, false));
+        assertEquals(0, AdaptiveClock.roundedType(812, true));
         assertTrue(AdaptiveClock.validHeights(null));
         assertTrue(AdaptiveClock.validHeights(List.of(1f, 1.2f, 1.1f, 1.25f)));
         assertFalse(AdaptiveClock.validHeights(List.of(1f, Float.NaN)));
