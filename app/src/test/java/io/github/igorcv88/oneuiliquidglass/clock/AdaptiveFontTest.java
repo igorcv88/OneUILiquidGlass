@@ -43,6 +43,30 @@ public class AdaptiveFontTest {
         assertEquals("0.80 em digits at HEGT 1", .80f * SIZE, zero.height(), .03f * SIZE);
     }
 
+    @Test public void everyFigureIsCentredInItsAdvanceAndTheOneHasNoFoot() throws Exception {
+        // Round-4 font: hmtx lsb 0 for every glyph put the ink at the left of each slot.
+        for (char c : "0123456789:".toCharArray()) {
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setTypeface(AdaptiveFont.typeface("'wght' 700, 'HEGT' 1"));
+            paint.setTextSize(SIZE);
+            Rect r = new Rect();
+            paint.getTextBounds(String.valueOf(c), 0, 1, r);
+            float advance = paint.measureText(String.valueOf(c));
+            assertEquals(c + " left vs right side bearing", r.left, advance - r.right, 2.5f);
+        }
+        // iOS-style 1: no base serif, so the bottom row of ink is just the stem.
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(AdaptiveFont.typeface("'wght' 700, 'HEGT' 1"));
+        paint.setTextSize(SIZE);
+        Rect r = new Rect();
+        paint.getTextBounds("1", 0, 1, r);
+        Bitmap b = Bitmap.createBitmap(r.width() + 4, r.height() + 4, Bitmap.Config.ARGB_8888);
+        new Canvas(b).drawText("1", 2 - r.left, 2 - r.top, paint);
+        int bottom = 0;
+        for (int x = 0; x < b.getWidth(); x++) if (Color.alpha(b.getPixel(x, b.getHeight() - 4)) > 127) bottom++;
+        assertTrue("base width " + bottom + " vs glyph " + r.width(), bottom < r.width() * .45f);
+    }
+
     @Test public void colonStaysCentredOnTheDigits() throws Exception {
         for (String settings : new String[] {"'HEGT' 1", "'HEGT' 420", "'HEGT' 1000"}) {
             Rect digit = bounds('8', settings), colon = bounds(':', settings);

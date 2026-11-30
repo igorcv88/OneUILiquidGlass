@@ -25,9 +25,9 @@ public class GlyphOpticsTest {
     }
 
     @Test public void bevelFollowsTheStrokeWidthWithinBounds() {
-        GlyphGlass.Geometry thin = new GlyphGlass.Geometry(null, 0, 0, 1, 1f);
-        GlyphGlass.Geometry regular = new GlyphGlass.Geometry(null, 0, 0, 1, 18f);
-        GlyphGlass.Geometry huge = new GlyphGlass.Geometry(null, 0, 0, 1, 200f);
+        GlyphGlass.Geometry thin = new GlyphGlass.Geometry(null, null, 0, 0, 1, 1f);
+        GlyphGlass.Geometry regular = new GlyphGlass.Geometry(null, null, 0, 0, 1, 18f);
+        GlyphGlass.Geometry huge = new GlyphGlass.Geometry(null, null, 0, 0, 1, 200f);
         assertEquals(GlyphGlass.BEVEL_MIN, thin.bevel(), 0f);
         assertEquals(18f * GlyphGlass.BEVEL_RATIO, regular.bevel(), 1e-4f);
         assertEquals(GlyphGlass.BEVEL_MAX, huge.bevel(), 0f);

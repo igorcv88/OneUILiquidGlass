@@ -56,6 +56,19 @@ final class ClockBackdrop {
         return t;
     });
     private static HandlerThread copyThread;
+    /** AOSP WallpaperService.Engine: offsets last dispatched by WMS (dispatchWallpaperOffsets). */
+    private static final Field PENDING_X = engineField("mPendingXOffset"), PENDING_Y = engineField("mPendingYOffset");
+
+    private static Field engineField(String name) {
+        try {
+            Field f = android.service.wallpaper.WallpaperService.Engine.class.getDeclaredField(name);
+            if (f.getType() != float.class) return null;
+            f.setAccessible(true);
+            return f;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
 
     private final Field source, wallpaperType, paint, animator, animationScale, sizeWarning, holder, lock,
             downScaled, itemSet, itemBitmap, itemCrops, itemScale, alive, callbackField;
@@ -205,8 +218,11 @@ final class ClockBackdrop {
         return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(ProductFlags.CLOCK_GLASS);
     }
 
-    /** Main thread. The frame for this glyph, or null with a correlated rejection reason. */
-    LockBackdropSource.Frame forView(View view) {
+    /** An admitted frame and where things sit on the display (display pixels). */
+    record Placed(LockBackdropSource.Frame frame, int surfaceLeft, int surfaceTop, int rootLeft, int rootTop) {}
+
+    /** Main thread. The placed frame for this glyph, or null with a correlated rejection reason. */
+    Placed forView(View view) {
         // Only called for an admitted glass draw: the flag is on even if a config callback was missed
         // across a SystemUI restart.
         backdrop.setEnabled(true);
@@ -214,27 +230,47 @@ final class ClockBackdrop {
         LockBackdropSource.Engine selected = backdrop.engine();
         android.view.Display display = view.getDisplay();
         View root = view.getRootView();
-        String reason = LockBackdropSource.admission(frame, selected,
+        int[] rootOnScreen = new int[2];
+        root.getLocationOnScreen(rootOnScreen);
+        android.graphics.Point real = new android.graphics.Point();
+        if (display != null) display.getRealSize(real);
+        LockBackdropSource.Admission verdict = LockBackdropSource.admission(frame, selected,
                 display != null && display.getDisplayId() == 0,
-                display != null && display.getRotation() == Surface.ROTATION_0, root.getWidth(), root.getHeight());
-        state(selected, frame, reason);
-        if (reason == null) return frame;
-        if (frame != null) {
-            ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=forView reason=" + reason + " gen=" + frame.revision()
-                    + " route=" + frame.route() + ("rootSize".equals(reason) ? " root=" + root.getWidth() + "x"
-                    + root.getHeight() + " surface=" + frame.width() + "x" + frame.height() : ""));
+                display != null && display.getRotation() == Surface.ROTATION_0, real.x, real.y,
+                rootOnScreen[0], rootOnScreen[1], root.getWidth(), root.getHeight());
+        String geometry = "display=" + real.x + "x" + real.y + " root=" + rootOnScreen[0] + "," + rootOnScreen[1]
+                + "+" + root.getWidth() + "x" + root.getHeight()
+                + (frame == null ? "" : " surface=" + verdict.surfaceLeft() + "," + verdict.surfaceTop() + "+"
+                + frame.width() + "x" + frame.height() + " texture=" + frame.bitmap().getWidth() + "x"
+                + frame.bitmap().getHeight())
+                + " offsets=" + java.util.Arrays.toString(selected == null ? null : selected.wallpaperOffsets());
+        state(selected, frame, verdict.reason(), geometry);
+        if (verdict.admitted()) {
+            retries.clear();
+            return new Placed(frame, verdict.surfaceLeft(), verdict.surfaceTop(), rootOnScreen[0], rootOnScreen[1]);
         }
-        // A transient rejection must not leave the native display list in place indefinitely.
-        MAIN.removeCallbacks(retry);
-        MAIN.postDelayed(retry, 400);
+        if (frame != null) {
+            ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=forView reason=" + verdict.reason() + " gen="
+                    + frame.revision() + " route=" + frame.route() + " " + geometry);
+        }
+        // A transient rejection must not leave the native display list in place, but a persistent one
+        // must not turn into a redraw loop: at most three retries per reason and generation.
+        String key = verdict.reason() + "@" + (frame == null ? -1 : frame.revision());
+        int count = retries.merge(key, 1, Integer::sum);
+        if (count <= 3) {
+            MAIN.removeCallbacks(retry);
+            MAIN.postDelayed(retry, 400L * count);
+        }
         return null;
     }
 
+    private final Map<String, Integer> retries = new java.util.HashMap<>();
     private final Runnable retry = ClockHooks::invalidateGlyphs;
     private String lastState;
 
     /** Producer state per verdict change: isVisible, mIsEngineAlive, preview, selected vs frame engine. */
-    private void state(LockBackdropSource.Engine selected, LockBackdropSource.Frame frame, String reason) {
+    private void state(LockBackdropSource.Engine selected, LockBackdropSource.Frame frame, String reason,
+            String geometry) {
         String state = selected == null ? "engine=none" : "engine=" + Integer.toHexString(System.identityHashCode(
                 ((Adapter) selected).engine)) + " visible=" + selected.visible() + " alive=" + selected.alive()
                 + " preview=" + selected.preview() + " which=" + ((Adapter) selected).flags();
@@ -242,7 +278,7 @@ final class ClockBackdrop {
                 frame.engine() instanceof Adapter a ? a.engine : frame.engine())) + " frameGen=" + frame.revision()
                 + " identityMatch=" + (selected != null && java.util.Objects.equals(frame.identity(),
                 LockBackdropSource.identity(selected)));
-        state += " verdict=" + (reason == null ? "admitted" : reason);
+        state += " verdict=" + (reason == null ? "admitted" : reason) + " " + geometry;
         if (state.equals(lastState)) return;
         lastState = state;
         ClockHooks.event("CLOCK_BACKDROP_STATE", state);
@@ -326,22 +362,41 @@ final class ClockBackdrop {
             }
         }
 
+        private android.service.wallpaper.WallpaperService.Engine outer;
+
         /** The owning WallpaperService.Engine, reached through ImageEngine.mCallback's outer reference. */
-        @Override public boolean preview() {
+        android.service.wallpaper.WallpaperService.Engine outer() {
+            if (outer != null) return outer;
             try {
                 Object callback = callbackField.get(engine);
                 for (Class<?> c = callback == null ? null : callback.getClass(); c != null; c = c.getSuperclass()) {
                     for (Field f : c.getDeclaredFields()) {
                         if (!android.service.wallpaper.WallpaperService.Engine.class.isAssignableFrom(f.getType())) continue;
                         f.setAccessible(true);
-                        Object outer = f.get(callback);
-                        if (outer instanceof android.service.wallpaper.WallpaperService.Engine e) return e.isPreview();
+                        if (f.get(callback) instanceof android.service.wallpaper.WallpaperService.Engine e) {
+                            return outer = e;
+                        }
                     }
                 }
             } catch (ReflectiveOperationException | RuntimeException e) {
-                // Unknown: treat as the lock wallpaper; a preview is filtered by visibility scoring.
+                // Unknown: preview and offsets report unknown.
             }
-            return false;
+            return null;
+        }
+
+        @Override public boolean preview() {
+            android.service.wallpaper.WallpaperService.Engine e = outer();
+            return e != null && e.isPreview();
+        }
+
+        @Override public float[] wallpaperOffsets() {
+            android.service.wallpaper.WallpaperService.Engine e = outer();
+            if (e == null || PENDING_X == null || PENDING_Y == null) return null;
+            try {
+                return new float[] {PENDING_X.getFloat(e), PENDING_Y.getFloat(e)};
+            } catch (IllegalAccessException | RuntimeException failure) {
+                return null;
+            }
         }
 
         private String idCache;

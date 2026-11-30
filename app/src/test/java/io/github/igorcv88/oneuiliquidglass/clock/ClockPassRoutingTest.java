@@ -153,7 +153,7 @@ public class ClockPassRoutingTest {
         engine.visible = false;                                // the fourth run's engineHidden state
         LockBackdropSource.Frame frame = source.current();
         assertNotNull(frame);
-        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, W, H));
+        assertNull(LockBackdropSourceTest.admit(frame, source.engine(), true, true, W, H));
         Widget glass = widget(2).withPalette().withBlur();
         glass.material = glassMaterial(glass, frame.bitmap().getConfig() == Bitmap.Config.HARDWARE
                 ? frame.bitmap().copy(Bitmap.Config.ARGB_8888, false) : frame.bitmap());

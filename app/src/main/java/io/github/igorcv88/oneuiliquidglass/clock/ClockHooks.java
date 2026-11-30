@@ -157,7 +157,7 @@ public final class ClockHooks {
             ClockContract.owned(loader, PLUGIN);
             binding = new Binding(loader);
             binding.prime();
-            event("CLOCK_LOADER_RESOLVED", "pluginVersion=" + version);
+            event("CLOCK_LOADER_RESOLVED", "pluginVersion=" + version + " build=" + BuildId.get());
         } catch (ReflectiveOperationException | PackageManager.NameNotFoundException | RuntimeException | LinkageError e) {
             event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
         }
@@ -474,7 +474,8 @@ public final class ClockHooks {
             TextView view = draw.view;
             if (draw.mode == 1) return GlyphFill.diagnosticFill(view.getTextSize());
             ClockBackdrop source = backdrop;
-            LockBackdropSource.Frame frame = source == null ? null : source.forView(view);
+            ClockBackdrop.Placed placed = source == null ? null : source.forView(view);
+            LockBackdropSource.Frame frame = placed == null ? null : placed.frame();
             Glyph glyph = draw.glyph;
             if (frame == null) {
                 glyph.shader = null;
@@ -487,7 +488,11 @@ public final class ClockHooks {
                     paint.getTextScaleX(), paint.getTextSkewX(), paint.getFlags(),
                     paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
                     view.getFontFeatureSettings(), view.getLetterSpacing(), paint.getStrokeWidth(), paint.getStyle());
-            if (key.text().isEmpty() || key.text().length() > 16) return null;
+            if (key.text().isEmpty() || key.text().length() > 16) {
+                draw.outcome("textLength");
+                draw.log("CLOCK_DRAW_REJECTED", "reason=textLength");
+                return null;
+            }
             if (!key.equals(glyph.shape) && SystemClock.uptimeMillis() >= glyph.retryAt) {
                 requestGeometry(view, glyph, key, paint, outline);
             }
@@ -502,13 +507,21 @@ public final class ClockHooks {
             }
             Matrix transform = glyph.matrix;
             transform.reset();
+            // Glyph-local -> window (transformMatrixToGlobal) -> display (root location on screen).
             view.transformMatrixToGlobal(transform);
+            transform.postTranslate(placed.rootLeft(), placed.rootTop());
             if (rotate.getBoolean(view)) {
                 transform.preTranslate(view.getWidth(), 0);
                 transform.preRotate(90f);
             }
             transform.preTranslate(translateX.getFloat(view), translateY.getFloat(view));
-            if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) return glyph.shader;
+            if (GlyphGlass.position(glyph.shader, transform, placed.surfaceLeft(), placed.surfaceTop(),
+                    glyph.matrixValues)) {
+                draw.log("CLOCK_GLASS_MATERIAL", "gen=" + frame.revision() + " route=" + frame.route()
+                        + " surface=" + placed.surfaceLeft() + "," + placed.surfaceTop() + " bevel="
+                        + Math.round(glyph.geometry.bevel() * 10) / 10f);
+                return glyph.shader;
+            }
             draw.outcome("transform");
             draw.log("CLOCK_DRAW_REJECTED", "reason=transform");
             return null;

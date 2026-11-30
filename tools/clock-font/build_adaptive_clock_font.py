@@ -26,7 +26,9 @@ from fontTools import varLib
 from fontTools.subset import Subsetter, Options
 import io, tempfile, os
 
-DIGITS = ["zero.tf", "one.tf", "two.tf", "three.tf", "four.tf", "five.tf", "six.tf", "seven.tf",
+# The iOS clock "1" has a flag and no base: Inter's default "one" (the tabular one.tf adds a foot
+# serif) is used and set on the tabular advance.
+DIGITS = ["zero.tf", "one", "two.tf", "three.tf", "four.tf", "five.tf", "six.tf", "seven.tf",
           "eight.tf", "nine.tf"]
 COLON = "colon.case.tf"
 KEEP = [".notdef", "space"] + DIGITS + [COLON]
@@ -68,9 +70,12 @@ def rebuild(font, name, commands, advance):
     pen = TTGlyphPen(font.getGlyphSet())
     for op, args in commands:
         getattr(pen, op)(*args)
-    font["glyf"][name] = pen.glyph()
-    lsb = font["glyf"][name].xMin if hasattr(font["glyf"][name], "xMin") else 0
-    font["hmtx"][name] = (advance, lsb)
+    glyph = pen.glyph()
+    font["glyf"][name] = glyph
+    # hmtx lsb must equal the outline's xMin: rasterisers place xMin at lsb (head flags bit 1), so a
+    # stale 0 here shifts every figure left inside its advance (the round-4 left-shifted clock).
+    glyph.recalcBounds(font["glyf"])
+    font["hmtx"][name] = (advance, getattr(glyph, "xMin", 0))
 
 
 def transform(commands, fn):
@@ -230,22 +235,28 @@ def stretch_colon(commands, box, growth):
 
 
 def normalise(font):
+    """Scale to 0.80 em digits, set every digit on one tabular advance and centre each glyph's ink
+    in its advance (equal side bearings), so the OEM slot layout centres the visible figure."""
     upm = font["head"].unitsPerEm
     gs = font.getGlyphSet()
     from fontTools.pens.boundsPen import BoundsPen
     b = BoundsPen(gs); gs["zero.tf"].draw(b)
     k = DIGIT_HEIGHT_EM * upm / (b.bounds[3] - b.bounds[1])
+    tabular = round(font["hmtx"]["zero.tf"][0] * k * X_SCALE)
     for name in KEEP:
         if name not in font["glyf"]:
             continue
-        cmds = outline(font, name)
-        adv = round(font["hmtx"][name][0] * k * X_SCALE)
-        rebuild(font, name, transform(cmds, lambda p: (round(p[0] * k * X_SCALE), round(p[1] * k))), adv)
+        cmds = transform(outline(font, name), lambda p: (p[0] * k * X_SCALE, p[1] * k))
+        adv = tabular if name in DIGITS else round(font["hmtx"][name][0] * k * X_SCALE)
+        xs = [pt[0] for _, args in cmds for pt in args]
+        if xs and name != ".notdef":
+            shift = (adv - (max(xs) - min(xs))) / 2 - min(xs)
+            cmds = transform(cmds, lambda p, d=shift: (p[0] + d, p[1]))
+        rebuild(font, name, transform(cmds, lambda p: (round(p[0]), round(p[1]))), adv)
     return round(DIGIT_HEIGHT_EM * upm), round(GROWTH_EM * upm)
 
-
 def stem_width(font, height):
-    polys = polygons(outline(font, "one.tf"))
+    polys = polygons(outline(font, DIGITS[1]))
     widths = sorted(w for y in range(int(height * .4), int(height * .6)) for w in runs(polys, y + .5))
     return widths[len(widths) // 2]
 

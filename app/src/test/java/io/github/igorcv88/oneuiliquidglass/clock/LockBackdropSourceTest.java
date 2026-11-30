@@ -194,11 +194,11 @@ public class LockBackdropSourceTest {
         LockBackdropSource.Frame frame = publish(source, engine);
         engine.visible = false;
         assertSame(frame, source.current());
-        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+        assertNull(LockBackdropSourceTest.admit(frame, source.engine(), true, true, engine.width, engine.height));
         engine.zoom = true;  // a hidden engine's animator does not transform the displayed wallpaper
-        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+        assertNull(LockBackdropSourceTest.admit(frame, source.engine(), true, true, engine.width, engine.height));
         engine.visible = true;
-        assertEquals("zoom", LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+        assertEquals("zoom", LockBackdropSourceTest.admit(frame, source.engine(), true, true, engine.width, engine.height));
     }
 
     @Test public void anInactiveOrPreviewEngineNeverDisplacesTheSelectedOne() {
@@ -231,11 +231,11 @@ public class LockBackdropSourceTest {
         LockBackdropSource.Frame frame = publish(direct, engine);
         engine.wallpaper = "6:13:3";
         assertEquals("wallpaperChanged",
-                LockBackdropSource.admission(frame, direct.engine(), true, true, engine.width, engine.height));
+                LockBackdropSourceTest.admit(frame, direct.engine(), true, true, engine.width, engine.height));
         LockBackdropSource.Frame next = direct.current();
         assertNotNull("re-rendered for the new wallpaper", next);
         assertNotSame(frame, next);
-        assertNull(LockBackdropSource.admission(next, direct.engine(), true, true, engine.width, engine.height));
+        assertNull(LockBackdropSourceTest.admit(next, direct.engine(), true, true, engine.width, engine.height));
         assertNull(source.current());
     }
 
@@ -243,12 +243,66 @@ public class LockBackdropSourceTest {
         FakeEngine engine = new FakeEngine();
         LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
         LockBackdropSource.Frame frame = publish(source, engine);
-        assertEquals("display", LockBackdropSource.admission(frame, engine, false, true, engine.width, engine.height));
-        assertEquals("rotation", LockBackdropSource.admission(frame, engine, true, false, engine.width, engine.height));
-        assertEquals("rootSize", LockBackdropSource.admission(frame, engine, true, true, engine.width, engine.height - 1));
-        assertEquals("noFrame", LockBackdropSource.admission(null, engine, true, true, 1, 1));
+        assertEquals("display", LockBackdropSourceTest.admit(frame, engine, false, true, engine.width, engine.height));
+        assertEquals("rotation", LockBackdropSourceTest.admit(frame, engine, true, false, engine.width, engine.height));
+        assertEquals("coverage", LockBackdropSourceTest.admit(frame, engine, true, true, engine.width, engine.height + 1));
+        assertEquals("noFrame", LockBackdropSourceTest.admit(null, engine, true, true, 1, 1));
         engine.alive = false;
-        assertEquals("engineDestroyed", LockBackdropSource.admission(frame, engine, true, true, engine.width, engine.height));
+        assertEquals("engineDestroyed", LockBackdropSourceTest.admit(frame, engine, true, true, engine.width, engine.height));
+    }
+
+
+    /** Root at the display origin with the display's size. */
+    static String admit(LockBackdropSource.Frame frame, LockBackdropSource.Engine engine, boolean primary,
+            boolean rotation0, int width, int height) {
+        return LockBackdropSource.admission(frame, engine, primary, rotation0, width, height, 0, 0, width, height)
+                .reason();
+    }
+
+    @Test public void theRealDzifSurfaceIsWiderThanTheWindowAndIsPlacedByTheWallpaperOffset() {
+        // Fifth physical run: surface 1442x3120, window 1440x3120 -> rejected "rootSize" every draw.
+        FakeEngine engine = new FakeEngine();
+        engine.width = 1442;
+        engine.height = 3120;
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(source, engine);
+        assertEquals(721, frame.bitmap().getWidth());
+        // WMS LTR default offset 0: the surface starts at the display's left edge.
+        LockBackdropSource.Admission a = LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 0, 1440, 3120);
+        assertNull(a.reason());
+        assertEquals(0, a.surfaceLeft());
+        engine.offsets = new float[] {.5f, .5f};
+        assertEquals(-1, LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 0, 1440, 3120).surfaceLeft());
+        engine.offsets = new float[] {1f, 0f};
+        assertEquals(-2, LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 0, 1440, 3120).surfaceLeft());
+        engine.offsets = null;
+        assertEquals("placementUnknown", LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 0, 1440, 3120).reason());
+    }
+
+    @Test public void placementFollowsTheFrameworkFormulaForLargeAndAsymmetricSurfaces() {
+        // AOSP WallpaperController: -(int)(avail * offset + .5f) per axis.
+        assertArrayEquals(new int[] {-360, 0}, LockBackdropSource.surfaceOrigin(2880, 3120, 1440, 3120, new float[] {.25f, .5f}));
+        assertArrayEquals(new int[] {-1440, -40}, LockBackdropSource.surfaceOrigin(2880, 3200, 1440, 3120, new float[] {1f, .5f}));
+        assertArrayEquals(new int[] {0, 0}, LockBackdropSource.surfaceOrigin(1400, 3000, 1440, 3120, new float[] {.5f, .5f}));
+        assertNull(LockBackdropSource.surfaceOrigin(1442, 3120, 1440, 3120, new float[] {Float.NaN, 0f}));
+    }
+
+    @Test public void coverageRejectsOnlyARealGap() {
+        FakeEngine engine = new FakeEngine();
+        engine.width = 1400;                                  // narrower than the display: a real gap
+        engine.height = 3120;
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(source, engine);
+        assertEquals("coverage", LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 0, 1440, 3120).reason());
+        // A window inset inside the display (status-bar-less root) is still covered.
+        assertNull(LockBackdropSource.admission(frame, engine, true, true, 1440, 3120, 0, 100, 1400, 3020).reason());
+        // Large mismatch with offset: 2880-wide surface scrolled to the far right still covers.
+        engine.width = 2880;
+        LockBackdropSource.Frame wide = publish(new LockBackdropSource(DIRECT, DIRECT, null, new Events()), engine);
+        engine.offsets = new float[] {1f, 0f};
+        LockBackdropSource.Admission a = LockBackdropSource.admission(wide, engine, true, true, 1440, 3120, 0, 0, 1440, 3120);
+        assertNull(a.reason());
+        assertEquals(-1440, a.surfaceLeft());
     }
 
     static final class Events implements LockBackdropSource.Listener {
@@ -264,6 +318,7 @@ public class LockBackdropSourceTest {
         int width = 108, height = 234;
         boolean main = true, paint = true, visible = true, alive = true, preview = false, zoom = false;
         String wallpaper = "6:12:3";
+        float[] offsets = {0f, 0f};
         String dim = "none", nativeResult = "engine:test", surfaceResult = "!surface:none";
         int nativeDraws;
 
@@ -272,6 +327,7 @@ public class LockBackdropSourceTest {
         @Override public boolean alive() { return alive; }
         @Override public boolean preview() { return preview; }
         @Override public String wallpaperIdentity() { return wallpaper; }
+        @Override public float[] wallpaperOffsets() { return offsets; }
         @Override public int[] surfaceSize() { return new int[] {width, height}; }
         @Override public boolean transforming() { return zoom; }
         @Override public String stateKey() { return dim; }

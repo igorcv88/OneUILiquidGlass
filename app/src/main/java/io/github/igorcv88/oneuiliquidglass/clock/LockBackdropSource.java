@@ -43,6 +43,11 @@ final class LockBackdropSource {
         boolean preview();
         /** Which wallpaper is shown (WallpaperManager lock/system ids, user, flags). */
         String wallpaperIdentity();
+        /**
+         * WallpaperService.Engine mPendingXOffset/mPendingYOffset: the wallpaper offsets WMS last
+         * dispatched (0..1), or null when they cannot be read.
+         */
+        float[] wallpaperOffsets();
         /** Surface frame in pixels, or null when the surface is not created. */
         int[] surfaceSize();
         /** True while the keyguard zoom animates or holds a non-identity scale. */
@@ -172,21 +177,49 @@ final class LockBackdropSource {
     }
 
     /**
+     * Where the wallpaper surface's origin sits on the display, in display pixels. AOSP
+     * WallpaperController.updateWallpaperOffset positions a wallpaper surface larger than the
+     * display at {@code -(int)(avail * offset + .5f)} per axis (avail = surface - display); the
+     * engine receives the same offset in dispatchWallpaperOffsets (mPendingX/YOffset, 0 until WMS
+     * reports one, which is also WMS's LTR default). Null when the offsets are unknown.
+     */
+    static int[] surfaceOrigin(int surfaceWidth, int surfaceHeight, int displayWidth, int displayHeight,
+            float[] offsets) {
+        if (offsets == null || offsets.length < 2 || !Float.isFinite(offsets[0]) || !Float.isFinite(offsets[1])) {
+            return null;
+        }
+        int availW = surfaceWidth - displayWidth, availH = surfaceHeight - displayHeight;
+        return new int[] {availW > 0 ? -(int) (availW * offsets[0] + .5f) : 0,
+                availH > 0 ? -(int) (availH * offsets[1] + .5f) : 0};
+    }
+
+    /** Admission verdict plus the verified display position of the surface origin. */
+    record Admission(String reason, int surfaceLeft, int surfaceTop) {
+        boolean admitted() { return reason == null; }
+    }
+
+    /**
      * Texture validity for one glyph draw, separate from producer state. Engine visibility is
      * reported but does not reject: the selected engine may be hidden between frames while its
-     * texture still shows the displayed wallpaper. Null when admitted.
+     * texture still shows the displayed wallpaper. The surface need not match the window size; it
+     * must cover the window once placed on the display.
      */
-    static String admission(Frame frame, Engine selected, boolean primaryDisplay, boolean rotation0,
-            int rootWidth, int rootHeight) {
-        if (frame == null) return "noFrame";
-        if (selected == null) return "noEngine";
-        if (!selected.alive()) return "engineDestroyed";
-        if (!Objects.equals(frame.identity, identity(selected))) return "wallpaperChanged";
-        if (selected.visible() && selected.transforming()) return "zoom";
-        if (!primaryDisplay) return "display";
-        if (!rotation0) return "rotation";
-        if (rootWidth != frame.width || rootHeight != frame.height) return "rootSize";
-        return null;
+    static Admission admission(Frame frame, Engine selected, boolean primaryDisplay, boolean rotation0,
+            int displayWidth, int displayHeight, int rootLeft, int rootTop, int rootWidth, int rootHeight) {
+        if (frame == null) return new Admission("noFrame", 0, 0);
+        if (selected == null) return new Admission("noEngine", 0, 0);
+        if (!selected.alive()) return new Admission("engineDestroyed", 0, 0);
+        if (!Objects.equals(frame.identity, identity(selected))) return new Admission("wallpaperChanged", 0, 0);
+        if (selected.visible() && selected.transforming()) return new Admission("zoom", 0, 0);
+        if (!primaryDisplay) return new Admission("display", 0, 0);
+        if (!rotation0) return new Admission("rotation", 0, 0);
+        int[] origin = surfaceOrigin(frame.width, frame.height, displayWidth, displayHeight, selected.wallpaperOffsets());
+        if (origin == null) return new Admission("placementUnknown", 0, 0);
+        if (origin[0] > rootLeft || origin[1] > rootTop || origin[0] + frame.width < rootLeft + rootWidth
+                || origin[1] + frame.height < rootTop + rootHeight) {
+            return new Admission("coverage", origin[0], origin[1]);
+        }
+        return new Admission(null, origin[0], origin[1]);
     }
 
     Engine engine() { return engine.get(); }

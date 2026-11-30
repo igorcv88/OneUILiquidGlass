@@ -99,6 +99,64 @@ public class GlyphGlassRenderTest {
         assertFalse(GlyphGlass.position(shader, perspective, new float[9]));
     }
 
+    /**
+     * glyph-local -> display -> wallpaper surface -> texture, pixel by pixel. The surface is 2 px wider
+     * than the display (the DZIF 1442 vs 1440 case) and placed at -1 by a 0.5 offset; red encodes the
+     * surface column, green the row. Lighting and refraction off: the output is the sampled texel.
+     */
+    @Test public void projectionMapsCornersCentreAndGlyphInteriorToTheRightSurfaceTexels() {
+        int sw = W + 2, sh = H;
+        Bitmap surface = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) surface.setPixel(x, y, Color.rgb(x, y, 40));
+        int[] origin = LockBackdropSource.surfaceOrigin(sw, sh, W, H, new float[] {.5f, .5f});
+        assertArrayEquals(new int[] {-1, 0}, origin);
+        float[][] probes = {{3, 3}, {W - 15, 3}, {3, H - 15}, {W - 15, H - 15}, {W / 2f - 6, H / 2f - 6}};
+        for (float[] at : probes) {
+            Path square = new Path();
+            square.addRect(0, 0, 12, 12, Path.Direction.CW);
+            GlyphGlass.Geometry g = GlyphGlass.rasterize(square);
+            RuntimeShader shader = GlyphGlass.create(g, surface, sw, sh, 0f, 0f);
+            Matrix toScreen = new Matrix();
+            toScreen.setTranslate(at[0], at[1]);
+            assertTrue(GlyphGlass.position(shader, toScreen, origin[0], origin[1], new float[9]));
+            Bitmap out = HardwareRender.render(W, H, c -> {
+                c.translate(at[0], at[1]);
+                Paint p = new Paint();
+                p.setShader(shader);
+                c.drawPath(square, p);
+            });
+            for (int dy = 2; dy < 12; dy += 4) {
+                for (int dx = 2; dx < 12; dx += 4) {
+                    int x = (int) at[0] + dx, y = (int) at[1] + dy;
+                    int c = out.getPixel(x, y);
+                    assertEquals("surface column at display " + x + "," + y, x - origin[0], Color.red(c), 1);
+                    assertEquals("surface row at display " + x + "," + y, y - origin[1], Color.green(c), 1);
+                }
+            }
+        }
+    }
+
+    @Test public void halfResolutionTextureKeepsTheSameMapping() {
+        int sw = W + 2, sh = H;
+        Bitmap texture = Bitmap.createBitmap(sw / 2, sh / 2, Bitmap.Config.ARGB_8888);
+        for (int y = 0; y < sh / 2; y++) for (int x = 0; x < sw / 2; x++) texture.setPixel(x, y, Color.rgb(2 * x, 2 * y, 40));
+        Path square = new Path();
+        square.addRect(0, 0, 20, 20, Path.Direction.CW);
+        RuntimeShader shader = GlyphGlass.create(GlyphGlass.rasterize(square), texture, sw, sh, 0f, 0f);
+        Matrix toScreen = new Matrix();
+        toScreen.setTranslate(150, 90);
+        assertTrue(GlyphGlass.position(shader, toScreen, -1, 0, new float[9]));
+        Bitmap out = HardwareRender.render(W, H, c -> {
+            c.translate(150, 90);
+            Paint p = new Paint();
+            p.setShader(shader);
+            c.drawPath(square, p);
+        });
+        int c = out.getPixel(160, 100);
+        assertEquals(161, Color.red(c), 2);
+        assertEquals(100, Color.green(c), 2);
+    }
+
     interface Pattern { int at(int x, int y); }
 
     private static Bitmap wallpaper(Pattern p) {

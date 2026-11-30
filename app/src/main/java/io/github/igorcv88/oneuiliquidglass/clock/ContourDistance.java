@@ -76,6 +76,36 @@ final class ContourDistance {
         return ridge.get(ridge.size() / 2) + .5f;
     }
 
+    /**
+     * Local half stroke width per inside pixel: the ridge value reached by climbing the distance
+     * field. A narrow stroke keeps its own (small) width next to a wide one, unlike a global median.
+     */
+    static float[] thickness(float[] d, int width, int height) {
+        int n = d.length;
+        Integer[] order = new Integer[n];
+        int count = 0;
+        for (int i = 0; i < n; i++) if (d[i] > 0f) order[count++] = i;
+        Integer[] inside = java.util.Arrays.copyOf(order, count);
+        // Descending depth, so every ascent target is resolved before the pixels below it.
+        java.util.Arrays.sort(inside, (a, b) -> Float.compare(d[b], d[a]));
+        float[] h = new float[n];
+        for (int i : inside) {
+            int x = i % width, y = i / width;
+            // Steepest ascent: follow the neighbour with the greatest depth to the nearest ridge.
+            int up = -1;
+            for (int j = -1; j <= 1; j++) {
+                for (int k = -1; k <= 1; k++) {
+                    int xx = x + k, yy = y + j;
+                    if ((j == 0 && k == 0) || xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+                    int q = yy * width + xx;
+                    if (d[q] > d[i] && (up < 0 || d[q] > d[up])) up = q;
+                }
+            }
+            h[i] = up >= 0 ? h[up] : d[i] + .5f;  // a ridge pixel: its own depth is the half width
+        }
+        return h;
+    }
+
     private static float at(float[] d, int w, int h, int x, int y) {
         return d[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))];
     }
