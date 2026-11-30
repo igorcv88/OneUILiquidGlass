@@ -58,7 +58,7 @@ final class ClockBackdrop {
     private static HandlerThread copyThread;
 
     private final Field source, wallpaperType, paint, animator, animationScale, sizeWarning, holder, lock,
-            downScaled, itemSet, itemBitmap, itemCrops, itemScale, alive;
+            downScaled, itemSet, itemBitmap, itemCrops, itemScale, alive, callbackField;
     private final Method visible, which, sourceWhich, supplier, filterData, playing, drawFrame, fullQuality,
             appContext;
     private final Map<Object, Adapter> adapters = new WeakHashMap<>();
@@ -82,6 +82,8 @@ final class ClockBackdrop {
         holder = ClockContract.field(engine, "mSurfaceHolder", SurfaceHolder.class);
         lock = ClockContract.field(engine, "mLock", Object.class);
         alive = ClockContract.field(engine, "mIsEngineAlive", boolean.class);
+        callbackField = engineBase.getDeclaredField("mCallback");
+        callbackField.setAccessible(true);
         downScaled = ClockContract.field(engine, "mDownScaledSourceBitmapManager", manager);
         itemSet = ClockContract.field(manager, "mSourceBitmapSet", java.util.HashMap.class);
         itemBitmap = ClockContract.field(item, "mBitmap", Bitmap.class);
@@ -143,7 +145,10 @@ final class ClockBackdrop {
             XC_MethodHook register = new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     Object engineObject = p.thisObject;
-                    MAIN.post(() -> backdrop.attach(adapter(engineObject)));
+                    MAIN.post(() -> {
+                        backdrop.attach(adapter(engineObject));
+                        ClockHooks.invalidateGlyphs();
+                    });
                 }
             };
             hooks.add(XposedBridge.hookMethod(visibility, register));
@@ -201,28 +206,46 @@ final class ClockBackdrop {
     }
 
     /** Main thread. The frame for this glyph, or null with a correlated rejection reason. */
-    LockBackdropSource.Frame forView(View view) throws ReflectiveOperationException {
+    LockBackdropSource.Frame forView(View view) {
         // Only called for an admitted glass draw: the flag is on even if a config callback was missed
         // across a SystemUI restart.
         backdrop.setEnabled(true);
         LockBackdropSource.Frame frame = backdrop.current();
-        if (frame == null) return null;
-        Adapter engine = (Adapter) backdrop.engine();
-        String reason = engine == null ? "noEngine" : !engine.visible() ? "engineHidden"
-                : engine.transforming() ? "zoom" : null;
-        if (reason == null && (view.getDisplay() == null || view.getDisplay().getDisplayId() != 0)) reason = "display";
-        if (reason == null && view.getDisplay().getRotation() != Surface.ROTATION_0) reason = "rotation";
+        LockBackdropSource.Engine selected = backdrop.engine();
+        android.view.Display display = view.getDisplay();
         View root = view.getRootView();
-        if (reason == null && (root.getWidth() != frame.width() || root.getHeight() != frame.height())) {
-            reason = "rootSize";
-        }
-        if (reason != null) {
+        String reason = LockBackdropSource.admission(frame, selected,
+                display != null && display.getDisplayId() == 0,
+                display != null && display.getRotation() == Surface.ROTATION_0, root.getWidth(), root.getHeight());
+        state(selected, frame, reason);
+        if (reason == null) return frame;
+        if (frame != null) {
             ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=forView reason=" + reason + " gen=" + frame.revision()
                     + " route=" + frame.route() + ("rootSize".equals(reason) ? " root=" + root.getWidth() + "x"
                     + root.getHeight() + " surface=" + frame.width() + "x" + frame.height() : ""));
-            return null;
         }
-        return frame;
+        // A transient rejection must not leave the native display list in place indefinitely.
+        MAIN.removeCallbacks(retry);
+        MAIN.postDelayed(retry, 400);
+        return null;
+    }
+
+    private final Runnable retry = ClockHooks::invalidateGlyphs;
+    private String lastState;
+
+    /** Producer state per verdict change: isVisible, mIsEngineAlive, preview, selected vs frame engine. */
+    private void state(LockBackdropSource.Engine selected, LockBackdropSource.Frame frame, String reason) {
+        String state = selected == null ? "engine=none" : "engine=" + Integer.toHexString(System.identityHashCode(
+                ((Adapter) selected).engine)) + " visible=" + selected.visible() + " alive=" + selected.alive()
+                + " preview=" + selected.preview() + " which=" + ((Adapter) selected).flags();
+        state += frame == null ? " frame=none" : " frameEngine=" + Integer.toHexString(System.identityHashCode(
+                frame.engine() instanceof Adapter a ? a.engine : frame.engine())) + " frameGen=" + frame.revision()
+                + " identityMatch=" + (selected != null && java.util.Objects.equals(frame.identity(),
+                LockBackdropSource.identity(selected)));
+        state += " verdict=" + (reason == null ? "admitted" : reason);
+        if (state.equals(lastState)) return;
+        lastState = state;
+        ClockHooks.event("CLOCK_BACKDROP_STATE", state);
     }
 
     void configurationChanged() {
@@ -281,10 +304,65 @@ final class ClockBackdrop {
 
         @Override public boolean visible() {
             try {
-                return Boolean.TRUE.equals(visible.invoke(engine)) && alive.getBoolean(engine);
+                return Boolean.TRUE.equals(visible.invoke(engine));
             } catch (ReflectiveOperationException | RuntimeException e) {
                 return false;
             }
+        }
+
+        @Override public boolean alive() {
+            try {
+                return alive.getBoolean(engine);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        int flags() {
+            try {
+                return (int) which.invoke(engine);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return -1;
+            }
+        }
+
+        /** The owning WallpaperService.Engine, reached through ImageEngine.mCallback's outer reference. */
+        @Override public boolean preview() {
+            try {
+                Object callback = callbackField.get(engine);
+                for (Class<?> c = callback == null ? null : callback.getClass(); c != null; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (!android.service.wallpaper.WallpaperService.Engine.class.isAssignableFrom(f.getType())) continue;
+                        f.setAccessible(true);
+                        Object outer = f.get(callback);
+                        if (outer instanceof android.service.wallpaper.WallpaperService.Engine e) return e.isPreview();
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                // Unknown: treat as the lock wallpaper; a preview is filtered by visibility scoring.
+            }
+            return false;
+        }
+
+        private String idCache;
+        private long idAt;
+
+        /** WallpaperManager ids are a binder call: re-read at most once a second. */
+        @Override public String wallpaperIdentity() {
+            long now = SystemClock.uptimeMillis();
+            if (idCache != null && now - idAt < 1000) return idCache;
+            String id;
+            try {
+                Context context = (Context) appContext.invoke(engine);
+                WallpaperManager wm = context.getSystemService(WallpaperManager.class);
+                id = flags() + ":" + wm.getWallpaperId(WallpaperManager.FLAG_LOCK) + ":"
+                        + wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                id = flags() + ":unknown";
+            }
+            idCache = id;
+            idAt = now;
+            return id;
         }
 
         @Override public int[] surfaceSize() {

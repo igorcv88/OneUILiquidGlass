@@ -60,7 +60,9 @@ final class GlyphFill {
         if (!noPadding) return "textLayout";
         if (role == Role.UNTRACKED) return "untrackedWidget";
         if (role == Role.FOREIGN_SHADER) return "foreignShader";
-        if (mode == 2 && nativeBlur) return "nativeBlur";
+        // Samsung clock blur (ClockBlurManager/cq0): the body is drawn at alpha 127 over a SemBlurInfo
+        // host that blurs the wallpaper through the same glyph paths. Glass replaces that material by
+        // drawing the body opaque (see Pass#opaque); nothing in the Samsung state is changed.
         return null;
     }
 
@@ -104,9 +106,15 @@ final class GlyphFill {
      * then draws the untouched native primitive first, exactly like the OEM shadow pass.
      */
     static Paint withShader(Paint nativePaint, Shader shader) {
+        return withShader(nativePaint, shader, false);
+    }
+
+    /** {@code opaque}: the material replaces the Samsung blur, so the blur's alpha 127 is not inherited. */
+    static Paint withShader(Paint nativePaint, Shader shader, boolean opaque) {
         Paint replacement = new Paint(nativePaint);
         replacement.setShader(shader);
         if (shadowLayer(replacement)) replacement.clearShadowLayer();
+        if (opaque) replacement.setAlpha(255);
         return replacement;
     }
 
@@ -116,8 +124,9 @@ final class GlyphFill {
                 Shader.TileMode.CLAMP);
     }
 
-    static final int FILL_TOP = 0xff5ce8df;
-    static final int FILL_BOTTOM = 0xff96bcfa;
+    /** Saturated magenta: outside every Samsung palette and adaptive wallpaper colour. */
+    static final int FILL_TOP = 0xffff00e6;
+    static final int FILL_BOTTOM = 0xffc800ff;
 
     static boolean needsNativeShadowPass(Paint nativePaint) {
         return shadowLayer(nativePaint);

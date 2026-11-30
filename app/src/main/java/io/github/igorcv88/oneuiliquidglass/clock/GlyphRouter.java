@@ -31,6 +31,8 @@ final class GlyphRouter {
         boolean reached;
         boolean replaced;
         boolean nativeShadowDrawn;
+        /** Glass over the Samsung clock blur: the body copy is drawn opaque. */
+        boolean opaque;
         String primitive;
         String outcome;
         /** Caller-owned transaction state, e.g. the hook's trace context. */
@@ -119,6 +121,6 @@ final class GlyphRouter {
         }
         pass.replaced = true;
         pass.outcome = "shader";
-        return GlyphFill.withShader(paint, shader);
+        return GlyphFill.withShader(paint, shader, pass.opaque);
     }
 }

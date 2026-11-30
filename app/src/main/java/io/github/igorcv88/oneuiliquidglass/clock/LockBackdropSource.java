@@ -35,7 +35,14 @@ final class LockBackdropSource {
 
     interface Engine {
         boolean mainLock();
+        /** WallpaperService.Engine#isVisible: the window is shown. Producer state, not texture validity. */
         boolean visible();
+        /** ImageEngine.mIsEngineAlive: between onCreate and onDestroy. */
+        boolean alive();
+        /** A picker/editor preview engine: never the lock screen's wallpaper. */
+        boolean preview();
+        /** Which wallpaper is shown (WallpaperManager lock/system ids, user, flags). */
+        String wallpaperIdentity();
         /** Surface frame in pixels, or null when the surface is not created. */
         int[] surfaceSize();
         /** True while the keyguard zoom animates or holds a non-identity scale. */
@@ -57,7 +64,8 @@ final class LockBackdropSource {
     record Observation(List<android.graphics.Rect> hints, float scale, int bitmapWidth, int bitmapHeight,
             int surfaceWidth, int surfaceHeight) {}
 
-    record Frame(Bitmap bitmap, int width, int height, long revision, String route, Object engine) {}
+    record Frame(Bitmap bitmap, int width, int height, long revision, String route, Object engine,
+            String identity) {}
 
     interface Listener {
         void backdropChanged(Frame frame);
@@ -69,6 +77,7 @@ final class LockBackdropSource {
     private final Listener listener;
     private final BackdropEpoch epoch = new BackdropEpoch();
     private WeakReference<Engine> engine = new WeakReference<>(null);
+    private final java.util.Map<Engine, Boolean> known = new java.util.WeakHashMap<>();
     private Observation observation;
     private long generation;
     private volatile Frame frame;
@@ -83,11 +92,29 @@ final class LockBackdropSource {
         this.listener = listener;
     }
 
-    /** Main thread. Any main-lock engine seen in a hook, drawn or not. */
+    /**
+     * Main thread. Records any engine seen in a hook and re-selects. A preview, destroyed or
+     * non-lock engine is never selected; a hidden one never displaces a visible one.
+     */
     void attach(Engine candidate) {
-        if (candidate == null || !candidate.mainLock()) return;
-        if (engine.get() != candidate) {
-            engine = new WeakReference<>(candidate);
+        if (candidate != null) known.put(candidate, Boolean.TRUE);
+        select();
+    }
+
+    static int score(Engine e) {
+        if (e == null || !e.mainLock() || e.preview() || !e.alive()) return 0;
+        return e.visible() ? 2 : 1;
+    }
+
+    /** Keeps the current engine unless another one scores strictly higher. */
+    void select() {
+        Engine current = engine.get();
+        Engine best = score(current) > 0 ? current : null;
+        for (Engine e : new ArrayList<>(known.keySet())) {
+            if (score(e) > score(best)) best = e;
+        }
+        if (best != current) {
+            engine = new WeakReference<>(best);
             generation++;
         }
     }
@@ -103,11 +130,15 @@ final class LockBackdropSource {
 
     /** Main thread. Destroy, which/surface/dim change: drop the texture, rebuild on demand. */
     void invalidate(Engine source, boolean destroyed) {
+        if (destroyed) known.remove(source);
         if (engine.get() != source) return;
-        if (destroyed) engine = new WeakReference<>(null);
+        if (destroyed) {
+            engine = new WeakReference<>(null);
+            select();
+        }
         generation++;
         frame = null;
-        if (enabled && !destroyed) request();
+        if (enabled) request();
     }
 
     void setEnabled(boolean on) {
@@ -130,11 +161,40 @@ final class LockBackdropSource {
         if (f != null && f.engine == e && f.revision == epoch.revision() && Objects.equals(key, epoch.key())
                 && epoch.ready()) return f;
         request();
+        // A published texture stays valid while a re-render runs if it still shows this wallpaper:
+        // same wallpaper identity and surface size. A different identity is never served.
+        f = frame;
+        int[] size = e.surfaceSize();
+        if (f != null && size != null && f.width == size[0] && f.height == size[1]
+                && Objects.equals(f.identity, identity(e))) return f;
         reject("forView", working ? "rendering" : attempts >= MAX_ATTEMPTS ? "producerFailed" : "stale");
         return null;
     }
 
+    /**
+     * Texture validity for one glyph draw, separate from producer state. Engine visibility is
+     * reported but does not reject: the selected engine may be hidden between frames while its
+     * texture still shows the displayed wallpaper. Null when admitted.
+     */
+    static String admission(Frame frame, Engine selected, boolean primaryDisplay, boolean rotation0,
+            int rootWidth, int rootHeight) {
+        if (frame == null) return "noFrame";
+        if (selected == null) return "noEngine";
+        if (!selected.alive()) return "engineDestroyed";
+        if (!Objects.equals(frame.identity, identity(selected))) return "wallpaperChanged";
+        if (selected.visible() && selected.transforming()) return "zoom";
+        if (!primaryDisplay) return "display";
+        if (!rotation0) return "rotation";
+        if (rootWidth != frame.width || rootHeight != frame.height) return "rootSize";
+        return null;
+    }
+
     Engine engine() { return engine.get(); }
+
+    /** What the texture shows: the wallpaper and every native state that changes its pixels. */
+    static String identity(Engine e) {
+        return e.wallpaperIdentity() + "|" + e.stateKey();
+    }
 
     /** Bounded retries per revision: a failed key is retried on later draws, not every frame forever. */
     static final int MAX_ATTEMPTS = 3;
@@ -145,7 +205,6 @@ final class LockBackdropSource {
         Object key = key(e);
         if (key == null) return;
         if (epoch.update(key)) {
-            frame = null;
             attempts = 0;
         } else if (epoch.ready() || attempts >= MAX_ATTEMPTS) {
             return;
@@ -161,7 +220,8 @@ final class LockBackdropSource {
     private Object key(Engine e) {
         int[] size = e.surfaceSize();
         if (size == null || size[0] <= 0 || size[1] <= 0) return null;
-        return List.of(System.identityHashCode(e), generation, size[0], size[1], String.valueOf(e.stateKey()));
+        return List.of(System.identityHashCode(e), generation, size[0], size[1], String.valueOf(e.stateKey()),
+                String.valueOf(e.wallpaperIdentity()));
     }
 
     private void start(Engine e, Object key) {
@@ -245,7 +305,8 @@ final class LockBackdropSource {
         } else if (produced.bitmap == null) {
             reject("publish", produced.reason, token, null);
         } else {
-            Frame published = new Frame(produced.bitmap, size[0], size[1], token, produced.route, e);
+            Frame published = new Frame(produced.bitmap, size[0], size[1], token, produced.route, e,
+                    identity(e));
             // The previous texture may still be referenced by a recorded display list: never recycle it.
             frame = published;
             lastReason = null;

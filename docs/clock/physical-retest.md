@@ -1,4 +1,18 @@
-# DZIF clock retest — fourth round
+# DZIF clock retest — fifth round
+
+Fourth-round evidence (`4cbbe53`): with Samsung clock blur on, 30 fill draws committed, 30 glass draws were rejected `nativeBlur`, and 2 backdrops were ready. With blur and adaptive colour off, 15 glass draws were admitted and reached the body path. The backdrop was ready three times (`engine:fullQuality`, 1442x3120 to 721x1560 HARDWARE), but `forView` rejected it each time with `engineHidden`, so there was no commit.
+
+- **Validity vs producer.** `mIsEngineAlive` is the ImageEngine lifecycle (onCreate to onDestroy). `isVisible` is the WallpaperService window state. Neither tells whether a published texture still shows the displayed wallpaper. `LockBackdropSource.admission` now accepts a frame when all of these hold: the selected engine is alive; the wallpaper identity (WallpaperManager lock/system ids and flags) and native state (dim, colour decor, type) match the frame; there is no keyguard zoom on a visible engine; the display is primary and unrotated; root size equals surface size. Visibility is reported in `CLOCK_BACKDROP_STATE`, with `visible`, `alive`, `preview`, `which`, the selected and frame engines, the generation and the verdict, but it no longer rejects. While a re-render runs, the last texture is served only if its identity is unchanged.
+- **Engine selection.** Preview engines (picker and editor) and destroyed engines are never selected. A hidden engine never displaces a visible one. Destroying the selected engine falls back to the remaining live lock engine.
+- **Re-invalidation.** A rejection schedules a clock invalidation 400 ms later. Engine visibility changes and every toggle invalidate every digit slot seen so far, not only the slots admitted earlier. That earlier restriction is the likely cause of the intermittent fill.
+- **Samsung blur.** ClockBlurManager (cq0) draws the body at alpha 127 over a SemBlurInfo host that blurs the wallpaper through the same glyph paths. Glass now draws the body copy opaque, which replaces that material inside the glyph. No Samsung setting or view is changed: with glass off or not composable, the native blur and alpha return on the next frame.
+- **Fill colour.** The diagnostic fill is now saturated magenta.
+
+Steps for this round: (1) glass with Samsung clock blur off; (2) glass with Samsung clock blur on, with adaptive colour left as you use it; (3) glass with the adaptive font. Expect `CLOCK_BACKDROP_READY`, `CLOCK_BACKDROP_STATE ... verdict=admitted`, then `CLOCK_SHADER_APPLIED mode=2 ... nativeBlur=replaced|none` and `CLOCK_DRAW_COMMIT`.
+
+The adaptive font logged `requestedHegt=false applied=wght:700`: Samsung sent no HEGT for that clock (no stretched heights). Expansion is verified on the host and still has to be confirmed on a stretched clock.
+
+# Fourth round
 
 Third-round evidence (`5106b85`): fill and the font preset confirmed on device; 20 glass requests admitted and routed to the body primitive, all rejected `reason=wallpaper`, with no `CLOCK_BACKDROP_*` event.
 

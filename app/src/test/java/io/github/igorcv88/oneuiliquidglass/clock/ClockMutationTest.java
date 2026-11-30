@@ -22,7 +22,9 @@ public class ClockMutationTest {
     @Test public void admitsDirectRecorderButKeepsNativeOwnersForUnsupportedStates() {
         GlyphFill.Role single = GlyphFill.Role.SINGLE;
         assertNull(GlyphFill.drawRejection(1, true, true, true, single));
-        assertEquals("nativeBlur", GlyphFill.drawRejection(2, true, true, true, single));
+        // Fourth physical run: 30 glass requests with Samsung blur on were all rejected here.
+        assertNull(GlyphFill.drawRejection(2, true, true, true, single));
+        assertNull(GlyphFill.drawRejection(2, true, true, true, GlyphFill.Role.BODY));
         // The OEM palette shader no longer excludes the clock: its body pass is admitted.
         assertNull(GlyphFill.drawRejection(1, true, true, false, GlyphFill.Role.BODY));
         assertNull(GlyphFill.drawRejection(2, true, true, false, GlyphFill.Role.BODY));

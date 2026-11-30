@@ -46,7 +46,8 @@ public class ClockPassRoutingTest {
         assertTrue("native body is the red palette", isRed(nativeOut.getPixel(body[0], body[1])));
         int replaced = filled.getPixel(body[0], body[1]);
         assertFalse("fill is visibly distinct from the OEM palette", isRed(replaced));
-        assertTrue("diagnostic fill colour", Color.blue(replaced) > 200 && Color.green(replaced) > 150);
+        assertTrue("magenta diagnostic fill: " + Integer.toHexString(replaced),
+                Color.red(replaced) > 180 && Color.green(replaced) < 60 && Color.blue(replaced) > 180);
         assertShadowOnlyPixelsEqual(fill, nativeOut, filled);
         assertNativePaintRestored(fill);
     }
@@ -91,6 +92,92 @@ public class ClockPassRoutingTest {
         assertTrue("transmitted backdrop, not the palette: " + Integer.toHexString(pixel),
                 Color.green(pixel) > Color.red(pixel) + 40);
         assertNativePaintRestored(glass);
+    }
+
+    @Test public void glassReplacesTheSamsungBlurMaterialWithAnOpaqueBody() {
+        Bitmap wallpaper = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        wallpaper.eraseColor(0xff20c040);
+        Widget glass = widget(2).withPalette().withBlur();
+        glass.material = glassMaterial(glass, wallpaper);
+        Bitmap out = glass.renderHardware();
+        // HEAD rejected this draw with reason=nativeBlur.
+        assertEquals(List.of(false, true), glass.canvas.replaced);
+        assertEquals(255, glass.canvas.paints.get(1).getAlpha());
+        assertEquals("native Paint keeps the blur alpha", 127, glass.paint.getAlpha());
+        int[] body = glass.bodyPixel();
+        int pixel = out.getPixel(body[0], body[1]);
+        assertEquals(255, Color.alpha(pixel));
+        assertTrue(Integer.toHexString(pixel), Color.green(pixel) > Color.red(pixel) + 40);
+    }
+
+    @Test public void fillAndFallbackKeepTheSamsungBlurMaterial() {
+        Widget fill = widget(1).withPalette().withBlur();
+        fill.render();
+        assertEquals("fill is not the glass material: native alpha kept", 127, fill.canvas.paints.get(1).getAlpha());
+
+        Widget fallback = widget(2).withPalette().withBlur();
+        fallback.material = (pass, paint, outline) -> null;   // backdrop unavailable
+        fallback.render();
+        assertEquals(List.of(false, false), fallback.canvas.replaced);
+        assertEquals(127, fallback.canvas.paints.get(1).getAlpha());
+        assertSame(fallback.palette, fallback.canvas.paints.get(1).getShader());
+        assertNativePaintRestored(fallback);
+    }
+
+    @Test public void rapidToggleLeavesNoTransactionBehind() {
+        Widget widget = widget(0).withPalette().withShadow();
+        int[] modes = {2, 0, 1, 2, 0, 1, 1, 0};
+        widget.material = (pass, paint, outline) -> pass.mode == 1 ? GlyphFill.diagnosticFill(90f)
+                : new LinearGradient(0, 0, 1, 1, Color.GREEN, Color.GREEN, Shader.TileMode.CLAMP);
+        for (int mode : modes) {
+            widget.mode = mode;
+            widget.roles.clear();
+            int before = widget.canvas == null ? 0 : widget.canvas.replaced.size();
+            widget.render();
+            List<Boolean> frame = widget.canvas.replaced.subList(before, widget.canvas.replaced.size());
+            assertEquals("mode " + mode, mode == 0 ? List.of(false, false) : List.of(false, true), frame);
+            assertNull("no pass left on the thread", widget.router.active());
+            assertNativePaintRestored(widget);
+        }
+    }
+
+    @Test public void backdropAdmissionAndGlassComposeEndToEnd() {
+        LockBackdropSourceTest.FakeEngine engine = new LockBackdropSourceTest.FakeEngine();
+        engine.width = W;
+        engine.height = H;
+        LockBackdropSource source = new LockBackdropSource(Runnable::run, Runnable::run, null,
+                new LockBackdropSourceTest.Events());
+        source.attach(engine);
+        source.setEnabled(true);
+        source.current();
+        engine.visible = false;                                // the fourth run's engineHidden state
+        LockBackdropSource.Frame frame = source.current();
+        assertNotNull(frame);
+        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, W, H));
+        Widget glass = widget(2).withPalette().withBlur();
+        glass.material = glassMaterial(glass, frame.bitmap().getConfig() == Bitmap.Config.HARDWARE
+                ? frame.bitmap().copy(Bitmap.Config.ARGB_8888, false) : frame.bitmap());
+        Bitmap out = glass.renderHardware();
+        assertEquals(List.of(false, true), glass.canvas.replaced);
+        // FakeEngine paints yellow on the left half: the "1" at x=20..70 transmits it, opaque.
+        int[] body = glass.bodyPixel();
+        int pixel = out.getPixel(body[0], body[1]);
+        assertEquals(255, Color.alpha(pixel));
+        assertTrue("yellow wallpaper through the glyph: " + Integer.toHexString(pixel),
+                Color.red(pixel) > 150 && Color.green(pixel) > 150 && Color.blue(pixel) < 140);
+    }
+
+    private static GlyphRouter.Material glassMaterial(Widget widget, Bitmap wallpaper) {
+        return (pass, paint, outline) -> {
+            Path path = new Path();
+            paint.getTextPath(widget.text, 0, widget.text.length(), 0f, 0f, path);
+            GlyphGlass.Geometry geometry = GlyphGlass.rasterize(path);
+            android.graphics.RuntimeShader shader = GlyphGlass.create(geometry, wallpaper, W, H);
+            android.graphics.Matrix toScreen = new android.graphics.Matrix();
+            toScreen.setTranslate(widget.tx, widget.ty);
+            assertTrue(GlyphGlass.position(shader, toScreen, new float[9]));
+            return shader;
+        };
     }
 
     @Test public void strokedOutlineModeTargetsOnlyTheNativePath() {
@@ -178,7 +265,8 @@ public class ClockPassRoutingTest {
     /** AOD 8.9.67.3 ClockNonePaddingTextView + NonePaddingTextView draw bodies (nonePaddingMode). */
     static final class Widget {
         final GlyphRouter router = new GlyphRouter();
-        final int mode;
+        int mode;
+        boolean nativeBlur;
         final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         final Typeface typeface = Typeface.DEFAULT_BOLD;
         final String text = "12";
@@ -209,6 +297,13 @@ public class ClockPassRoutingTest {
             palette = new LinearGradient(0, -90, 0, 0, Color.RED, Color.RED, Shader.TileMode.CLAMP);
             paint.setColor(-1);
             paint.setShader(palette);
+            return this;
+        }
+
+        /** ClockBlurManager.applyAnimatedAlpha(127) over a SemBlurInfo host: half-alpha body. */
+        Widget withBlur() {
+            nativeBlur = true;
+            textColor = Color.argb(127, 255, 255, 255);
             return this;
         }
 
@@ -285,8 +380,9 @@ public class ClockPassRoutingTest {
             if (mode != 0) {
                 GlyphFill.Role role = router.role(this, paint);
                 roles.add(role);
-                String rejection = GlyphFill.drawRejection(mode, true, true, false, role);
+                String rejection = GlyphFill.drawRejection(mode, true, true, nativeBlur, role);
                 pass = router.begin(this, c, paint, role, rejection == null ? mode : 0);
+                pass.opaque = pass.mode == 2 && nativeBlur;
             }
             try {
                 if (paint.getShader() == null) paint.setColor(textColor);

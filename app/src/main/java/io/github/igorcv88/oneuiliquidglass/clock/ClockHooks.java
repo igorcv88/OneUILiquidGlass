@@ -51,6 +51,8 @@ public final class ClockHooks {
             "common_hour1st", "common_minute10th", "common_minute1st", "common_stretch_hour10th",
             "common_stretch_hour1st", "common_stretch_colon", "common_stretch_minute10th", "common_stretch_minute1st");
     private static final Map<View, Glyph> GLYPHS = new WeakHashMap<>();
+    /** Every digit slot that reached onDraw, admitted or not: a toggle must re-record all of them. */
+    private static final Map<View, Boolean> SEEN = new WeakHashMap<>();
     private static final Map<String, Long> LAST_EVENTS = new HashMap<>();
     private static final Paint OUTLINE = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -178,11 +180,16 @@ public final class ClockHooks {
     }
 
     static void invalidateGlyphs() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(ClockHooks::invalidateGlyphs);
+            return;
+        }
         boolean clearGlass = !enabled(ProductFlags.CLOCK_GLASS);
         GLYPHS.forEach((view, state) -> {
             if (clearGlass) state.clearOptics();
             view.invalidate();
         });
+        SEEN.keySet().forEach(View::invalidate);
     }
 
     static void event(String name, String detail) {
@@ -343,6 +350,7 @@ public final class ClockHooks {
 
         private void begin(XC_MethodHook.MethodHookParam p) {
             if (!active || p.thisObject.getClass() != noPadding || Looper.myLooper() != Looper.getMainLooper()) return;
+            if (SEEN.size() < 64) SEEN.put((View) p.thisObject, Boolean.TRUE);
             boolean diagnostic = enabled(ProductFlags.CLOCK_GEOMETRY);
             int mode = enabled(ProductFlags.CLOCK_GLASS) ? 2 : enabled(ProductFlags.CLOCK_FILL) ? 1 : 0;
             boolean preset = adaptive != null && enabled(ProductFlags.CLOCK_ADAPTIVE);
@@ -375,6 +383,7 @@ public final class ClockHooks {
                 }
                 if (!diagnostic && draw.mode == 0) return;
                 draw.pass = router.begin(view, canvas, paint, role, draw.mode);
+                draw.pass.opaque = draw.mode == 2 && glyph.nativeBlur;
                 draw.pass.tag = draw;
                 p.setObjectExtra(TRANSACTION, draw);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -411,7 +420,8 @@ public final class ClockHooks {
                         p.setObjectExtra(TRANSACTION, draw);
                         draw.outcome("shader");
                         draw.log("CLOCK_SHADER_APPLIED", "mode=" + draw.mode + " pass="
-                                + pass.role.name().toLowerCase() + " nativeShadow=" + pass.nativeShadowDrawn);
+                                + pass.role.name().toLowerCase() + " nativeShadow=" + pass.nativeShadowDrawn
+                                + " nativeBlur=" + (pass.opaque ? "replaced" : "none"));
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
                         draw.glyph.clearOptics();
                         draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;

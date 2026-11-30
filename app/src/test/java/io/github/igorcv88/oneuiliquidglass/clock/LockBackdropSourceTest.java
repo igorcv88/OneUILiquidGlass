@@ -36,7 +36,7 @@ public class LockBackdropSourceTest {
         // The engine drew long before glass was switched on; only its registration was seen.
         source.attach(engine);
         source.setEnabled(true);
-        assertNull("first request starts production", source.current());
+        // The request runs (synchronously here) and the texture is served by the same call.
         LockBackdropSource.Frame frame = source.current();
         assertNotNull(frame);
         assertEquals("engine:test", frame.route());
@@ -177,6 +177,80 @@ public class LockBackdropSourceTest {
         assertTrue(mid > 60 && mid < 200);
     }
 
+
+    private static LockBackdropSource.Frame publish(LockBackdropSource source, FakeEngine engine) {
+        source.attach(engine);
+        source.setEnabled(true);
+        source.current();
+        LockBackdropSource.Frame frame = source.current();
+        assertNotNull(frame);
+        return frame;
+    }
+
+    @Test public void aPublishedTextureStaysValidWhileTheEngineIsHidden() {
+        // Fourth physical run: READY gen 9/11/13, then forView rejected every draw with engineHidden.
+        FakeEngine engine = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(source, engine);
+        engine.visible = false;
+        assertSame(frame, source.current());
+        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+        engine.zoom = true;  // a hidden engine's animator does not transform the displayed wallpaper
+        assertNull(LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+        engine.visible = true;
+        assertEquals("zoom", LockBackdropSource.admission(frame, source.engine(), true, true, engine.width, engine.height));
+    }
+
+    @Test public void anInactiveOrPreviewEngineNeverDisplacesTheSelectedOne() {
+        FakeEngine lock = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(source, lock);
+        FakeEngine preview = new FakeEngine();
+        preview.preview = true;
+        FakeEngine hidden = new FakeEngine();
+        hidden.visible = false;
+        FakeEngine dead = new FakeEngine();
+        dead.alive = false;
+        for (FakeEngine e : new FakeEngine[] {preview, hidden, dead}) source.attach(e);  // onVisibilityChanged / redraw hooks
+        assertSame(lock, source.engine());
+        assertSame(frame, source.current());
+        // The selected engine is destroyed: the remaining live lock engine takes over.
+        source.invalidate(lock, true);
+        assertSame(hidden, source.engine());
+        // A visible engine outranks a hidden one.
+        FakeEngine shown = new FakeEngine();
+        source.attach(shown);
+        assertSame(shown, source.engine());
+    }
+
+    @Test public void aWallpaperChangeInvalidatesThePreviousTexture() {
+        FakeEngine engine = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(new ArrayDeque<Runnable>()::add, DIRECT, null, new Events());
+        // Render synchronously first.
+        LockBackdropSource direct = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(direct, engine);
+        engine.wallpaper = "6:13:3";
+        assertEquals("wallpaperChanged",
+                LockBackdropSource.admission(frame, direct.engine(), true, true, engine.width, engine.height));
+        LockBackdropSource.Frame next = direct.current();
+        assertNotNull("re-rendered for the new wallpaper", next);
+        assertNotSame(frame, next);
+        assertNull(LockBackdropSource.admission(next, direct.engine(), true, true, engine.width, engine.height));
+        assertNull(source.current());
+    }
+
+    @Test public void admissionChecksSceneAndSize() {
+        FakeEngine engine = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        LockBackdropSource.Frame frame = publish(source, engine);
+        assertEquals("display", LockBackdropSource.admission(frame, engine, false, true, engine.width, engine.height));
+        assertEquals("rotation", LockBackdropSource.admission(frame, engine, true, false, engine.width, engine.height));
+        assertEquals("rootSize", LockBackdropSource.admission(frame, engine, true, true, engine.width, engine.height - 1));
+        assertEquals("noFrame", LockBackdropSource.admission(null, engine, true, true, 1, 1));
+        engine.alive = false;
+        assertEquals("engineDestroyed", LockBackdropSource.admission(frame, engine, true, true, engine.width, engine.height));
+    }
+
     static final class Events implements LockBackdropSource.Listener {
         int ready;
         final List<String> reasons = new ArrayList<>();
@@ -187,15 +261,19 @@ public class LockBackdropSourceTest {
     }
 
     static final class FakeEngine implements LockBackdropSource.Engine {
-        final int width = 108, height = 234;
-        boolean main = true, paint = true;
+        int width = 108, height = 234;
+        boolean main = true, paint = true, visible = true, alive = true, preview = false, zoom = false;
+        String wallpaper = "6:12:3";
         String dim = "none", nativeResult = "engine:test", surfaceResult = "!surface:none";
         int nativeDraws;
 
         @Override public boolean mainLock() { return main; }
-        @Override public boolean visible() { return true; }
+        @Override public boolean visible() { return visible; }
+        @Override public boolean alive() { return alive; }
+        @Override public boolean preview() { return preview; }
+        @Override public String wallpaperIdentity() { return wallpaper; }
         @Override public int[] surfaceSize() { return new int[] {width, height}; }
-        @Override public boolean transforming() { return false; }
+        @Override public boolean transforming() { return zoom; }
         @Override public String stateKey() { return dim; }
         @Override public String drawNative(Bitmap target) {
             nativeDraws++;
