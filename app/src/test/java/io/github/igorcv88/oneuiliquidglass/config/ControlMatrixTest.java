@@ -160,8 +160,8 @@ public class ControlMatrixTest {
         // Opt-in surfaces outside the notification lanes: default off, each with its own reader.
         String live = new String(Files.readAllBytes(SRC.resolve("hooks/ongoing/LiveSurfaceHooks.java")), StandardCharsets.UTF_8);
         String qs = new String(Files.readAllBytes(SRC.resolve("hooks/QuickSettingsHooks.java")), StandardCharsets.UTF_8);
-        String clockHooks = Files.readString(SRC.resolve("clock/ClockHooks.java"));
-        String adaptiveClock = Files.readString(SRC.resolve("clock/AdaptiveClock.java"));
+        String clockHooks = new String(Files.readAllBytes(SRC.resolve("clock/ClockHooks.java")), StandardCharsets.UTF_8);
+        String adaptiveClock = new String(Files.readAllBytes(SRC.resolve("clock/AdaptiveClock.java")), StandardCharsets.UTF_8);
         for (String k : ProductFlags.OPT_IN) {
             assertFalse(k, ProductFlags.defaultEnabled(k));
             String clockFlag = switch (k) {

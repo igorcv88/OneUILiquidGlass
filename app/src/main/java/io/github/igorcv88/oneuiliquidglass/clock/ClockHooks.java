@@ -24,6 +24,7 @@ import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
 import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -117,6 +118,14 @@ public final class ClockHooks {
         }
     }
 
+    static void deoptimize(Method method) {
+        try {
+            XposedBridge.class.getMethod("deoptimizeMethod", Member.class).invoke(null, method);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            event("CLOCK_DEOPT_UNAVAILABLE", method.getName());
+        }
+    }
+
     static boolean loaderActive(ClassLoader loader) {
         Binding current = binding;
         return current != null && current.active && current.loader == loader;
@@ -139,6 +148,7 @@ public final class ClockHooks {
             if (version != ClockContract.AOD_VERSION) return;
             ClockContract.owned(loader, PLUGIN);
             binding = new Binding(loader);
+            binding.prime();
             event("CLOCK_LOADER_RESOLVED", "pluginVersion=" + version);
         } catch (ReflectiveOperationException | PackageManager.NameNotFoundException | RuntimeException | LinkageError e) {
             event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
@@ -151,6 +161,8 @@ public final class ClockHooks {
 
     public static void onConfigChanged() {
         if (!installed) return;
+        Binding current = binding;
+        if (current != null) current.prime();
         ClockBackdrop source = backdrop;
         if (source != null) source.configurationChanged();
         invalidateGlyphs();
@@ -164,11 +176,13 @@ public final class ClockHooks {
         });
     }
 
-    static synchronized void event(String name, String detail) {
+    static void event(String name, String detail) {
         long now = SystemClock.uptimeMillis();
-        Long last = LAST_EVENTS.get(name);
-        if (last != null && now - last < 2000) return;
-        LAST_EVENTS.put(name, now);
+        synchronized (LAST_EVENTS) {
+            Long last = LAST_EVENTS.get(name);
+            if (last != null && now - last < 2000) return;
+            LAST_EVENTS.put(name, now);
+        }
         Log.i(TAG, name + " " + detail);
     }
 
@@ -177,7 +191,9 @@ public final class ClockHooks {
         volatile boolean active = true;
         final Class<?> horizontal, vertical, abs, noPadding, basic;
         final Field dozing, dozeAmount, mediaExpanded, blur, paddingMode, rotate, translateX, translateY, stroked;
-        final Method category, noPaddingPath, basicPath;
+        final Method category, noPaddingPath, basicPath, parentDraw, glyphDraw;
+        final AdaptiveClock adaptive;
+        private boolean prepared;
         final ThreadLocal<Draw> current = new ThreadLocal<>();
 
         Binding(ClassLoader loader) throws ReflectiveOperationException {
@@ -204,12 +220,13 @@ public final class ClockHooks {
             translateY = ClockContract.field(parent, "P", float.class);
             noPaddingPath = ClockContract.method(noPadding, "getPathForBlur", Path.class);
             basicPath = ClockContract.method(basic, "getPathForBlur", Path.class);
-            Method draw = ClockContract.method(parent, "onDraw", void.class, Canvas.class);
+            parentDraw = ClockContract.method(parent, "onDraw", void.class, Canvas.class);
+            glyphDraw = ClockContract.method(noPadding, "onDraw", void.class, Canvas.class);
             Method glyphPass = ClockContract.method(parent, "f", void.class);
             Method plainDraw = ClockContract.method(basic, "onDraw", void.class, Canvas.class);
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
             try {
-                hooks.add(XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                hooks.add(XposedBridge.hookMethod(parentDraw, new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam p) {
                         begin(p);
                     }
@@ -241,11 +258,24 @@ public final class ClockHooks {
                 for (XC_MethodHook.Unhook hook : hooks) hook.unhook();
                 throw e;
             }
+            AdaptiveClock preset = null;
             try {
-                new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER), abs);
+                preset = new AdaptiveClock(loader, ClockContract.owned(loader, ClockContract.PROVIDER), abs);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 event("CLOCK_PRESET_FALLBACK", "contract:" + e.getClass().getSimpleName());
             }
+            adaptive = preset;
+        }
+
+        synchronized void prime() {
+            if (!prepared && (enabled(ProductFlags.CLOCK_GLASS) || enabled(ProductFlags.CLOCK_FILL)
+                    || enabled(ProductFlags.CLOCK_GEOMETRY))) {
+                prepared = true;
+                // ART can inline the bridge into the child and the empty preparation into the base.
+                deoptimize(glyphDraw);
+                deoptimize(parentDraw);
+            }
+            if (adaptive != null && enabled(ProductFlags.CLOCK_ADAPTIVE)) adaptive.prime();
         }
 
         private void begin(XC_MethodHook.MethodHookParam p) {
@@ -324,7 +354,9 @@ public final class ClockHooks {
                         paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
                         view.getFontFeatureSettings(), view.getLetterSpacing());
                 if (key.text().isEmpty() || key.text().length() > 16) return;
-                if (!key.equals(glyph.shape)) requestGeometry(view, glyph, key, paint);
+                if (!key.equals(glyph.shape) && SystemClock.uptimeMillis() >= glyph.retryAt) {
+                    requestGeometry(view, glyph, key, paint);
+                }
                 if (glyph.geometry == null) return;
                 if (glyph.shader == null || glyph.frame != frame) {
                     glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height());
@@ -341,6 +373,7 @@ public final class ClockHooks {
                 if (GlyphGlass.position(glyph.shader, transform, glyph.matrixValues)) draw.apply(glyph.shader);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
                 draw.glyph.clearOptics();
+                draw.glyph.retryAt = SystemClock.uptimeMillis() + 1000L;
                 event("CLOCK_FALLBACK_NATIVE", e.getClass().getSimpleName());
             }
         }
@@ -352,7 +385,9 @@ public final class ClockHooks {
             else current.set(draw.previous);
             if (draw.paint != null) {
                 draw.paint.setShader(null);
-                if (!p.hasThrowable()) event("CLOCK_DRAW_COMMIT", draw.mode == 2 ? "glass" : "debugFill");
+                if (!p.hasThrowable()) event("CLOCK_DRAW_COMMIT",
+                        (draw.mode == 2 ? "glass" : "debugFill") + " drawNs="
+                                + (SystemClock.elapsedRealtimeNanos() - draw.started));
             }
             if (draw.diagnostic && !p.hasThrowable()) {
                 try {
@@ -415,6 +450,7 @@ public final class ClockHooks {
         final Glyph glyph;
         final Canvas canvas;
         final Draw previous;
+        final long started = SystemClock.elapsedRealtimeNanos();
         final boolean diagnostic;
         final int mode;
         Paint paint;
@@ -440,6 +476,7 @@ public final class ClockHooks {
         final Matrix matrix = new Matrix();
         final float[] matrixValues = new float[9];
         boolean nativeBlur;
+        long retryAt;
         Shape shape;
         GlyphGlass.Geometry geometry;
         RuntimeShader shader;

@@ -11,6 +11,8 @@ import java.util.List;
 /** A module preset using Samsung's existing rounded HEGT font and native height solver. */
 final class AdaptiveClock {
     private final ThreadLocal<Object> activeProvider = new ThreadLocal<>();
+    private final Method create, prepare, measure;
+    private boolean primed;
 
     AdaptiveClock(ClassLoader loader, Class<?> provider, Class<?> clock) throws ReflectiveOperationException {
         Class<?> data = ClockContract.owned(loader, "com.samsung.android.clockpack.plugins.clock.ClockFontData");
@@ -23,8 +25,9 @@ final class AdaptiveClock {
         Method admitted = ClockContract.method(provider, "canApplyStretchFont", boolean.class, Integer.class, int.class);
         Constructor<?> ctor = data.getDeclaredConstructor(int.class, String.class, Integer.class,
                 Integer.class, List.class);
-        Method create = ClockContract.method(provider, "getClockView", clock, int.class);
-        Method measure = ClockContract.method(provider, "measureClockSize", pair, int.class);
+        create = ClockContract.method(provider, "getClockView", clock, int.class);
+        prepare = ClockContract.method(provider, "getClockView", clock, int.class, boolean.class);
+        measure = ClockContract.method(provider, "measureClockSize", pair, int.class);
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         try {
             XC_MethodHook scope = new XC_MethodHook() {
@@ -67,6 +70,14 @@ final class AdaptiveClock {
             for (XC_MethodHook.Unhook hook : hooks) hook.unhook();
             throw e;
         }
+    }
+
+    synchronized void prime() {
+        if (primed) return;
+        primed = true;
+        ClockHooks.deoptimize(create);
+        ClockHooks.deoptimize(prepare);
+        ClockHooks.deoptimize(measure);
     }
 
     static int roundedType(int selected) {

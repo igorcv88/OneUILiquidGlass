@@ -12,6 +12,8 @@ import android.graphics.Shader;
 
 /** Glyph-space distance feeds the lens. The OEM glyph draw supplies coverage and antialiasing. */
 final class GlyphGlass {
+    static final float REFRACTION_PIXELS = .55f;
+    static final float BLUR_RADIUS_PIXELS = 3f;
     private static final String SOURCE = """
             uniform shader backdrop;
             uniform shader contour;
@@ -21,6 +23,8 @@ final class GlyphGlass {
             uniform float2 axisY;
             uniform float2 screenOrigin;
             uniform float2 wallpaperScale;
+            uniform float refractionPixels;
+            uniform float blurRadius;
 
             float distanceAt(float2 p) { return contour.eval(p).r * 16.0; }
 
@@ -30,7 +34,7 @@ final class GlyphGlass {
 
             half4 blurAt(float2 p) {
                 // The same kernel samples both the bevel and the body, in wallpaper space.
-                const float r = 3.0;
+                float r = blurRadius;
                 half4 sum = sampleAt(p) * 0.25;
                 sum += (sampleAt(p + float2(r, 0.0)) + sampleAt(p - float2(r, 0.0))
                       + sampleAt(p + float2(0.0, r)) + sampleAt(p - float2(0.0, r))) * 0.125;
@@ -47,7 +51,7 @@ final class GlyphGlass {
                         distanceAt(uv + float2(0.0, 1.0)) - distanceAt(uv - float2(0.0, 1.0)));
                 // Bounded vector fades at medial-axis cancellations and at either band junction.
                 float band = smoothstep(0.0, 1.75, d) * (1.0 - smoothstep(2.0, 7.0, d));
-                float2 shift = gradient * (1.4 * band / max(1.0, length(gradient)));
+                float2 shift = gradient * (refractionPixels * band / max(1.0, length(gradient)));
                 float2 q = p + shift;
                 float2 screen = screenOrigin + axisX * q.x + axisY * q.y;
                 half3 transmitted = blurAt(screen).rgb;
@@ -93,6 +97,8 @@ final class GlyphGlass {
         BitmapShader screen = new BitmapShader(wallpaper, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         screen.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
         shader.setInputShader("backdrop", screen);
+        shader.setFloatUniform("refractionPixels", REFRACTION_PIXELS);
+        shader.setFloatUniform("blurRadius", BLUR_RADIUS_PIXELS);
         shader.setFloatUniform("origin", geometry.left(), geometry.top());
         shader.setFloatUniform("rasterScale", geometry.scale());
         shader.setFloatUniform("wallpaperScale", wallpaper.getWidth() / (float) width,
