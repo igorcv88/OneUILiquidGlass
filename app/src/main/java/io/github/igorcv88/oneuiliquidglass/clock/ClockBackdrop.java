@@ -8,6 +8,7 @@ import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Surface;
 import android.view.View;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -173,7 +174,7 @@ final class ClockBackdrop {
         if (animation != null && (animationScale.getFloat(animation) != 1f
                 || Boolean.TRUE.equals(playing.invoke(animation)))) return null;
         if (view.getDisplay() == null || view.getDisplay().getDisplayId() != 0
-                || view.getDisplay().getRotation() != 0) return null;
+                || view.getDisplay().getRotation() != Surface.ROTATION_0) return null;
         View root = view.getRootView();
         return root.getWidth() == current.width && root.getHeight() == current.height ? current : null;
     }
