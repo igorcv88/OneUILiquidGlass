@@ -235,6 +235,7 @@ final class ClockBackdrop {
     private String replay(Canvas canvas, LockBackdropSource.Observation seen) {
         Adapter engine = (Adapter) backdrop.engine();
         if (engine == null) return "!noEngine";
+        if (android.os.Build.VERSION.SDK_INT < 34) return "!sdk";
         try {
             Object image = source.get(engine.engine);
             String filter = (String) filterData.invoke(supplier.invoke(image));
