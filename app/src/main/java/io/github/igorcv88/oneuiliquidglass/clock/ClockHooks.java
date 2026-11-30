@@ -464,7 +464,7 @@ public final class ClockHooks {
             TextView view = draw.view;
             if (draw.mode == 1) return GlyphFill.diagnosticFill(view.getTextSize());
             ClockBackdrop source = backdrop;
-            ClockBackdrop.Frame frame = source == null ? null : source.forView(view);
+            LockBackdropSource.Frame frame = source == null ? null : source.forView(view);
             Glyph glyph = draw.glyph;
             if (frame == null) {
                 glyph.shader = null;
@@ -619,7 +619,7 @@ public final class ClockHooks {
         Shape shape;
         GlyphGlass.Geometry geometry;
         RuntimeShader shader;
-        ClockBackdrop.Frame frame;
+        LockBackdropSource.Frame frame;
 
         Glyph(KeyguardManager lock, View owner, String slot) {
             this.lock = lock;

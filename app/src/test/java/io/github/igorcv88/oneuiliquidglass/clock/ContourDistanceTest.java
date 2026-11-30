@@ -34,6 +34,6 @@ public class ContourDistanceTest {
     }
 
     private static int at(int[] mask, int width, int x, int y) {
-        return mask[y * width + x] & 0xff;
+        return mask[y * width + x] >> 16 & 0xff;
     }
 }

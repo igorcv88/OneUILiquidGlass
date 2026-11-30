@@ -7,3 +7,9 @@ Copyright Gradle, Inc. / the original authors as retained in script headers.
 
 The Xposed API is a compile-only dependency supplied by LSPosed at runtime.
 No Xposed API implementation is bundled in this module.
+
+app/src/main/resources/oulg/clock/oulg_adaptive_clock.ttf ("OULG Adaptive Clock") is a
+modified version of Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter),
+licensed under the SIL Open Font License, Version 1.1 (app/src/main/resources/oulg/clock/OFL-Inter.txt).
+Modifications: tabular digits and case colon only, rescaled, and a HEGT height axis added by
+tools/clock-font/build_adaptive_clock_font.py. No Apple or Samsung font data is distributed.

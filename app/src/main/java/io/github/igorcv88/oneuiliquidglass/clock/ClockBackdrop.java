@@ -1,44 +1,68 @@
 package io.github.igorcv88.oneuiliquidglass.clock;
 
+import android.app.WallpaperManager;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.PixelCopy;
 import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
 import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
-/** Only the static DZIF image engine on the primary lock wallpaper surface. */
+/**
+ * SystemUI 17 (DZIF) image-wallpaper adapter for {@link LockBackdropSource}.
+ *
+ * <p>Contract from the decompiled SystemUI APK: {@code ImageEngine.drawFrameOnCanvas(Canvas, long,
+ * Rect, Bitmap, ArrayList, float)} draws to the wallpaper surface when the canvas is null and into the
+ * given canvas otherwise ({@code customCanvas}); {@code drawFullQualityFrame(Canvas, Rect)} loads the
+ * stored image and runs it (used natively by onGetScreenshot); the source bitmap of a full-quality
+ * draw is recycled right after it, so a reference kept from a hook is not a usable backdrop. The
+ * keyguard zoom ({@code WallpaperAnimator.mCurrentScale}) starts at 0 until the first transition and
+ * settles at 1 while the lock screen is shown.</p>
+ */
 final class ClockBackdrop {
     private static final String PACKAGE = "com.android.systemui.wallpaper.";
     private static final String IMAGE = PACKAGE + "engines.image.";
-    private static final int MAIN_LOCK = 6;
-    private static final int MAX_EDGE = 1440;
+    /** WallpaperManager semantic flags: FLAG_LOCK and the main-display mode bit. */
+    static final int LOCK = 2, MAIN_DISPLAY = 4;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "oulg-clock-backdrop");
+        t.setDaemon(true);
+        return t;
+    });
+    private static HandlerThread copyThread;
 
-    record Frame(Bitmap bitmap, int width, int height, WeakReference<Object> engine) {}
-
-    private final Field source, wallpaperType, paint, animator, animationScale, sizeWarning;
-    private final Method visible, which, supplier, filterData, scrolling, nearestCrop, playing;
-    private final Class<?> managerSupplier;
-    private volatile Frame frame;
-    private WeakReference<Bitmap> previous = new WeakReference<>(null);
-    private int previousWidth;
-    private int previousHeight;
-    private Rect previousCrop;
-    private Object previousFilter;
+    private final Field source, wallpaperType, paint, animator, animationScale, sizeWarning, holder, lock,
+            downScaled, itemSet, itemBitmap, itemCrops, itemScale, alive;
+    private final Method visible, which, sourceWhich, supplier, filterData, playing, drawFrame, fullQuality,
+            appContext;
+    private final Map<Object, Adapter> adapters = new WeakHashMap<>();
+    final LockBackdropSource backdrop;
 
     ClockBackdrop(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> engine = ClockContract.owned(loader, IMAGE + "ImageEngine");
@@ -47,64 +71,92 @@ final class ClockBackdrop {
         Class<?> animation = ClockContract.owned(loader, PACKAGE + "engines.WallpaperAnimator");
         Class<?> imageSource = ClockContract.owned(loader, IMAGE + "ImageSource");
         Class<?> imageSupplier = ClockContract.owned(loader, IMAGE + "ImageSource$ImageSupplier");
-        Class<?> cropHelper = ClockContract.owned(loader, PACKAGE + "utils.IntelligentCropHelper");
-        managerSupplier = ClockContract.owned(loader, IMAGE + "WallpaperManagerImageSupplier");
+        Class<?> manager = ClockContract.owned(loader, IMAGE + "DownScaledSourceBitmapManager");
+        Class<?> item = ClockContract.owned(loader, IMAGE + "DownScaledSourceBitmapManager$Item");
         source = ClockContract.field(engine, "mWallpaperSource", imageSource);
         wallpaperType = ClockContract.field(imageSource, "mWallpaperType", int.class);
         paint = ClockContract.field(engine, "mBitmapPaint", Paint.class);
         animator = ClockContract.field(engine, "mWallpaperAnimator", animation);
         animationScale = ClockContract.field(animation, "mCurrentScale", float.class);
         sizeWarning = ClockContract.field(engine, "mIsWallpaperSizeWarningEnabled", boolean.class);
+        holder = ClockContract.field(engine, "mSurfaceHolder", SurfaceHolder.class);
+        lock = ClockContract.field(engine, "mLock", Object.class);
+        alive = ClockContract.field(engine, "mIsEngineAlive", boolean.class);
+        downScaled = ClockContract.field(engine, "mDownScaledSourceBitmapManager", manager);
+        itemSet = ClockContract.field(manager, "mSourceBitmapSet", java.util.HashMap.class);
+        itemBitmap = ClockContract.field(item, "mBitmap", Bitmap.class);
+        itemCrops = ClockContract.field(item, "mCropRects", ArrayList.class);
+        itemScale = ClockContract.field(item, "mScale", float.class);
         visible = ClockContract.method(engineBase, "isVisible", boolean.class);
         which = ClockContract.method(engineBase, "getWhich", int.class);
+        sourceWhich = ClockContract.method(engineBase, "getSourceWhich", int.class);
+        appContext = ClockContract.method(engineBase, "getAppContext", Context.class);
         supplier = ClockContract.method(imageSource, "getSupplier", imageSupplier);
-        filterData = ClockContract.method(managerSupplier, "getFilterData", String.class);
-        scrolling = ClockContract.method(managerSupplier, "supportWallpaperScrolling", boolean.class);
-        nearestCrop = ClockContract.method(cropHelper, "getNearestCropHint", Rect.class, Point.class, ArrayList.class);
+        filterData = imageSupplier.getMethod("getFilterData");
         playing = ClockContract.method(animation, "isPlaying", boolean.class);
-        Method draw = ClockContract.method(engine, "drawFrameOnCanvas", state,
+        drawFrame = ClockContract.method(engine, "drawFrameOnCanvas", state,
                 Canvas.class, long.class, Rect.class, Bitmap.class, ArrayList.class, float.class);
+        fullQuality = ClockContract.method(engine, "drawFullQualityFrame", void.class, Canvas.class, Rect.class);
         Method destroy = ClockContract.method(engine, "onDestroy", void.class);
         Method whichChanged = ClockContract.method(engine, "onWhichChanged", void.class, int.class);
-        Method surfaceDestroyed = ClockContract.method(engine, "onSurfaceDestroyed", void.class,
-                android.view.SurfaceHolder.class);
+        Method surfaceDestroyed = ClockContract.method(engine, "onSurfaceDestroyed", void.class, SurfaceHolder.class);
         Method surfaceChanged = ClockContract.method(engine, "onSurfaceChanged", void.class,
-                android.view.SurfaceHolder.class, int.class, int.class, int.class);
+                SurfaceHolder.class, int.class, int.class, int.class);
         Method dimChanged = ClockContract.method(engine, "onApplyDarkModeDimSettingChanged", void.class);
+        Method visibility = ClockContract.method(engine, "onVisibilityChanged", void.class, boolean.class);
+        Method redraw = ClockContract.method(engine, "onSurfaceRedrawNeeded", void.class, SurfaceHolder.class);
         Method scaleChanged = ClockContract.method(animation, "onTransitionScaleChanged", void.class, float.class);
+
+        backdrop = new LockBackdropSource(WORKER, MAIN::post, this::replay, new LockBackdropSource.Listener() {
+            @Override public void backdropChanged(LockBackdropSource.Frame frame) {
+                ClockHooks.event("CLOCK_BACKDROP_READY", "route=" + frame.route() + " gen=" + frame.revision()
+                        + " surface=" + frame.width() + "x" + frame.height()
+                        + " texture=" + frame.bitmap().getWidth() + "x" + frame.bitmap().getHeight()
+                        + " config=" + frame.bitmap().getConfig());
+                ClockHooks.invalidateGlyphs();
+            }
+
+            @Override public void backdropRejected(String stage, String reason, long revision, String route) {
+                ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=" + stage + " reason=" + reason
+                        + " gen=" + revision + (route == null ? "" : " route=" + route));
+            }
+        });
+        backdrop.setEnabled(glassEnabled());
 
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         try {
-            hooks.add(XposedBridge.hookMethod(draw, new XC_MethodHook() {
+            hooks.add(XposedBridge.hookMethod(drawFrame, new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (p.args[0] != null || !ClockHooks.enabled(ProductFlags.CLOCK_GLASS)) return;
+                    // Surface draws only (canvas == null); our own custom-canvas draws are ignored.
+                    if (p.args[0] != null || p.hasThrowable() || p.getResult() == null) return;
+                    Object engineObject = p.thisObject;
+                    LockBackdropSource.Observation seen;
                     try {
-                        if ((int) which.invoke(p.thisObject) != MAIN_LOCK) return;
-                        if (p.hasThrowable() || p.getResult() == null) {
-                            clear(p.thisObject);
-                            return;
-                        }
-                        publish(p.thisObject, (Rect) p.args[2], (Bitmap) p.args[3],
-                                (ArrayList<?>) p.args[4], (float) p.args[5]);
-                    } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
-                        clear(p.thisObject);
-                        ClockHooks.event("CLOCK_BACKDROP_UNAVAILABLE", e.getClass().getSimpleName());
+                        seen = observe(p.args);
+                    } catch (RuntimeException e) {
+                        seen = null;
                     }
+                    LockBackdropSource.Observation observation = seen;
+                    MAIN.post(() -> backdrop.nativeDrawn(adapter(engineObject), observation));
                 }
             }));
-            XC_MethodHook clear = new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam p) {
-                    clear(p.thisObject);
+            XC_MethodHook register = new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Object engineObject = p.thisObject;
+                    MAIN.post(() -> backdrop.attach(adapter(engineObject)));
                 }
             };
-            for (Method method : List.of(destroy, whichChanged, surfaceDestroyed, surfaceChanged, dimChanged)) {
-                hooks.add(XposedBridge.hookMethod(method, clear));
+            hooks.add(XposedBridge.hookMethod(visibility, register));
+            hooks.add(XposedBridge.hookMethod(redraw, register));
+            for (Method method : List.of(whichChanged, surfaceChanged, dimChanged)) {
+                hooks.add(XposedBridge.hookMethod(method, invalidation(false)));
+            }
+            for (Method method : List.of(destroy, surfaceDestroyed)) {
+                hooks.add(XposedBridge.hookMethod(method, invalidation(true)));
             }
             hooks.add(XposedBridge.hookMethod(scaleChanged, new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) throws IllegalAccessException {
-                    Frame f = frame;
-                    Object engine = f == null ? null : f.engine.get();
-                    if (engine != null && animator.get(engine) == p.thisObject) notifyViews();
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    MAIN.post(ClockHooks::invalidateGlyphs);
                 }
             }));
         } catch (RuntimeException | LinkageError e) {
@@ -113,91 +165,206 @@ final class ClockBackdrop {
         }
     }
 
-    private synchronized void publish(Object engine, Rect bounds, Bitmap input, ArrayList<?> hints,
-            float sourceScale) throws ReflectiveOperationException {
-        Object image = source.get(engine);
-        Object currentSupplier = supplier.invoke(image);
-        if (bounds == null || bounds.left != 0 || bounds.top != 0 || bounds.isEmpty()
-                || input == null || input.isRecycled() || input.getConfig() == Bitmap.Config.HARDWARE
-                || input.getColorSpace() == null || !input.getColorSpace().isSrgb()
-                || sourceScale != 1f || wallpaperType.getInt(image) != 0
-                || sizeWarning.getBoolean(engine) || currentSupplier.getClass() != managerSupplier
-                || Boolean.TRUE.equals(scrolling.invoke(currentSupplier))
-                || !android.text.TextUtils.isEmpty((String) filterData.invoke(currentSupplier))) {
-            clear(engine);
-            return;
-        }
-
-        Rect crop = (Rect) nearestCrop.invoke(null, new Point(bounds.width(), bounds.height()), hints);
-        if (crop == null) crop = new Rect(0, 0, input.getWidth(), input.getHeight());
-        else {
-            crop = new Rect(crop);
-            if (!crop.intersect(0, 0, input.getWidth(), input.getHeight())) { clear(engine); return; }
-        }
-
-        int width = bounds.width(), height = bounds.height();
-        Paint nativePaint = (Paint) paint.get(engine);
-        Object filter = nativePaint.getColorFilter();
-        Frame old = frame;
-        if (old != null && old.engine.get() == engine && previous.get() == input
-                && previousWidth == width && previousHeight == height && crop.equals(previousCrop)
-                && java.util.Objects.equals(filter, previousFilter)) return;
-
-        float reduction = Math.min(1f, MAX_EDGE / (float) Math.max(width, height));
-        int w = Math.max(1, Math.round(width * reduction));
-        int h = Math.max(1, Math.round(height * reduction));
-        float fit = Math.max(width / (float) crop.width(), height / (float) crop.height());
-        Matrix m = new Matrix();
-        m.setScale(fit, fit);
-        m.preTranslate(-crop.left, -crop.top);
-        m.postTranslate(Math.round((width - crop.width() * fit) * .5f),
-                Math.round((height - crop.height() * fit) * .5f));
-        m.postScale(w / (float) width, h / (float) height);
-        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        new Canvas(bitmap).drawBitmap(input, m, new Paint(nativePaint));
-        if (!ClockHooks.enabled(ProductFlags.CLOCK_GLASS)) return;
-        frame = new Frame(bitmap, width, height, new WeakReference<>(engine));
-        previous = new WeakReference<>(input);
-        previousWidth = width;
-        previousHeight = height;
-        previousCrop = crop;
-        previousFilter = filter;
-        ClockHooks.event("CLOCK_BACKDROP_READY", "staticEngine bounds=" + width + "x" + height);
-        notifyViews();
+    private XC_MethodHook invalidation(boolean destroyed) {
+        return new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Object engineObject = p.thisObject;
+                MAIN.post(() -> {
+                    backdrop.invalidate(adapter(engineObject), destroyed);
+                    ClockHooks.invalidateGlyphs();
+                });
+            }
+        };
     }
 
-    Frame forView(View view) throws ReflectiveOperationException {
-        Frame current = frame;
-        Object engine = current == null ? null : current.engine.get();
-        if (engine == null || !Boolean.TRUE.equals(visible.invoke(engine))) return null;
-        Object animation = animator.get(engine);
-        if (animation != null && (animationScale.getFloat(animation) != 1f
-                || Boolean.TRUE.equals(playing.invoke(animation)))) return null;
-        if (view.getDisplay() == null || view.getDisplay().getDisplayId() != 0
-                || view.getDisplay().getRotation() != Surface.ROTATION_0) return null;
+    private static LockBackdropSource.Observation observe(Object[] args) {
+        Rect requested = (Rect) args[2];
+        Bitmap bitmap = (Bitmap) args[3];
+        List<Rect> hints = new ArrayList<>();
+        if (args[4] instanceof ArrayList<?> list) for (Object o : list) if (o instanceof Rect r) hints.add(new Rect(r));
+        if (bitmap == null || requested == null) return null;
+        return new LockBackdropSource.Observation(hints, (float) args[5], bitmap.getWidth(), bitmap.getHeight(),
+                requested.width(), requested.height());
+    }
+
+    private synchronized Adapter adapter(Object engine) {
+        return adapters.computeIfAbsent(engine, Adapter::new);
+    }
+
+    /** mCurrentScale is 0 until the first keyguard transition: no surface transform is applied then. */
+    static boolean zooming(boolean playing, float scale) {
+        return playing || (scale != 0f && Math.abs(scale - 1f) > 1e-4f);
+    }
+
+    static boolean glassEnabled() {
+        return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(ProductFlags.CLOCK_GLASS);
+    }
+
+    /** Main thread. The frame for this glyph, or null with a correlated rejection reason. */
+    LockBackdropSource.Frame forView(View view) throws ReflectiveOperationException {
+        // Only called for an admitted glass draw: the flag is on even if a config callback was missed
+        // across a SystemUI restart.
+        backdrop.setEnabled(true);
+        LockBackdropSource.Frame frame = backdrop.current();
+        if (frame == null) return null;
+        Adapter engine = (Adapter) backdrop.engine();
+        String reason = engine == null ? "noEngine" : !engine.visible() ? "engineHidden"
+                : engine.transforming() ? "zoom" : null;
+        if (reason == null && (view.getDisplay() == null || view.getDisplay().getDisplayId() != 0)) reason = "display";
+        if (reason == null && view.getDisplay().getRotation() != Surface.ROTATION_0) reason = "rotation";
         View root = view.getRootView();
-        return root.getWidth() == current.width && root.getHeight() == current.height ? current : null;
-    }
-
-    private synchronized void clear(Object engine) {
-        if (frame != null && frame.engine.get() == engine) {
-            frame = null;
-            previous.clear();
-            previousFilter = null;
-            previousCrop = null;
-            notifyViews();
+        if (reason == null && (root.getWidth() != frame.width() || root.getHeight() != frame.height())) {
+            reason = "rootSize";
         }
+        if (reason != null) {
+            ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=forView reason=" + reason + " gen=" + frame.revision()
+                    + " route=" + frame.route() + ("rootSize".equals(reason) ? " root=" + root.getWidth() + "x"
+                    + root.getHeight() + " surface=" + frame.width() + "x" + frame.height() : ""));
+            return null;
+        }
+        return frame;
     }
 
     void configurationChanged() {
-        if (ConfigClient.flag(ProductFlags.CLOCK_GLASS) && "1".equals(ConfigClient.override("enabled"))) return;
-        Frame old = frame;
-        if (old != null) clear(old.engine.get());
+        backdrop.setEnabled(glassEnabled());
+        if (glassEnabled()) backdrop.request();
     }
 
-    private final Runnable invalidate = ClockHooks::invalidateGlyphs;
-    private void notifyViews() {
-        MAIN.removeCallbacks(invalidate);
-        MAIN.post(invalidate);
+    /** Route 3 of {@link LockBackdropSource}: WallpaperManager + the observed native projection. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private String replay(Canvas canvas, LockBackdropSource.Observation seen) {
+        Adapter engine = (Adapter) backdrop.engine();
+        if (engine == null) return "!noEngine";
+        try {
+            Object image = source.get(engine.engine);
+            String filter = (String) filterData.invoke(supplier.invoke(image));
+            if (filter != null && !filter.isEmpty()) return "!colorDecorFilter";
+            Context context = (Context) appContext.invoke(engine.engine);
+            WallpaperManager wm = context.getSystemService(WallpaperManager.class);
+            int flag = wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0 ? WallpaperManager.FLAG_LOCK
+                    : WallpaperManager.FLAG_SYSTEM;
+            if (wm.getWallpaperInfo(flag) != null) return "!live";
+            Drawable drawable = wm.getDrawable(flag);
+            if (!(drawable instanceof BitmapDrawable bd) || bd.getBitmap() == null) return "!noImage";
+            Bitmap bitmap = bd.getBitmap();
+            // The observed hints are in original-image pixels times the observed bitmap scale.
+            float original = seen.bitmapWidth() / Math.max(seen.scale(), 1e-6f);
+            float scale = bitmap.getWidth() / original;
+            Matrix matrix = NativeProjection.matrix(bitmap.getWidth(), bitmap.getHeight(), seen.hints(), scale,
+                    canvas.getWidth(), canvas.getHeight());
+            if (matrix == null) return "!projection";
+            Paint nativePaint = new Paint((Paint) paint.get(engine.engine));
+            canvas.drawBitmap(bitmap, matrix, nativePaint);
+            return "wallpaperManager";
+        } catch (ReflectiveOperationException | RuntimeException | OutOfMemoryError e) {
+            return "!" + e.getClass().getSimpleName();
+        }
+    }
+
+    /** One SystemUI ImageEngine, read through the audited DZIF fields. */
+    final class Adapter implements LockBackdropSource.Engine {
+        final Object engine;
+
+        Adapter(Object engine) {
+            this.engine = engine;
+        }
+
+        @Override public boolean mainLock() {
+            try {
+                int flags = (int) which.invoke(engine);
+                return (flags & LOCK) != 0 && (flags & MAIN_DISPLAY) != 0;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        @Override public boolean visible() {
+            try {
+                return Boolean.TRUE.equals(visible.invoke(engine)) && alive.getBoolean(engine);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        @Override public int[] surfaceSize() {
+            try {
+                SurfaceHolder h = (SurfaceHolder) holder.get(engine);
+                if (h == null || h.getSurface() == null || !h.getSurface().isValid()) return null;
+                Rect frame = h.getSurfaceFrame();
+                return frame == null || frame.isEmpty() ? null : new int[] {frame.width(), frame.height()};
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null;
+            }
+        }
+
+        @Override public boolean transforming() {
+            try {
+                Object a = animator.get(engine);
+                if (a == null) return false;
+                return zooming(Boolean.TRUE.equals(playing.invoke(a)), animationScale.getFloat(a));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return true;
+            }
+        }
+
+        @Override public String stateKey() {
+            try {
+                Object image = source.get(engine);
+                ColorFilter filter = ((Paint) paint.get(engine)).getColorFilter();
+                // PorterDuffColorFilter implements equals/hashCode on colour and mode.
+                String dim = filter == null ? "none" : filter.getClass().getSimpleName()
+                        + Integer.toHexString(filter.hashCode());
+                String decor = (String) filterData.invoke(supplier.invoke(image));
+                return which.invoke(engine) + "|" + wallpaperType.getInt(image) + "|" + dim + "|"
+                        + (decor == null ? 0 : decor.hashCode()) + "|" + sizeWarning.getBoolean(engine);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "unknown";
+            }
+        }
+
+        @Override public String drawNative(Bitmap target) {
+            try {
+                Canvas canvas = new Canvas(target);
+                if (!alive.getBoolean(engine)) return "!engineDestroyed";
+                synchronized (lock.get(engine)) {
+                    Object set = itemSet.get(downScaled.get(engine));
+                    Object item = set instanceof Map<?, ?> map ? map.get(sourceWhich.invoke(engine)) : null;
+                    Bitmap bitmap = item == null ? null : (Bitmap) itemBitmap.get(item);
+                    if (bitmap != null && !bitmap.isRecycled() && bitmap.getConfig() != Bitmap.Config.HARDWARE) {
+                        drawFrame.invoke(engine, canvas, SystemClock.elapsedRealtime(), null, bitmap,
+                                itemCrops.get(item), itemScale.getFloat(item));
+                        if (LockBackdropSource.covered(target)) return "engine:downScaled";
+                        target.eraseColor(0);
+                    }
+                    fullQuality.invoke(engine, canvas, null);
+                    return "engine:fullQuality";
+                }
+            } catch (ReflectiveOperationException | RuntimeException | OutOfMemoryError e) {
+                return "!engine:" + e.getClass().getSimpleName();
+            }
+        }
+
+        @Override public String copySurface(Bitmap target) {
+            try {
+                SurfaceHolder h = (SurfaceHolder) holder.get(engine);
+                Surface surface = h == null ? null : h.getSurface();
+                if (surface == null || !surface.isValid()) return "!surface:invalid";
+                int[] result = {-1};
+                CountDownLatch done = new CountDownLatch(1);
+                PixelCopy.request(surface, target, code -> { result[0] = code; done.countDown(); }, copyHandler());
+                if (!done.await(500, TimeUnit.MILLISECONDS)) return "!surface:timeout";
+                return result[0] == PixelCopy.SUCCESS ? "surface" : "!surface:" + result[0];
+            } catch (ReflectiveOperationException | RuntimeException | InterruptedException e) {
+                return "!surface:" + e.getClass().getSimpleName();
+            }
+        }
+    }
+
+    private static synchronized Handler copyHandler() {
+        if (copyThread == null) {
+            copyThread = new HandlerThread("oulg-clock-surface-copy");
+            copyThread.start();
+        }
+        return new Handler(copyThread.getLooper());
     }
 }

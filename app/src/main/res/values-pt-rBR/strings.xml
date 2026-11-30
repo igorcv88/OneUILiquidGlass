@@ -537,7 +537,7 @@
     <string name="search_path_main">Principais</string>
     <string name="home_clock_glass">Vidro do relógio nativo (prévia)</string>
     <string name="home_clock_glass_desc">Vidro nos dígitos compatíveis com papel de parede estático</string>
-    <string name="home_clock_adaptive">Relógio adaptativo arredondado (prévia)</string>
+    <string name="home_clock_adaptive">Relógio adaptativo estilo Apple (prévia)</string>
     <string name="home_clock_adaptive_desc">Usa os controles nativos de altura. Recrie o relógio ao alterar esta opção.</string>
     <string name="home_clock_geometry">Diagnóstico do contorno do relógio</string>
     <string name="home_clock_geometry_desc">Traça o contorno dos dígitos nativos</string>

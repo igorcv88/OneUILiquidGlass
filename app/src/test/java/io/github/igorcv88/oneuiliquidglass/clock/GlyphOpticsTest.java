@@ -4,82 +4,56 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
+/** Field properties of the glyph lens (host model of the shader's displacement). */
 public class GlyphOpticsTest {
-    private static final int SIZE = 65;
-
-    @Test public void sampledDisplacementPreservesOrientationInSyntheticOutlineFixtures() {
-        for (int fixture = 0; fixture < 3; fixture++) {
-            int[] coverage = new int[SIZE * SIZE];
-            for (int y = 2; y < SIZE - 2; y++) {
-                for (int x = 2; x < SIZE - 2; x++) {
-                    double r = Math.hypot(x - 32, y - 32);
-                    boolean interior = switch (fixture) {
-                        case 0 -> r >= 15 && r <= 28;
-                        case 1 -> Math.abs(x - 32) <= 1 && y >= 6 && y <= 58;
-                        default -> Math.abs(x - y) <= 3;
-                    };
-                    if (interior) coverage[y * SIZE + x] = -1;
-                }
+    @Test public void bevelShiftIsPerceptibleContinuousAndFoldFree() {
+        for (float bevel : new float[] {2f, 6f, 14f, 30f}) {
+            float peak = 0f;
+            float previous = GlyphGlass.shift(0f, bevel);
+            for (float depth = .01f; depth <= bevel + 1f; depth += .01f) {
+                float s = GlyphGlass.shift(depth, bevel);
+                peak = Math.max(peak, s);
+                // Moving one pixel inward never moves the sample point outward: no fold, no tearing.
+                assertTrue("bevel " + bevel + " depth " + depth, (s - previous) / .01f > -.95f);
+                previous = s;
             }
-            ContourDistance.encode(coverage, SIZE, SIZE);
-            double step = .25;
-            for (double y = 2; y < SIZE - 2; y += step) {
-                for (double x = 2; x < SIZE - 2; x += step) {
-                    double[] center = shift(coverage, x, y);
-                    double[] horizontal = shift(coverage, x + step, y);
-                    double[] vertical = shift(coverage, x, y + step);
-                    double xx = 1 + (horizontal[0] - center[0]) / step;
-                    double xy = (vertical[0] - center[0]) / step;
-                    double yx = (horizontal[1] - center[1]) / step;
-                    double yy = 1 + (vertical[1] - center[1]) / step;
-                    assertTrue("fixture " + fixture + " x " + x + " y " + y, xx * yy - xy * yx > .10);
-                    assertTrue(Math.hypot(center[0], center[1]) <= GlyphGlass.REFRACTION_PIXELS + 1e-6);
-                }
-            }
+            assertEquals("flat body beyond the bevel", 0f, GlyphGlass.shift(bevel, bevel), 0f);
+            assertTrue("continuous at the bevel boundary", GlyphGlass.shift(bevel - .01f, bevel) < .05f * bevel);
+            // HEAD shifted at most 0.55 px regardless of stroke; the lens now scales with the bevel.
+            assertTrue("peak " + peak + " for bevel " + bevel, peak > .40f * bevel);
         }
     }
 
-    @Test public void normalizedBackdropKernelRemovesNyquistStripingAtEdgeAndBody() {
-        // Alternating wallpaper pixels. The interior has no shift and the thin bevel has .4 px.
-        assertEquals(.5, blurredStripes(16), 1e-6);
-        assertEquals(blurredStripes(16), blurredStripes(16.4), 1e-6);
-        // Unblurred Nyquist stripes would read 0 and .4 at these coordinates.
-        assertNotEquals(stripe(16), blurredStripes(16), 1e-6);
-        assertNotEquals(stripe(16.4), blurredStripes(16.4), 1e-6);
+    @Test public void bevelFollowsTheStrokeWidthWithinBounds() {
+        GlyphGlass.Geometry thin = new GlyphGlass.Geometry(null, 0, 0, 1, 1f);
+        GlyphGlass.Geometry regular = new GlyphGlass.Geometry(null, 0, 0, 1, 18f);
+        GlyphGlass.Geometry huge = new GlyphGlass.Geometry(null, 0, 0, 1, 200f);
+        assertEquals(GlyphGlass.BEVEL_MIN, thin.bevel(), 0f);
+        assertEquals(18f * GlyphGlass.BEVEL_RATIO, regular.bevel(), 1e-4f);
+        assertEquals(GlyphGlass.BEVEL_MAX, huge.bevel(), 0f);
     }
 
-    private static double blurredStripes(double x) {
-        double r = GlyphGlass.BLUR_RADIUS_PIXELS;
-        return (stripe(x - r) + 2 * stripe(x) + stripe(x + r)) / 4;
+    @Test public void ridgeMedianMeasuresTheStrokeNotTheJunction() {
+        int w = 80, h = 80;
+        int[] mask = new int[w * h];
+        // A plus sign: two 13-px bars. The junction centre is deeper than either bar.
+        for (int y = 5; y < 75; y++) for (int x = 34; x < 47; x++) mask[y * w + x] = 0xff000000;
+        for (int y = 34; y < 47; y++) for (int x = 5; x < 75; x++) mask[y * w + x] = 0xff000000;
+        float[] field = ContourDistance.field(mask, w, h);
+        float half = ContourDistance.halfStroke(field, w, h);
+        assertEquals(6.5f, half, 1.0f);
+        float max = 0;
+        for (float v : field) max = Math.max(max, v);
+        assertTrue(max > half + 1f);
     }
 
-    private static double stripe(double x) {
-        int left = (int) Math.floor(x);
-        double t = x - left;
-        return left % 2 == 0 ? t : 1 - t;
-    }
-
-    private static double[] shift(int[] mask, double x, double y) {
-        double d = distance(mask, x, y);
-        double gx = .5 * (distance(mask, x + 1, y) - distance(mask, x - 1, y));
-        double gy = .5 * (distance(mask, x, y + 1) - distance(mask, x, y - 1));
-        double band = smooth(0, 1.75, d) * (1 - smooth(2, 7, d));
-        double amplitude = GlyphGlass.REFRACTION_PIXELS * band / Math.max(1, Math.hypot(gx, gy));
-        return new double[]{gx * amplitude, gy * amplitude};
-    }
-
-    private static double distance(int[] mask, double x, double y) {
-        int left = Math.min(SIZE - 2, (int) Math.floor(x));
-        int top = Math.min(SIZE - 2, (int) Math.floor(y));
-        double fx = x - left, fy = y - top;
-        int i = top * SIZE + left;
-        double a = (1 - fx) * (mask[i] & 255) + fx * (mask[i + 1] & 255);
-        double b = (1 - fx) * (mask[i + SIZE] & 255) + fx * (mask[i + SIZE + 1] & 255);
-        return ((1 - fy) * a + fy * b) * ContourDistance.RANGE / 255.0;
-    }
-
-    private static double smooth(double a, double b, double x) {
-        double t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-        return t * t * (3 - 2 * t);
+    @Test public void encodedNormalsPointInwardOnBothSidesOfAStroke() {
+        int w = 40, h = 20;
+        int[] mask = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 10; x < 30; x++) mask[y * w + x] = 0xff000000;
+        ContourDistance.encode(mask, w, h);
+        int left = mask[10 * w + 12], right = mask[10 * w + 27];
+        assertTrue("left edge normal points +x", ((left >> 8) & 255) > 200);
+        assertTrue("right edge normal points -x", ((right >> 8) & 255) < 55);
     }
 }

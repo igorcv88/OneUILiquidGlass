@@ -230,43 +230,9 @@ public class ClockPassRoutingTest {
             return out;
         }
 
-        /** RuntimeShader needs hwui: record into a RenderNode (a RecordingCanvas) and draw it on the GPU path. */
+        /** RuntimeShader needs hwui: record into a RenderNode and draw it on the GPU path. */
         Bitmap renderHardware() {
-            android.graphics.RenderNode node = new android.graphics.RenderNode("clock-slot");
-            node.setPosition(0, 0, W, H);
-            android.graphics.RecordingCanvas recording = node.beginRecording();
-            try {
-                clockOnDraw(recording);
-            } finally {
-                node.endRecording();
-            }
-            android.media.ImageReader reader = android.media.ImageReader.newInstance(W, H,
-                    android.graphics.PixelFormat.RGBA_8888, 1,
-                    android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
-                            | android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
-            android.graphics.HardwareRenderer renderer = new android.graphics.HardwareRenderer();
-            try {
-                renderer.setSurface(reader.getSurface());
-                renderer.setContentRoot(node);
-                renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
-                android.media.Image image = reader.acquireNextImage();
-                android.media.Image.Plane plane = image.getPlanes()[0];
-                java.nio.ByteBuffer rgba = plane.getBuffer();
-                Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
-                int stride = plane.getRowStride(), step = plane.getPixelStride();
-                for (int y = 0; y < H; y++) {
-                    for (int x = 0; x < W; x++) {
-                        int i = y * stride + x * step;
-                        out.setPixel(x, y, Color.argb(rgba.get(i + 3) & 255, rgba.get(i) & 255,
-                                rgba.get(i + 1) & 255, rgba.get(i + 2) & 255));
-                    }
-                }
-                image.close();
-                return out;
-            } finally {
-                renderer.destroy();
-                reader.close();
-            }
+            return HardwareRender.render(W, H, this::clockOnDraw);
         }
 
         int[] bodyPixel() {

@@ -1,0 +1,214 @@
+package io.github.igorcv88.oneuiliquidglass.clock;
+
+import static org.junit.Assert.*;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executor;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+/**
+ * Reproduces the third physical run: glass requested 20 times over an already drawn static wallpaper,
+ * no backdrop ever published. The producer must not wait for a native redraw.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class LockBackdropSourceTest {
+    private static final Executor DIRECT = Runnable::run;
+
+    @Test public void glassEnabledAfterTheWallpaperWasDrawnPublishesWithoutANativeRedraw() {
+        FakeEngine engine = new FakeEngine();
+        Events events = new Events();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, events);
+        // The engine drew long before glass was switched on; only its registration was seen.
+        source.attach(engine);
+        source.setEnabled(true);
+        assertNull("first request starts production", source.current());
+        LockBackdropSource.Frame frame = source.current();
+        assertNotNull(frame);
+        assertEquals("engine:test", frame.route());
+        assertEquals(1, engine.nativeDraws);
+        assertEquals(engine.width, frame.width());
+        assertEquals(Math.round(engine.width * LockBackdropSource.TEXTURE_SCALE), frame.bitmap().getWidth());
+        assertEquals(1, events.ready);
+        // Cached: further draws reuse the texture.
+        assertSame(frame, source.current());
+        assertEquals(1, engine.nativeDraws);
+    }
+
+    @Test public void stateChangesInvalidateAndRecover() {
+        FakeEngine engine = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        source.attach(engine);
+        source.setEnabled(true);
+        source.current();
+        LockBackdropSource.Frame first = source.current();
+        assertNotNull(first);
+        source.invalidate(engine, false);           // which / surface / dim change
+        LockBackdropSource.Frame second = source.current();
+        assertNotNull(second);
+        assertNotSame(first, second);
+        assertTrue(second.revision() > first.revision());
+        engine.dim = "dark";                         // native dim changes the key itself
+        source.current();
+        assertTrue(source.current().revision() > second.revision());
+        source.invalidate(engine, true);            // engine destroyed
+        assertNull(source.current());
+        source.setEnabled(false);
+        assertNull(source.current());
+    }
+
+    @Test public void aCompletionForAnOlderRevisionIsDropped() {
+        FakeEngine engine = new FakeEngine();
+        ArrayDeque<Runnable> queue = new ArrayDeque<>();
+        Events events = new Events();
+        LockBackdropSource source = new LockBackdropSource(queue::add, DIRECT, null, events);
+        source.attach(engine);
+        source.setEnabled(true);
+        assertNull(source.current());
+        source.nativeDrawn(engine, null);           // new wallpaper while the first render runs
+        queue.poll().run();
+        assertNull("stale texture never published", source.current());
+        assertTrue(events.reasons.contains("publish:superseded"));
+        while (!queue.isEmpty()) queue.poll().run();
+        assertNotNull(source.current());
+    }
+
+    @Test public void routesFallBackAndNeverAssumeACentreCrop() {
+        FakeEngine engine = new FakeEngine();
+        engine.nativeResult = "!engine:IllegalStateException";
+        engine.surfaceResult = "!surface:invalid";
+        Events events = new Events();
+        List<LockBackdropSource.Observation> replays = new ArrayList<>();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, (canvas, seen) -> {
+            replays.add(seen);
+            canvas.drawColor(Color.BLUE);
+            return "wallpaperManager";
+        }, events);
+        source.attach(engine);
+        source.setEnabled(true);
+        source.current();
+        assertNull("no observed projection: unavailable", source.current());
+        assertTrue(events.reasons.stream().anyMatch(r -> r.contains("wallpaperManager:noProjection")));
+        assertTrue(replays.isEmpty());
+
+        LockBackdropSource.Observation seen = new LockBackdropSource.Observation(
+                List.of(new Rect(0, 0, 100, 200)), .5f, 50, 100, engine.width, engine.height);
+        source.nativeDrawn(engine, seen);
+        LockBackdropSource.Frame frame = source.current();
+        assertNotNull(frame);
+        assertEquals("wallpaperManager", frame.route());
+        assertSame(seen, replays.get(0));
+    }
+
+    @Test public void anEmptyNativeDrawIsNotAWallpaper() {
+        FakeEngine engine = new FakeEngine();
+        engine.paint = false;                        // e.g. a recycled source bitmap: nothing drawn
+        engine.surfaceResult = null;
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        source.attach(engine);
+        source.setEnabled(true);
+        for (int i = 0; i < 5; i++) assertNull(source.current());
+        assertEquals("bounded retries", LockBackdropSource.MAX_ATTEMPTS, engine.nativeDraws);
+    }
+
+    @Test public void onlyTheMainLockEngineIsAttached() {
+        FakeEngine home = new FakeEngine();
+        home.main = false;
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        source.attach(home);
+        source.setEnabled(true);
+        assertNull(source.current());
+        assertNull(source.engine());
+    }
+
+    @Test public void keyguardZoomStartsUntransformed() {
+        assertFalse(ClockBackdrop.zooming(false, 0f));
+        assertFalse(ClockBackdrop.zooming(false, 1f));
+        assertTrue(ClockBackdrop.zooming(false, 1.025f));
+        assertTrue(ClockBackdrop.zooming(true, 1f));
+    }
+
+    @Test public void projectionMatchesTheNativeCoverFitWithScaledCropHints() {
+        // No hint: cover fit centred, exactly the native rounded offsets.
+        Matrix plain = NativeProjection.matrix(2000, 1000, null, 1f, 1080, 2340);
+        RectF mapped = new RectF(0, 0, 2000, 1000);
+        plain.mapRect(mapped);
+        assertEquals(2340f, mapped.height(), .01f);
+        assertEquals(Math.round((1080 - 2000 * 2.34f) * .5f), mapped.left, .01f);
+        // A portrait hint on a half-scale bitmap: the crop is scaled before fitting.
+        List<Rect> hints = List.of(new Rect(0, 0, 4000, 2000), new Rect(1000, 0, 2080, 2340));
+        assertEquals(hints.get(1), NativeProjection.nearestHint(1080, 2340, hints));
+        Matrix hinted = NativeProjection.matrix(2000, 1170, hints, .5f, 1080, 2340);
+        RectF crop = new RectF(500, 0, 1040, 1170);
+        hinted.mapRect(crop);
+        assertEquals(0f, crop.left, .01f);
+        assertEquals(1080f, crop.right, .01f);
+        assertEquals(2340f, crop.bottom, .01f);
+    }
+
+    @Test public void blurIsContinuousToTheBorderAndPreservesFlatColour() {
+        int w = 40, h = 10;
+        int[] px = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = x < 20 ? 0xff000000 : 0xffffffff;
+        BackdropBlur.gaussian(px, w, h, 3f);
+        assertEquals(0xff000000, px[5 * w]);               // flat field reaches the border unchanged
+        assertEquals(0xffffffff, px[5 * w + w - 1]);
+        int last = -1;
+        for (int x = 0; x < w; x++) {                      // monotone ramp across the step
+            int v = px[5 * w + x] & 255;
+            assertTrue(v >= last);
+            last = v;
+        }
+        int mid = px[5 * w + 20] & 255;
+        assertTrue(mid > 60 && mid < 200);
+    }
+
+    static final class Events implements LockBackdropSource.Listener {
+        int ready;
+        final List<String> reasons = new ArrayList<>();
+        @Override public void backdropChanged(LockBackdropSource.Frame frame) { ready++; }
+        @Override public void backdropRejected(String stage, String reason, long revision, String route) {
+            reasons.add(stage + ":" + reason);
+        }
+    }
+
+    static final class FakeEngine implements LockBackdropSource.Engine {
+        final int width = 108, height = 234;
+        boolean main = true, paint = true;
+        String dim = "none", nativeResult = "engine:test", surfaceResult = "!surface:none";
+        int nativeDraws;
+
+        @Override public boolean mainLock() { return main; }
+        @Override public boolean visible() { return true; }
+        @Override public int[] surfaceSize() { return new int[] {width, height}; }
+        @Override public boolean transforming() { return false; }
+        @Override public String stateKey() { return dim; }
+        @Override public String drawNative(Bitmap target) {
+            nativeDraws++;
+            if (nativeResult.startsWith("!")) return nativeResult;
+            if (paint) {
+                Canvas c = new Canvas(target);
+                c.drawColor(Color.rgb(30, 120, 200));
+                Paint p = new Paint();
+                p.setColor(Color.YELLOW);
+                c.drawRect(0, 0, target.getWidth() / 2f, target.getHeight(), p);
+            }
+            return nativeResult;
+        }
+        @Override public String copySurface(Bitmap target) { return surfaceResult; }
+    }
+}

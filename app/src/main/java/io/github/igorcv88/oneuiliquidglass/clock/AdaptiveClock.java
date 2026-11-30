@@ -14,18 +14,21 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Applies the preset at the OEM font setter, including the offscreen measurement owner.
+ * Apple-inspired adaptive clock on the Samsung stretch clock, applied at the OEM font setter
+ * (visible and offscreen measurement owners) and at the slot Typeface build.
  *
  * <p>AOD 8.9.67.3 stretch routing (DigitalHorizontalClockView/DigitalVerticalClockView.g0):
- * rl2.u(type) (0/800/801/802) draws slot type 801/802 = fonts/OneUISansClockHRd.ttf (wght, HEGT;
- * flat terminals) and rl2.t(type) (803/804/805) draws 804/805 = fonts/9_One_Stretch_Clock_H.ttf
- * (wght, HEGT; round terminals). The earlier preset mapped everything to 801, which is the same file
- * a 0/800/801/802 clock already uses: a no-op apart from the weight. The preset now moves the
- * flat-terminal family to the round-terminal HEGT family and leaves the latter untouched.
+ * rl2.u(type) (0/800/801/802) draws slot type 801/802 (OneUISansClockHRd, converter t35) and
+ * rl2.t(type) (803/804/805) draws 804/805 (9_One_Stretch_Clock_H, converter p35). The data of a
+ * 0/800/801/802 clock is moved to 804/805 so Samsung computes HEGT with p35; weight, RNDN request and
+ * per-slot heights are kept. Then, after ClockNonePaddingTextView.i() builds the slot Typeface, the
+ * same variation string is applied to {@link AdaptiveFont} (OULG Adaptive Clock, derived from Inter,
+ * OFL), whose HEGT axis reproduces the 804/805 height contract. Manual and automatic expansion,
+ * per-digit heights, palette colour and the stretch animator stay native.</p>
  */
 final class AdaptiveClock {
     private static final String TX = "oulg.clock.font";
-    /** The selected family already is the rounded HEGT file: legitimate no-op. */
+    /** The selected data already follows the 804/805 HEGT contract: only the slot font is replaced. */
     static final int SAME_FAMILY = -1;
     private final ThreadLocal<Scope> providerScope = new ThreadLocal<>();
     private final Map<View, FontState> owners = new WeakHashMap<>();
@@ -33,7 +36,8 @@ final class AdaptiveClock {
     private final Class<?> horizontal, vertical;
     private final Method setFont, getType, getPath, getHeights, getWeight, getCorners, admitted, clockType,
             category;
-    private final Class<?> digit;
+    private final Class<?> digit, clock;
+    private final Method rebuild, applyTypeface;
     private FontProbe.Fingerprint target;
     private boolean targetResolved;
     private final Method create, prepare, measure;
@@ -57,6 +61,11 @@ final class AdaptiveClock {
         getWeight = ClockContract.method(data, "getFontWeight", Integer.class);
         getCorners = ClockContract.method(data, "getFontRoundedCorners", Integer.class);
         this.digit = digit;
+        this.clock = clock;
+        // ClockNonePaddingTextView.i(): rebuilds the slot Typeface from b0/d0 (fixFontType, settings).
+        rebuild = ClockContract.method(digit, "i", void.class);
+        applyTypeface = ClockContract.method(digit.getSuperclass(), "setTypeface", void.class,
+                android.graphics.Typeface.class);
         admitted = ClockContract.method(provider, "canApplyStretchFont", boolean.class, Integer.class, int.class);
         clockType = ClockContract.method(clock, "getClockType", int.class);
         fontData = data.getDeclaredConstructor(int.class, String.class, Integer.class, Integer.class, List.class);
@@ -80,6 +89,11 @@ final class AdaptiveClock {
                     scope.log("CLOCK_FONT_DATA_INTERCEPTED", "stage=providerGet data=" + (p.getResult() != null));
                 }
             }));
+            hooks.add(XposedBridge.hookMethod(rebuild, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (!p.hasThrowable()) adaptiveTypeface((TextView) p.thisObject);
+                }
+            }));
             hooks.add(XposedBridge.hookMethod(setFont, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     prepareFont(p);
@@ -93,7 +107,7 @@ final class AdaptiveClock {
                     }
                     try {
                         Object actual = currentData.get(p.thisObject);
-                        if (actual == null || (int) getType.invoke(actual) != request.rounded) {
+                        if (actual == null || (int) getType.invoke(actual) != request.dataType) {
                             log("CLOCK_PRESET_REJECTED", request, "reason=nativeFontData");
                             return;
                         }
@@ -101,7 +115,8 @@ final class AdaptiveClock {
                             FontState s = owners.get(p.thisObject);
                             if (s != null && s.nativeData == request.original) s.applied = request;
                         }
-                        log("CLOCK_PRESET_SELECTED", request, "type=" + request.rounded);
+                        log("CLOCK_PRESET_SELECTED", request, "type=" + request.dataType + " slot=" + request.slotType
+                                + " font=OULGAdaptiveClock");
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                         log("CLOCK_PRESET_REJECTED", request, "reason=" + e.getClass().getSimpleName());
                     }
@@ -155,10 +170,8 @@ final class AdaptiveClock {
             long id = scope == null ? ClockHooks.nextTraceId() : scope.id;
             int selected = (int) getType.invoke(input);
             int rounded = roundedType(selected, owner.getClass() == vertical);
-            if (rounded == SAME_FAMILY) {
-                ClockHooks.event("CLOCK_PRESET_NOOP", "reason=sameFamily type=" + selected);
-                return;
-            }
+            boolean sameData = rounded == SAME_FAMILY;
+            int slot = owner.getClass() == vertical ? 805 : 804;
             String context = "fontTx=" + id + " owner=" + Integer.toHexString(System.identityHashCode(owner))
                     + " family=" + owner.getClass().getSimpleName()
                     + " role=" + (scope == null ? "direct" : scope.role);
@@ -166,23 +179,73 @@ final class AdaptiveClock {
                     + " providerScope=" + (scope != null));
             String path = (String) getPath.invoke(input);
             Object heights = getHeights.invoke(input);
-            String rejection = rejection(rounded, path, heights);
+            String rejection = rejection(sameData ? slot : rounded, path, heights);
             // When the same native provider is on the stack, also verify Samsung's stretch gate.
             // Outside the provider scope the untouched height payload is already the OEM policy result.
             if (rejection == null && heights instanceof List<?> values && !values.isEmpty() && scope != null
-                    && !Boolean.TRUE.equals(admitted.invoke(scope.provider, rounded, clockType.invoke(owner)))) {
+                    && !Boolean.TRUE.equals(admitted.invoke(scope.provider, sameData ? selected : rounded,
+                            clockType.invoke(owner)))) {
                 rejection = "canApplyStretchFont";
             }
             if (rejection != null) {
                 ClockHooks.trace("CLOCK_PRESET_REJECTED", context, "reason=" + rejection);
                 return;
             }
-            p.args[0] = roundedData(fontData, rounded, (Integer) getWeight.invoke(input),
-                    (Integer) getCorners.invoke(input), (List<?>) heights);
-            p.setObjectExtra(TX, new FontRequest(id, rounded, input, context));
+            if (!sameData) {
+                p.args[0] = roundedData(fontData, rounded, (Integer) getWeight.invoke(input),
+                        (Integer) getCorners.invoke(input), (List<?>) heights);
+            }
+            p.setObjectExtra(TX, new FontRequest(id, sameData ? selected : rounded, slot, input, context));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=" + e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * After Samsung built the slot Typeface: on a lock-screen owner with the 804/805 contract, the
+     * same variation string (wght, RNDN, HEGT computed by qn1.D with the p35 converter) is applied to
+     * the OULG Adaptive Clock font instead. NonePaddingTextView.setTypeface keeps M/D in step, so the
+     * measurement and the draw use one Typeface.
+     */
+    private void adaptiveTypeface(TextView slot) {
+        if (!active()) return;
+        try {
+            int type = slotType.getInt(slot);
+            if (type != 804 && type != 805) return;
+            View owner = owner(slot);
+            if (owner == null) return;
+            Object role = category.invoke(owner);
+            if (!(role instanceof Enum<?>) || !"LOCK_SCREEN".equals(((Enum<?>) role).name())) return;
+            applyTypeface.invoke(slot, AdaptiveFont.typeface((String) slotAxes.get(slot)));
+        } catch (ReflectiveOperationException | java.io.IOException | RuntimeException e) {
+            ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=adaptiveFont:" + e.getClass().getSimpleName());
+        }
+    }
+
+    private View owner(View slot) {
+        for (android.view.ViewParent parent = slot.getParent(); parent instanceof View view; parent = view.getParent()) {
+            if (clock.isInstance(view)) return view;
+        }
+        return null;
+    }
+
+    /** Re-runs the native Typeface build on every digit slot so a toggle takes effect immediately. */
+    private void refreshSlots(View owner) {
+        List<View> pending = new ArrayList<>(List.of(owner));
+        while (!pending.isEmpty()) {
+            View view = pending.remove(pending.size() - 1);
+            if (view instanceof android.view.ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) pending.add(group.getChildAt(i));
+            } else if (digit.isInstance(view)) {
+                try {
+                    rebuild.invoke(view);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=slotRefresh");
+                }
+            }
+        }
+        owner.requestLayout();
+        owner.invalidate();
     }
 
     private boolean active() {
@@ -194,6 +257,7 @@ final class AdaptiveClock {
         primed = true;
         // The body is large, but a compiled caller can still bypass the hook's method entry.
         ClockHooks.deoptimize(setFont);
+        ClockHooks.deoptimize(rebuild);
         ClockHooks.deoptimize(create);
         ClockHooks.deoptimize(prepare);
         ClockHooks.deoptimize(measure);
@@ -214,8 +278,8 @@ final class AdaptiveClock {
             if (original == null) continue;
             try {
                 setFont.invoke(view, original);
-                view.requestLayout();
-                view.invalidate();
+                // Same data (803-805) returns early in AbsClockView.setFontType: rebuild the slots anyway.
+                refreshSlots(view);
                 // The OEM setter rebuilds the slot Typeface synchronously (ClockNonePaddingTextView.h -> i).
                 if (!on) ClockHooks.trace("CLOCK_PRESET_RESTORED",
                         "owner=" + Integer.toHexString(System.identityHashCode(view)),
@@ -241,7 +305,7 @@ final class AdaptiveClock {
             try {
                 int type = slotType.getInt(slot);
                 FontProbe.Fingerprint rendered = FontProbe.rendered(slot.getPaint(), slot.getText());
-                String rejection = type != state.applied.rounded ? "renderFontType"
+                String rejection = type != state.applied.slotType ? "renderFontType"
                         : FontProbe.effectiveRejection(rendered, target(slot));
                 String requested = (String) slotAxes.get(slot);
                 String detail = "type=" + type + " variable=" + variable.getBoolean(slot)
@@ -268,7 +332,7 @@ final class AdaptiveClock {
         if (!targetResolved) {
             targetResolved = true;
             try {
-                target = FontProbe.asset(slot.getContext().getAssets(), FontProbe.ROUNDED_ASSET);
+                target = AdaptiveFont.fingerprint();
             } catch (java.io.IOException | RuntimeException e) {
                 ClockHooks.event("CLOCK_PRESET_REJECTED", "reason=targetAsset");
             }
@@ -298,7 +362,7 @@ final class AdaptiveClock {
                 else other++;
             }
         }
-        return "roundedSlots=" + rounded + " otherSlots=" + other + " unknownSlots=" + unknown;
+        return "adaptiveSlots=" + rounded + " otherSlots=" + other + " unknownSlots=" + unknown;
     }
 
     /** Same OEM payload with the family switched: weight, RNDN request and per-slot heights preserved. */
@@ -355,7 +419,7 @@ final class AdaptiveClock {
         }
     }
 
-    private record FontRequest(long id, int rounded, Object original, String context) {}
+    private record FontRequest(long id, int dataType, int slotType, Object original, String context) {}
     private record Scope(Object provider, String role, long id) {
         void log(String event, String message) {
             ClockHooks.trace(event, "fontTx=" + id + " role=" + role, message);

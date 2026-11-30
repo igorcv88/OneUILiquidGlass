@@ -1,14 +1,10 @@
 package io.github.igorcv88.oneuiliquidglass.clock;
 
-import android.content.res.AssetManager;
 import android.graphics.Paint;
 import android.graphics.fonts.Font;
 import android.graphics.fonts.FontVariationAxis;
 import android.graphics.text.PositionedGlyphs;
 import android.graphics.text.TextRunShaper;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.zip.CRC32;
@@ -18,9 +14,6 @@ import java.util.zip.CRC32;
  * the slot Paint (not the OEM metadata) and the variation applied to that font instance.
  */
 final class FontProbe {
-    /** AOD 8.9.67.3 asset selected by rl2.o/l for types 803/804/805 (fvar: wght 1..1000, HEGT 1..1000). */
-    static final String ROUNDED_ASSET = "fonts/9_One_Stretch_Clock_H.ttf";
-
     record Fingerprint(int bytes, long crc, String fvar, String applied, int fonts) {
         boolean sameFile(Fingerprint other) {
             return other != null && bytes == other.bytes && crc == other.crc;
@@ -44,15 +37,6 @@ final class FontProbe {
             if (!first.equals(glyphs.getFont(i))) fonts++;
         }
         return of(first.getBuffer(), first.getAxes(), fonts);
-    }
-
-    static Fingerprint asset(AssetManager assets, String path) throws IOException {
-        try (InputStream in = assets.open(path)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(16 * 1024);
-            byte[] chunk = new byte[8192];
-            for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
-            return of(ByteBuffer.wrap(out.toByteArray()), null, 1);
-        }
     }
 
     static Fingerprint of(ByteBuffer buffer, FontVariationAxis[] axes, int fonts) {
@@ -108,7 +92,7 @@ final class FontProbe {
         return false;
     }
 
-    /** Null when the visible slot is shaped by the rounded HEGT target file, without fallback. */
+    /** Null when the visible slot is shaped by the target HEGT font file, without fallback. */
     static String effectiveRejection(Fingerprint rendered, Fingerprint target) {
         if (target == null) return "targetAsset";
         if (rendered == null) return "shaping";
