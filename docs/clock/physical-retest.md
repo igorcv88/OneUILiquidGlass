@@ -1,4 +1,22 @@
-# DZIF clock retest — fifth round
+# DZIF clock retest — sixth round
+
+Fifth-round evidence (`3baf9b7`): 30 glass draws were admitted and reached the body path. All were rejected `rootSize`: window 1440x3120, wallpaper surface 1442x3120 (texture 721x1560, identity matched, engine `which=7 visible=false alive=true`).
+
+**Placement, not equal sizes.** AOSP `WallpaperController.updateWallpaperOffset` positions a wallpaper surface wider than the display at `-(int)(avail * offset + .5f)` per axis. The default LTR offset is 0, and the engine stores the same offset in `WallpaperService.Engine.mPendingX/YOffset`. Admission computes that origin and requires the placed surface to cover the window. The shader samples `(display - surfaceOrigin) * texture/surface`. Glyph-local to window (`transformMatrixToGlobal`) to display (root location on screen) is composed explicitly. Unreadable offsets reject as `placementUnknown`; a real gap rejects as `coverage`. Geometry is logged on every verdict change in `CLOCK_BACKDROP_STATE`: display, root position and size, surface origin and size, texture size, offsets. This follows AOSP. Samsung's WMS could still differ, which only the device can show.
+
+**Post-admission audit.**
+- `textLength` was a silent return and is now logged.
+- `forView` retries are bounded to three per reason and generation, so there is no 400 ms invalidation loop.
+- `CLOCK_GLASS_MATERIAL` is logged when the shader is positioned. `CLOCK_DRAW_COMMIT mode=2` still only follows a replaced Paint reaching the recorder call.
+- Build identity: `CLOCK_LOADER_RESOLVED ... build=<commit>`, and the version name ends in `+g<commit>`.
+
+**Material.** The bevel follows the local stroke half-width (steepest-ascent thickness map), not a global median. Every styling term is gated by `lit`. The additive veil is gone, so blacks stay black. Host renders with identical backgrounds are in `renders/material-*.png`: native fill, `3baf9b7`, this round, and controls without refraction, without lighting and with an unblurred backdrop.
+
+**Typography.** The round-4/5 font wrote hmtx lsb = 0, so every figure sat at the left of its advance (the left-shifted clock). Outlines are now centred with equal side bearings. Following the owner's KWGT "iOS Reflection" reference (geometry only), the revised font has: a narrow footless 1 (0.72 advance), open 4/6/9 with straight stems (Inter ss01), and own circular colon dots centred on the measured digit box. The HEGT contract is unchanged. Boards: `renders/type-board.png` (before/after, min/mid/max, weights) and `renders/type-board-reflection.png` (against the reference). Limits: Inter's flat terminals remain where the reference has rounded stem ends; widths do not adapt; this is not SF Pro and not a claim of iOS parity.
+
+Physical validation: three steps, as in the handoff `VALIDATION.md`.
+
+# Fifth round
 
 Fourth-round evidence (`4cbbe53`): with Samsung clock blur on, 30 fill draws committed, 30 glass draws were rejected `nativeBlur`, and 2 backdrops were ready. With blur and adaptive colour off, 15 glass draws were admitted and reached the body path. The backdrop was ready three times (`engine:fullQuality`, 1442x3120 to 721x1560 HARDWARE), but `forView` rejected it each time with `engineHidden`, so there was no commit.
 

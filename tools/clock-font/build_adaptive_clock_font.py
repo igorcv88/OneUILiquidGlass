@@ -26,10 +26,15 @@ from fontTools import varLib
 from fontTools.subset import Subsetter, Options
 import io, tempfile, os
 
-# The iOS clock "1" has a flag and no base: Inter's default "one" (the tabular one.tf adds a foot
-# serif) is used and set on the tabular advance.
-DIGITS = ["zero.tf", "one", "two.tf", "three.tf", "four.tf", "five.tf", "six.tf", "seven.tf",
-          "eight.tf", "nine.tf"]
+# Owner-supplied reference (KWGT "iOS Reflection" tall numerals, geometry only): a narrow footless
+# 1 with a flag, an open 4, 6 and 9 with straight stems, round independent colon dots. Inter's
+# default "one" (one.tf adds a foot serif) and its open-digit alternates (ss01) match those forms;
+# the colon dots are drawn here as circles.
+DIGITS = ["zero.tf", "one", "two.tf", "three.tf", "four.tf.ss01", "five.tf", "six.tf.ss01", "seven.tf",
+          "eight.tf", "nine.tf.ss01"]
+ONE_ADVANCE = 0.72      # the reference 1 is ~0.70 of the other figures' width
+DOT_DIAMETER = 1.20     # x the stem width
+DOT_CENTRES = (0.25, 0.75)  # fractions of the digit height
 COLON = "colon.case.tf"
 KEEP = [".notdef", "space"] + DIGITS + [COLON]
 CMAP = {0x20: "space", 0x3A: COLON, **{0x30 + i: g for i, g in enumerate(DIGITS)}}
@@ -247,13 +252,46 @@ def normalise(font):
         if name not in font["glyf"]:
             continue
         cmds = transform(outline(font, name), lambda p: (p[0] * k * X_SCALE, p[1] * k))
-        adv = tabular if name in DIGITS else round(font["hmtx"][name][0] * k * X_SCALE)
+        adv = (round(tabular * ONE_ADVANCE) if name == DIGITS[1] else tabular) if name in DIGITS \
+            else round(font["hmtx"][name][0] * k * X_SCALE)
         xs = [pt[0] for _, args in cmds for pt in args]
         if xs and name != ".notdef":
             shift = (adv - (max(xs) - min(xs))) / 2 - min(xs)
             cmds = transform(cmds, lambda p, d=shift: (p[0] + d, p[1]))
         rebuild(font, name, transform(cmds, lambda p: (round(p[0]), round(p[1]))), adv)
-    return round(DIGIT_HEIGHT_EM * upm), round(GROWTH_EM * upm)
+    height = round(DIGIT_HEIGHT_EM * upm)
+    round_colon(font, height)
+    return height, round(GROWTH_EM * upm)
+
+
+def circle(pen, cx, cy, r):
+    """A circle as eight quadratic arcs (TrueType), counter-clockwise like Inter's outer contours."""
+    import math
+    k = math.tan(math.pi / 8)
+    pts = [(cx + r * math.cos(a * math.pi / 4), cy + r * math.sin(a * math.pi / 4)) for a in range(8)]
+    ctrl = [(cx + r * (math.cos(a * math.pi / 4) - k * math.sin(a * math.pi / 4)),
+             cy + r * (math.sin(a * math.pi / 4) + k * math.cos(a * math.pi / 4))) for a in range(8)]
+    rnd = lambda q: (round(q[0]), round(q[1]))
+    pen.moveTo(rnd(pts[0]))
+    for i in range(8):
+        pen.qCurveTo(rnd(ctrl[i]), rnd(pts[(i + 1) % 8]))
+    pen.closePath()
+
+
+def round_colon(font, height):
+    """Own colon: two circular dots sized from the stem, centred on the digit box and advance."""
+    d = stem_width(font, height) * DOT_DIAMETER
+    advance = round(d * 2.2)
+    from fontTools.pens.boundsPen import BoundsPen
+    box = BoundsPen(font.getGlyphSet()); font.getGlyphSet()["eight.tf"].draw(box)
+    bottom, top = box.bounds[1], box.bounds[3]   # real digit box (overshoot included)
+    pen = TTGlyphPen(font.getGlyphSet())
+    for frac in DOT_CENTRES:
+        circle(pen, advance / 2, bottom + (top - bottom) * frac, d / 2)
+    glyph = pen.glyph()
+    font["glyf"][COLON] = glyph
+    glyph.recalcBounds(font["glyf"])
+    font["hmtx"][COLON] = (advance, glyph.xMin)
 
 def stem_width(font, height):
     polys = polygons(outline(font, DIGITS[1]))
