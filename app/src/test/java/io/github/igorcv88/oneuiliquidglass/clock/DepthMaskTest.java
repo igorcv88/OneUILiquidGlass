@@ -128,6 +128,41 @@ public class DepthMaskTest {
         assertTrue(DepthMask.glyphHiddenFraction(subject, covered) > DepthMask.MAX_HIDDEN);
     }
 
+    /**
+     * Whole-clock legibility: the per-glyph rule (round 10) drew one digit whole while its
+     * neighbours were cut. The decision is on the summed painted area of all of the owner's slots.
+     */
+    @Test public void legibilityIsDecidedForTheWholeClock() {
+        Region subject = mask().subject();
+        Path covered = new Path();
+        covered.addRect(650, 800, 790, 1000, Path.Direction.CW);   // mostly over the head
+        Path clear = new Path();
+        clear.addRect(100, 800, 400, 1000, Path.Direction.CW);     // beside it
+        long[] a = DepthMask.glyphAreas(subject, covered), b = DepthMask.glyphAreas(subject, clear);
+        assertTrue("alone, the covered digit would be drawn whole",
+                !DepthMask.groupOccludes(a[0], a[1]));
+        assertEquals(0, b[0]);
+        assertTrue("together the clock stays legible: every slot occluded",
+                DepthMask.groupOccludes(a[0] + b[0], a[1] + b[1]));
+        Path all = new Path();
+        all.addRect(560, 720, 880, 1080, Path.Direction.CW);
+        long[] c = DepthMask.glyphAreas(subject, all);
+        assertFalse("a clock mostly behind the subject is drawn whole, all slots together",
+                DepthMask.groupOccludes(a[0] + c[0], a[1] + c[1]));
+        assertTrue("no painted area: nothing to protect", DepthMask.groupOccludes(0, 0));
+    }
+
+    /** Depth on: the stretch solver measures without any subject obstacle (no Samsung avoidance). */
+    @Test public void depthLayoutRemovesSubjectAvoidance() {
+        Region bg = new Region(0, 0, W, H);
+        bg.op(mask().subject(), Region.Op.DIFFERENCE);
+        Region layout = DepthSource.depthLayout(bg);
+        assertEquals(new Rect(0, 0, W, H), layout.getBounds());
+        assertTrue("the subject is no obstacle", layout.contains(720, 900));
+        assertTrue(layout.isRect());
+        assertTrue("caller's region untouched", !bg.contains(720, 900));
+    }
+
     /** A slot moved by an ancestor animation: the clip still lands on the same display pixels. */
     @Test public void maskFollowsTheSlotTransformAcrossTranslationAndScale() {
         Path subject = mask().path();

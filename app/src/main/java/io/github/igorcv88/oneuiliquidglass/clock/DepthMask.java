@@ -42,6 +42,25 @@ final class DepthMask {
         return area(glyph) / (float) total;
     }
 
+    /** {hidden, painted} areas of a glyph outline in display pixels. */
+    static long[] glyphAreas(Region subject, Path glyphOnDisplay) {
+        android.graphics.RectF bounds = new android.graphics.RectF();
+        glyphOnDisplay.computeBounds(bounds, true);
+        Rect clip = new Rect();
+        bounds.roundOut(clip);
+        if (clip.isEmpty()) return new long[] {0, 0};
+        Region glyph = new Region();
+        glyph.setPath(glyphOnDisplay, new Region(clip));
+        long total = area(glyph);
+        glyph.op(subject, Region.Op.INTERSECT);
+        return new long[] {area(glyph), total};
+    }
+
+    /** Whole-clock legibility: occlude every slot when the subject hides at most MAX_HIDDEN of the clock. */
+    static boolean groupOccludes(long hidden, long painted) {
+        return painted == 0 || hidden <= (long) (painted * (double) MAX_HIDDEN);
+    }
+
     static long area(Region region) {
         long area = 0;
         RegionIterator it = new RegionIterator(region);

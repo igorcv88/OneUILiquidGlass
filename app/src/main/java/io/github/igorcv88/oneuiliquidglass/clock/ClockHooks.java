@@ -8,6 +8,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RecordingCanvas;
+import android.graphics.RectF;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -62,7 +63,7 @@ public final class ClockHooks {
     /** Main thread only. Exact fields per glyph shape, shared by all slots and reused across minutes. */
     private static final GeometryCache CACHE = new GeometryCache(8L << 20);
     /** Shapes whose field is being computed (main thread only). */
-    private static final Set<Shape> PENDING = new java.util.HashSet<>();
+    private static final Set<Contour> PENDING = new java.util.HashSet<>();
     /** Bounded re-records after a transient rejection, per slot (main thread only). */
     private static final Map<View, Integer> RECOVERY = new WeakHashMap<>();
     private static final int RECOVERY_LIMIT = 6;
@@ -576,6 +577,52 @@ public final class ClockHooks {
             return state;
         }
 
+        /** Per clock owner: the last whole-clock decision and its key (main thread). */
+        private final Map<View, String> ownerDecision = new WeakHashMap<>();
+
+        /** Painted and hidden area of one slot, cached per mask, text and transform. */
+        private void measureHidden(TextView view, Glyph glyph, DepthSource.Mask mask, android.graphics.Rect box)
+                throws ReflectiveOperationException {
+            String key = mask.identity() + "|" + view.getText() + "|" + java.util.Arrays.toString(glyph.viewValues);
+            if (key.equals(glyph.hiddenKey)) return;
+            Path outline = (Path) noPaddingPath.invoke(view);
+            long[] areas;
+            if (outline == null || outline.isEmpty()) {
+                long total = (long) box.width() * box.height();
+                areas = new long[] {Math.round(DepthMask.hiddenFraction(mask.subject(), box) * total), total};
+            } else {
+                Path onDisplay = new Path();
+                outline.transform(depthMatrix, onDisplay);
+                areas = DepthMask.glyphAreas(mask.subject(), onDisplay);
+            }
+            glyph.hiddenKey = key;
+            glyph.hiddenArea = areas[0];
+            glyph.paintedArea = areas[1];
+            glyph.hidden = areas[1] == 0 ? 0f : areas[0] / (float) areas[1];
+        }
+
+        /** Whole-clock occlusion: the subject may hide up to MAX_HIDDEN of the clock's painted area. */
+        private boolean ownerOccludes(View owner, DepthSource.Mask mask) {
+            long hidden = 0, painted = 0;
+            int slots = 0;
+            for (Glyph g : GLYPHS.values()) {
+                if (g.owner.get() != owner || g.hiddenKey == null || !g.hiddenKey.startsWith(mask.identity() + "|")) continue;
+                hidden += g.hiddenArea;
+                painted += g.paintedArea;
+                slots++;
+            }
+            float fraction = painted == 0 ? 0f : hidden / (float) painted;
+            boolean occlude = DepthMask.groupOccludes(hidden, painted);
+            String decision = mask.identity() + "|" + occlude;
+            if (!decision.equals(ownerDecision.put(owner, decision))) {
+                event("CLOCK_DEPTH_LEGIBILITY", "clock hidden=" + Math.round(fraction * 100) + "% slots=" + slots
+                        + (occlude ? " occluded" : " drawnWhole"));
+                // Every slot follows the same decision now.
+                for (Map.Entry<View, Glyph> e : GLYPHS.entrySet()) if (e.getValue().owner.get() == owner) e.getKey().invalidate();
+            }
+            return occlude;
+        }
+
         private final Matrix depthMatrix = new Matrix();
         private final int[] depthRoot = new int[2];
         private final android.graphics.Point depthDisplay = new android.graphics.Point();
@@ -604,25 +651,11 @@ public final class ClockHooks {
             observe(view);
             android.graphics.Rect box = DepthMask.displayBox(depthMatrix, view.getWidth(), view.getHeight());
             if (!android.graphics.Rect.intersects(box, mask.bounds())) return null;
-            // Legibility on the glyph's painted area (the native outline), not on the slot box.
-            String key = mask.identity() + "|" + view.getText() + "|" + java.util.Arrays.toString(glyph.viewValues);
-            if (!key.equals(glyph.hiddenKey)) {
-                Path outline = (Path) noPaddingPath.invoke(view);
-                float hidden;
-                if (outline == null || outline.isEmpty()) {
-                    hidden = DepthMask.hiddenFraction(mask.subject(), box);
-                } else {
-                    Path onDisplay = new Path();
-                    outline.transform(depthMatrix, onDisplay);
-                    hidden = DepthMask.glyphHiddenFraction(mask.subject(), onDisplay);
-                }
-                glyph.hiddenKey = key;
-                glyph.hidden = hidden;
-            }
-            if (glyph.hidden > DepthMask.MAX_HIDDEN) {
-                event("CLOCK_DEPTH_LEGIBILITY", "glyph hidden=" + Math.round(glyph.hidden * 100) + "% drawnWhole");
-                return null;
-            }
+            // Legibility is decided for the whole clock, from every slot's painted area, and applied
+            // to every slot alike: never some numerals behind the subject and others in front.
+            measureHidden(view, glyph, mask, box);
+            View owner = glyph.owner.get();
+            if (owner != null && !ownerOccludes(owner, mask)) return null;
             Path local = DepthMask.local(mask.path(), depthMatrix);
             if (local == null) return null;
             glyph.depthLocal = local;
@@ -679,6 +712,8 @@ public final class ClockHooks {
                         probe.getValues(probeValues);
                         moved = moved(glyph.viewValues, probeValues);
                     }
+                    // Notification dimming changes the scrims without redrawing the clock.
+                    if (!moved && lit && ScrimState.read(view).differs(glyph.dim)) moved = true;
                     if (moved) {
                         glyph.repositions++;
                         view.invalidate();
@@ -715,14 +750,29 @@ public final class ClockHooks {
                 draw.log("CLOCK_DRAW_REJECTED", "reason=textLength");
                 return null;
             }
-            if (!key.equals(glyph.shape)) {
-                GlyphGlass.Geometry cached = CACHE.get(key);
-                if (cached != null) {
-                    glyph.adopt(key, cached, "cached");
-                } else if (SystemClock.uptimeMillis() >= glyph.retryAt) {
-                    // Never another glyph's field: flat glass until this one is exact.
-                    glyph.adopt(key, flat(), "flat");
-                    requestGeometry(key, paint, outline);
+            // The field is keyed by the effective contour, not by the Typeface object: Samsung builds
+            // new typeface instances per slot and HEGT value, which used to change the key before a
+            // field could be adopted (round 10: stretch slots flat for tens of seconds).
+            RectF outlineBounds = null;
+            if (outline != null) {
+                outlineBounds = new RectF();
+                outline.computeBounds(outlineBounds, true);
+            }
+            if (!key.equals(glyph.shape) || (outlineBounds != null && !outlineBounds.equals(glyph.outlineBounds))) {
+                glyph.shape = key;
+                glyph.outlineBounds = outlineBounds;
+                Path path = effectivePath(key, paint, outline);
+                Contour contour = path.isEmpty() ? null : Contour.of(path);
+                if (contour != null && !contour.equals(glyph.contour)) {
+                    GlyphGlass.Geometry cached = CACHE.get(contour);
+                    if (cached != null) {
+                        glyph.adopt(contour, cached, "cached");
+                    } else if (SystemClock.uptimeMillis() >= glyph.retryAt) {
+                        // Never another glyph's field: flat glass until this one is exact.
+                        glyph.adopt(contour, flat(), "flat");
+                        ClockStatus.geometry(view.getContext(), "provisional");
+                        submit(contour, () -> path);
+                    }
                 }
                 if (outline == null) prewarm(key, paint);
             }
@@ -746,6 +796,8 @@ public final class ClockHooks {
             }
             Matrix transform = glyph.matrix;
             displayTransform(view, placed.rootLeft(), placed.rootTop(), transform);
+            glyph.dim = ScrimState.read(view);
+            GlyphGlass.dim(glyph.shader, glyph.dim.color(), glyph.dim.alpha());
             if (GlyphGlass.position(glyph.shader, transform, placed.surfaceLeft(), placed.surfaceTop(),
                     glyph.matrixValues)) {
                 observe(view);
@@ -753,7 +805,7 @@ public final class ClockHooks {
                 draw.log("CLOCK_GLASS_MATERIAL", "material=refraction gen=" + frame.revision() + " route=" + frame.route()
                         + " surface=" + placed.surfaceLeft() + "," + placed.surfaceTop() + " bevel="
                         + Math.round(glyph.geometry.bevel() * 10) / 10f + " geometry=" + glyph.source
-                        + " repositions=" + glyph.repositions);
+                        + " repositions=" + glyph.repositions + " dim=" + Math.round(glyph.dim.alpha() * 100) + "%");
                 return glyph.shader;
             }
             draw.outcome("transform");
@@ -771,6 +823,9 @@ public final class ClockHooks {
             if (next.equals(route)) return;
             route = next;
             trace("CLOCK_ROUTE", "tier=" + tier, "route=" + detail + " refraction=" + refraction);
+            Glyph any = GLYPHS.isEmpty() ? null : GLYPHS.values().iterator().next();
+            View owner = any == null ? null : any.owner.get();
+            ClockStatus.route(owner == null ? null : owner.getContext(), tier, detail, refraction);
         }
 
         /**
@@ -815,6 +870,8 @@ public final class ClockHooks {
             int[] root = new int[2];
             view.getRootView().getLocationOnScreen(root);
             displayTransform(view, root[0], root[1], glyph.matrix);
+            glyph.dim = ScrimState.read(view);
+            GlyphGlass.dim(glyph.rimShader, glyph.dim.color(), glyph.dim.alpha());
             if (!GlyphGlass.position(glyph.rimShader, glyph.matrix, 0, 0, glyph.matrixValues)) return null;
             glyph.shader = null;
             draw.pass.opaque = true;
@@ -915,13 +972,16 @@ public final class ClockHooks {
         view.postInvalidateDelayed(RECOVERY_DELAY_MS * (count + 1));
     }
 
-    private static void requestGeometry(Shape key, Paint paint, Path outline) {
+    /** The path the slot actually fills: the text path, or the OEM outline after its stroke. */
+    static Path effectivePath(Shape key, Paint paint, Path outline) {
         Path path = new Path();
         if (outline == null) paint.getTextPath(key.text(), 0, key.text().length(), 0f, 0f, path);
         else if (!paint.getFillPath(outline, path)) path.set(outline);
-        if (path.isEmpty()) return;
-        submit(key, () -> path);
+        return path;
     }
+
+    /** Text shapes already prewarmed (their contours are computed on the worker). Main thread. */
+    private static final java.util.Set<Shape> PREWARMED = new java.util.HashSet<>();
 
     /**
      * Digit slots cycle through ten glyphs with the same paint: once one is drawn, the others (and
@@ -933,41 +993,58 @@ public final class ClockHooks {
         Paint copy = new Paint(paint);
         for (char c : "0123456789:".toCharArray()) {
             Shape next = key.withText(String.valueOf(c));
-            if (next.equals(key) || CACHE.contains(next) || PENDING.contains(next)) continue;
-            submit(next, () -> {
-                Path path = new Path();
-                copy.getTextPath(next.text(), 0, 1, 0f, 0f, path);
-                return path;
-            });
+            if (next.equals(key) || !PREWARMED.add(next)) continue;
+            if (PREWARMED.size() > 512) PREWARMED.clear();
+            try {
+                DISTANCE.execute(() -> {
+                    Path path = new Path();
+                    copy.getTextPath(next.text(), 0, 1, 0f, 0f, path);
+                    if (path.isEmpty()) return;
+                    Contour contour = Contour.of(path);
+                    GlyphGlass.Geometry geometry = rasterizeQuietly(path);
+                    MAIN.post(() -> deliver(contour, geometry, 0));
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                PREWARMED.remove(next);
+            }
         }
     }
 
-    private static void submit(Shape key, java.util.function.Supplier<Path> outline) {
-        if (!PENDING.add(key)) return;
+    private static GlyphGlass.Geometry rasterizeQuietly(Path path) {
+        try {
+            return GlyphGlass.rasterize(path);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            event("CLOCK_FALLBACK_NATIVE", "distanceBudget");
+            return null;
+        }
+    }
+
+    private static void submit(Contour key, java.util.function.Supplier<Path> outline) {
+        if (CACHE.contains(key) || !PENDING.add(key)) return;
+        long queued = SystemClock.uptimeMillis();
         try {
             DISTANCE.execute(() -> {
-                GlyphGlass.Geometry result = null;
-                try {
-                    Path path = outline.get();
-                    if (!path.isEmpty()) result = GlyphGlass.rasterize(path);
-                } catch (RuntimeException | OutOfMemoryError e) {
-                    event("CLOCK_FALLBACK_NATIVE", "distanceBudget");
-                }
-                GlyphGlass.Geometry geometry = result;
-                MAIN.post(() -> deliver(key, geometry));
+                Path path = outline.get();
+                GlyphGlass.Geometry geometry = path.isEmpty() ? null : rasterizeQuietly(path);
+                MAIN.post(() -> deliver(key, geometry, queued));
             });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             PENDING.remove(key);
         }
     }
 
-    private static void deliver(Shape key, GlyphGlass.Geometry geometry) {
+    private static void deliver(Contour key, GlyphGlass.Geometry geometry, long queued) {
         PENDING.remove(key);
         if (geometry == null) return;
-        CACHE.put(key, geometry);
+        if (!CACHE.contains(key)) CACHE.put(key, geometry);
+        long now = SystemClock.uptimeMillis();
         GLYPHS.forEach((view, glyph) -> {
-            if (key.equals(glyph.shape) && glyph.geometry != geometry) {
+            if (key.equals(glyph.contour) && glyph.geometry != geometry) {
+                long flatMs = glyph.flatSince == 0 ? -1 : now - glyph.flatSince;
                 glyph.adopt(key, geometry, "exact");
+                event("CLOCK_GEOMETRY", "exact flatMs=" + flatMs + " queueMs=" + (queued == 0 ? -1 : now - queued)
+                        + " cache=" + CACHE.size() + " pending=" + PENDING.size());
+                ClockStatus.geometry(view.getContext(), "exact");
                 view.invalidate();
             }
         });
@@ -1075,12 +1152,17 @@ public final class ClockHooks {
         boolean nativeBlur;
         long retryAt;
         Shape shape;
+        Contour contour;
+        RectF outlineBounds;
+        long flatSince;
         GlyphGlass.Geometry geometry;
         RuntimeShader shader;
         LockBackdropSource.Frame frame;
         float gain, lit;
         GlyphGlass.Profile profile;
         RuntimeShader rimShader;
+        /** Scrim composited into the last recorded glass; re-recorded when the scrims change. */
+        ScrimState.Dim dim = ScrimState.Dim.NONE;
         GlyphGlass.Geometry rimGeometry;
         GlyphGlass.Profile rimProfile;
         /** exact | cached | flat: where the current field came from (log only). */
@@ -1092,6 +1174,7 @@ public final class ClockHooks {
         Path depthLocal;
         String hiddenKey;
         float hidden;
+        long hiddenArea, paintedArea;
 
         Glyph(KeyguardManager lock, View owner, String slot) {
             this.lock = lock;
@@ -1111,15 +1194,18 @@ public final class ClockHooks {
         }
 
         /** Switch fields atomically: the shader is rebuilt on the next draw, never dropped first. */
-        void adopt(Shape key, GlyphGlass.Geometry next, String from) {
-            shape = key;
+        void adopt(Contour key, GlyphGlass.Geometry next, String from) {
+            contour = key;
             if (geometry != next) shader = null;
             geometry = next;
             source = from;
+            flatSince = "flat".equals(from) ? SystemClock.uptimeMillis() : 0;
         }
 
         void clearOptics() {
             shape = null;
+            contour = null;
+            outlineBounds = null;
             geometry = null;
             shader = null;
             frame = null;

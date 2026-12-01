@@ -164,13 +164,75 @@ public final class ClockSettings {
                 // Corrupt value: default below.
             }
         }
-        String legacy = switch (key) {
+        String legacy = legacyOf(key);
+        return legacy == null ? p.def() : p.def() * factor(stored.apply(legacy));
+    }
+
+    /**
+     * The three basic controls at the top of the Clock page. Each edits its canonical physical
+     * parameter, never a separate level: percent = value / default × 100 (100% = calibrated default).
+     */
+    public static final List<String> SIMPLE = List.of(AMPLITUDE, BLUR_SIGMA, INTENSITY);
+    public static final int SIMPLE_MIN = 0, SIMPLE_MAX = 200, SIMPLE_STEP = 5;
+
+    /** Physical value as percent of its default (exact, may lie between slider steps). */
+    public static double percent(String key, double value) {
+        Param p = PARAMS.get(key);
+        return p.def() == 0 ? 0 : value / p.def() * 100.0;
+    }
+
+    /** Canonical physical value for a basic-control percent: default × percent, on the parameter grid. */
+    public static String fromPercent(String key, double percent) {
+        Param p = PARAMS.get(key);
+        return p.format(p.snap(p.def() * percent / 100.0));
+    }
+
+    /**
+     * The slider step whose written value is exactly this value (nearest to the exact percent when
+     * the parameter grid maps several steps to it), or null when the value is custom.
+     */
+    public static Integer simplePercent(String key, double value) {
+        String v = PARAMS.get(key).format(value);
+        Integer best = null;
+        double exact = percent(key, value);
+        for (int pct = SIMPLE_MIN; pct <= SIMPLE_MAX; pct += SIMPLE_STEP)
+            if (fromPercent(key, pct).equals(v) && (best == null || Math.abs(pct - exact) < Math.abs(best - exact)))
+                best = pct;
+        return best;
+    }
+
+    public static boolean onSimpleGrid(String key, double value) {
+        return simplePercent(key, value) != null;
+    }
+
+    /**
+     * Legacy levels folded into the physical parameters: for each round-6 level present, the
+     * physical value it resolved to (only where the physical parameter is unset) and the level's
+     * removal (value null). Applied to imports and once to stored preferences, so a single source
+     * of truth remains. Empty when there is nothing to migrate.
+     */
+    public static Map<String, String> migrateLegacy(Function<String, String> stored) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String key : SIMPLE) {
+            String legacy = legacyOf(key);
+            String level = stored.apply(legacy);
+            if (level == null) continue;
+            if (stored.apply(key) == null) {
+                Param p = PARAMS.get(key);
+                out.put(key, p.format(p.snap(p.def() * factor(level))));
+            }
+            out.put(legacy, null);
+        }
+        return out;
+    }
+
+    static String legacyOf(String key) {
+        return switch (key) {
             case AMPLITUDE -> REFRACTION;
             case BLUR_SIGMA -> BLUR;
             case INTENSITY -> LIGHT;
             default -> null;
         };
-        return legacy == null ? p.def() : p.def() * factor(stored.apply(legacy));
     }
 
     /** All parameter values, keyed, for one snapshot of the stored strings. */

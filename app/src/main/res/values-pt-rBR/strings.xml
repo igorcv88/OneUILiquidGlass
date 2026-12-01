@@ -551,7 +551,7 @@
     <string name="clock_style_apple_on">Relógio estilo Apple ligado</string>
     <string name="clock_style_samsung_on">Relógio Samsung restaurado</string>
     <string name="clock_depth">Efeito de profundidade</string>
-    <string name="clock_depth_desc">O sujeito do papel de parede passa à frente dos números. Usa a região de sujeito da própria Samsung; o horário continua legível</string>
+    <string name="clock_depth_desc">O sujeito do papel de parede passa à frente dos números. Enquanto ativo, o Esticamento Adaptativo da Samsung deixa de contornar o sujeito: expansão manual, alturas uniformes e limites continuam; ao desativar, o comportamento Samsung volta</string>
     <string name="clock_depth_on">Efeito de profundidade ativado</string>
     <string name="clock_depth_off">Efeito de profundidade desativado: layout nativo da Samsung</string>
     <string name="clock_glass">Liquid Glass</string>
@@ -559,7 +559,7 @@
     <string name="clock_glass_off">Vidro do relógio desligado</string>
     <string name="clock_glass_refraction">Refração</string>
     <string name="clock_glass_blur">Desfoque</string>
-    <string name="clock_glass_light">Iluminação</string>
+    <string name="clock_glass_light">Intensidade da iluminação</string>
     <string name="clock_advanced">Avançado</string>
     <string name="clock_advanced_desc">Diagnóstico</string>
     <string name="clock_summary">%1$s · %2$s</string>
@@ -579,4 +579,17 @@
     <string name="clock_backdrop_light">Claro</string>
     <string name="clock_backdrop_detail">Detalhe</string>
     <string name="clock_material_restore">Restaurar todo o material</string>
+    <string name="clock_simple">Básico</string>
+    <string name="clock_simple_note">100% é o padrão calibrado. Cada controle edita o mesmo valor do parâmetro avançado correspondente.</string>
+    <string name="clock_simple_custom">personalizado · %1$s</string>
+    <string name="clock_route">Rota em uso</string>
+    <string name="clock_route_none">Ainda sem relatório da tela de bloqueio. Bloqueie e desbloqueie uma vez com o vidro do relógio ativo.</string>
+    <string name="clock_route_state">Rota %1$s · %2$s · geometria %3$s</string>
+    <string name="clock_route_texture">textura do papel de parede disponível</string>
+    <string name="clock_route_no_texture">sem textura do papel de parede</string>
+    <string name="clock_route_failure">Última falha: %1$s</string>
+    <string name="clock_route_no_refraction">A rota %1$s não desenha refração: Refração não tem efeito visível até uma rota com textura (A ou D) voltar.</string>
+    <string name="clock_geometry_exact">exata</string>
+    <string name="clock_geometry_provisional">provisória</string>
+    <string name="clock_geometry_none">não medida</string>
 </resources>

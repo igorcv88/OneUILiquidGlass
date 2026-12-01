@@ -37,9 +37,15 @@ public class ClockSettingsTest {
         Map<String, String> back = new HashMap<>(repo.overrides());
         back.put(ClockSettings.LIGHT, "70");
         repo.replace(back, false, null, ConfigRepository.Source.STYLE);
-        assertEquals("70", repo.overrides().get(ClockSettings.LIGHT));
+        // Passing through replace() folds the legacy levels into their physical parameters.
+        Map<String, String> folded = repo.overrides();
+        assertNull(folded.get(ClockSettings.LIGHT));
+        assertNull(folded.get(ClockSettings.REFRACTION));
+        assertEquals("0.70", folded.get(ClockSettings.INTENSITY));
+        assertEquals("7.5", folded.get(ClockSettings.AMPLITUDE));
+        assertEquals("1.1", folded.get(ClockSettings.BLUR_SIGMA));
         repo.replace(new HashMap<>(), true, null, ConfigRepository.Source.STYLE);
-        assertNull(repo.overrides().get(ClockSettings.REFRACTION));
+        assertNull(repo.overrides().get(ClockSettings.AMPLITUDE));
         // Corrupt storage never reaches SystemUI.
         Config.open(context).edit().putString(ClockSettings.BLUR, "333").commit();
         assertNull(repo.snapshotValues().overrides.get(ClockSettings.BLUR));
@@ -77,6 +83,64 @@ public class ClockSettingsTest {
         assertEquals("explicit value wins", 3.2, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-9);
         stored.put(ClockSettings.IOR, "9");
         assertEquals("corrupt -> default", 1.5, ClockSettings.value(ClockSettings.IOR, stored::get), 1e-9);
+    }
+
+    /** Basic controls: percent of the default on the canonical parameter, custom values shown, not rewritten. */
+    @Test public void simpleControlsEditTheCanonicalParameters() {
+        assertEquals(java.util.List.of(ClockSettings.AMPLITUDE, ClockSettings.BLUR_SIGMA, ClockSettings.INTENSITY),
+                ClockSettings.SIMPLE);
+        for (String key : ClockSettings.SIMPLE) {
+            ClockSettings.Param p = ClockSettings.param(key);
+            assertEquals("100% is the default", p.defaultText(), ClockSettings.fromPercent(key, 100));
+            assertEquals(100.0, ClockSettings.percent(key, p.def()), 1e-9);
+            for (int pct = ClockSettings.SIMPLE_MIN; pct <= ClockSettings.SIMPLE_MAX; pct += ClockSettings.SIMPLE_STEP) {
+                String v = ClockSettings.fromPercent(key, pct);
+                assertEquals("valid canonical value", v, ClockSettings.validate(key, v));
+                assertTrue(ClockSettings.onSimpleGrid(key, Double.parseDouble(v)));
+            }
+        }
+        assertEquals("7.5", ClockSettings.fromPercent(ClockSettings.AMPLITUDE, 150));
+        assertEquals("2.9", ClockSettings.fromPercent(ClockSettings.BLUR_SIGMA, 130));
+        assertEquals("1.35", ClockSettings.fromPercent(ClockSettings.INTENSITY, 135));
+        // 125% writes 6.3 px (0.1 px grid): shown as the slider's 125%, not 126%.
+        assertEquals(Integer.valueOf(125), ClockSettings.simplePercent(ClockSettings.AMPLITUDE, 6.3));
+        // An advanced value no slider step writes is custom: 6.4 px = 128%.
+        assertNull(ClockSettings.simplePercent(ClockSettings.AMPLITUDE, 6.4));
+        assertEquals(128.0, ClockSettings.percent(ClockSettings.AMPLITUDE, 6.4), 1e-9);
+        // Beyond 200% (advanced range up to 20 px) is also custom.
+        assertFalse(ClockSettings.onSimpleGrid(ClockSettings.AMPLITUDE, 14.0));
+    }
+
+    @Test public void storedLegacyLevelsMigrateOnceWithTheSameResolvedValue() {
+        Context context = RuntimeEnvironment.getApplication();
+        Config.open(context).edit().clear().commit();
+        ConfigRepository repo = new ConfigRepository(context);
+        Config.open(context).edit().putString(ClockSettings.REFRACTION, "150").putString(ClockSettings.BLUR, "50")
+                .putString(ClockSettings.LIGHT, "70").putString(ClockSettings.BLUR_SIGMA, "3.0").commit();
+        Map<String, Double> before = ClockSettings.values(k -> Config.open(context).getString(k, null));
+        assertTrue(repo.migrateClockLegacy());
+        Map<String, Double> after = ClockSettings.values(k -> Config.open(context).getString(k, null));
+        for (String k : before.keySet())
+            assertEquals("SystemUI sees the same material: " + k, before.get(k), after.get(k), 1e-6);
+        for (String legacy : ClockSettings.LEGACY) assertFalse(legacy, Config.open(context).contains(legacy));
+        assertEquals("explicit physical value kept", "3.0", Config.open(context).getString(ClockSettings.BLUR_SIGMA, null));
+        assertEquals("7.5", Config.open(context).getString(ClockSettings.AMPLITUDE, null));
+        assertFalse("idempotent", repo.migrateClockLegacy());
+    }
+
+    @Test public void simpleEditAndResetAreAtomicUndoSteps() {
+        Context context = RuntimeEnvironment.getApplication();
+        Config.open(context).edit().clear().commit();
+        ConfigRepository repo = new ConfigRepository(context);
+        repo.clockLevel(ClockSettings.AMPLITUDE, ClockSettings.fromPercent(ClockSettings.AMPLITUDE, 160));
+        repo.clockLevel(ClockSettings.INTENSITY, ClockSettings.fromPercent(ClockSettings.INTENSITY, 50));
+        Map<String, String> defaults = new HashMap<>();
+        for (String k : ClockSettings.SIMPLE) defaults.put(k, ClockSettings.param(k).defaultText());
+        repo.clockValues(defaults);
+        assertEquals("5.0", repo.overrides().get(ClockSettings.AMPLITUDE));
+        assertTrue(repo.undo());
+        assertEquals("one undo restores both edits", "8.0", repo.overrides().get(ClockSettings.AMPLITUDE));
+        assertEquals("0.50", repo.overrides().get(ClockSettings.INTENSITY));
     }
 
     @Test public void parametersReachTheSnapshotAsOneUndoStep() {

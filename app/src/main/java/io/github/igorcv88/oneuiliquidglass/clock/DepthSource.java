@@ -245,6 +245,11 @@ final class DepthSource {
         return relaxed;
     }
 
+    /** Depth layout for the stretch solver: the whole native region is free (no subject obstacle). */
+    static Region depthLayout(Region background) {
+        return new Region(background.getBounds());
+    }
+
     static void installSolverHook() {
         try {
             Method method = WallpaperManager.class.getMethod("semGetWallpaperBackgroundRegion",
@@ -255,18 +260,20 @@ final class DepthSource {
                             || !ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)) return;
                     if (!(p.getResult() instanceof Bundle in)) return;
                     if (!stretchConsumer(Thread.currentThread().getStackTrace())) return;
-                    Mask mask = current;
                     String scene = String.valueOf(p.args[2]);
-                    if (mask == null || !scene.equals(mask.scene())) return;
                     Region background = in.getParcelable("background_region", Region.class);
                     if (background == null) return;
+                    // Depth and Samsung's adaptive stretch are exclusive layouts: with Depth on, the
+                    // stretch solver sees no subject obstacle at all (it no longer deforms each numeral
+                    // around the subject); the manual expansion, movable area and widget limits stay.
                     Bundle out = new Bundle(in);
-                    out.putParcelable("background_region", relax(background, mask.subject(), DepthMask.OVERLAP));
+                    out.putParcelable("background_region", depthLayout(background));
                     p.setResult(out);
                     if (!scene.equals(lastSolverLog)) {
                         lastSolverLog = scene;
-                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "relaxed consumer=" + SOLVER_CONSUMER
-                                + " scene#" + Integer.toHexString(scene.hashCode()) + " overlap=" + DepthMask.OVERLAP);
+                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "layout=depth subjectAvoidance=off consumer="
+                                + SOLVER_CONSUMER + " scene#" + Integer.toHexString(scene.hashCode())
+                                + " mask=" + (current != null && scene.equals(current.scene())));
                     }
                 }
             });

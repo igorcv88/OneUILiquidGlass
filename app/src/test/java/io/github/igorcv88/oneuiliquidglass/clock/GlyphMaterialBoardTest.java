@@ -175,14 +175,32 @@ public class GlyphMaterialBoardTest {
      * a circle just inside the outer contour must vary smoothly with the angle (no facets).
      */
     @Test public void rimLuminanceIsContinuousAlongTheContour() {
-        // Rendered at 4x (glyph-local 1 px = 4 display px) so the ~1.6 px rim is resolved: what is
-        // measured is the field and lighting, not pixel-grid sampling of a thin line.
+        // Optics are in display pixels: supersample 4x by drawing at 4x with every display-pixel
+        // parameter scaled 4x (the same material at 4x density), so the thin rim is resolved.
         float zoom = 4f, outer = 50, inner = 20, cx = 320, cy = 210;
         Path ring = new Path();
         ring.setFillType(Path.FillType.EVEN_ODD);
         ring.addCircle(outer, outer, outer, Path.Direction.CW);
         ring.addCircle(outer, outer, inner, Path.Direction.CW);
-        Bitmap out = glass(wallpaper(UNIFORM), ring, cx - outer * zoom, cy - outer * zoom, zoom, 0f, 1f);
+        java.util.Map<String, Double> dense = new java.util.HashMap<>();
+        dense.put("clock.rim.width", 1.6 * zoom);
+        dense.put("clock.bevel.min", 1.2 * zoom);
+        dense.put("clock.bevel.max", 12.0 * zoom);
+        GlyphGlass.Profile profile = GlyphGlass.Profile.of(dense);
+        Bitmap backdrop = wallpaper(UNIFORM);
+        RuntimeShader shader = GlyphGlass.create(profile, GlyphGlass.rasterize(ring), backdrop, W, H, 0f, 1f);
+        Matrix toScreen = new Matrix();
+        toScreen.setScale(zoom, zoom);
+        toScreen.postTranslate(cx - outer * zoom, cy - outer * zoom);
+        assertTrue(GlyphGlass.position(shader, toScreen, new float[9]));
+        Bitmap out = HardwareRender.render(W, H, c -> {
+            c.drawBitmap(backdrop, 0, 0, null);
+            c.translate(cx - outer * zoom, cy - outer * zoom);
+            c.scale(zoom, zoom);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setShader(shader);
+            c.drawPath(ring, p);
+        });
         try { save("ring-lighting.png", zoom(out, 100, 0, 220, 160)); } catch (Exception ignored) { }
         int samples = 720;
         double[] l = new double[samples];
@@ -220,5 +238,62 @@ public class GlyphMaterialBoardTest {
             }
         }
         return sum;
+    }
+
+    /**
+     * Optics independent of the glyph transform: the rim's width, measured in display pixels at the
+     * ring's left edge, is the same at 1x, 2x, 3x, non-uniform scale and rotation (the material is
+     * not stretched with the glyph). Lighting only, uniform backdrop.
+     */
+    @Test public void rimWidthIsInDisplayPixelsWhateverTheGlyphTransform() {
+        float outer = 30, inner = 12;
+        Path ring = new Path();
+        ring.setFillType(Path.FillType.EVEN_ODD);
+        ring.addCircle(0, 0, outer, Path.Direction.CW);
+        ring.addCircle(0, 0, inner, Path.Direction.CW);
+        GlyphGlass.Geometry geometry = GlyphGlass.rasterize(ring);
+        Bitmap backdrop = wallpaper(UNIFORM);
+        float[][] transforms = {{1, 1, 0}, {2, 2, 0}, {3, 3, 0}, {3, 1.2f, 0}, {2.5f, 2.5f, 30}};
+        double[] widths = new double[transforms.length];
+        for (int t = 0; t < transforms.length; t++) {
+            float sx = transforms[t][0], sy = transforms[t][1], deg = transforms[t][2];
+            Matrix m = new Matrix();
+            m.setScale(sx, sy);
+            m.postRotate(deg);
+            m.postTranslate(320, 210);
+            RuntimeShader shader = GlyphGlass.create(GlyphGlass.CLOCK, geometry, backdrop, W, H, 0f, 1f);
+            assertTrue(GlyphGlass.position(shader, m, new float[9]));
+            Bitmap out = HardwareRender.render(W, H, c -> {
+                c.drawBitmap(backdrop, 0, 0, null);
+                c.concat(m);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setShader(shader);
+                c.drawPath(ring, p);
+            });
+            // Left outer edge in display space, along the local -x direction mapped by m.
+            float[] edge = {-outer, 0}, centre = {0, 0};
+            m.mapPoints(edge);
+            m.mapPoints(centre);
+            double dx = centre[0] - edge[0], dy = centre[1] - edge[1], len = Math.hypot(dx, dy);
+            dx /= len;
+            dy /= len;
+            // The display normal at that point is the gradient of the transformed circle; measure along
+            // the inward display normal (J^-T n), not along the stretched radius.
+            float[] n = {-1 / sx, 0};
+            Matrix rot = new Matrix();
+            rot.setRotate(deg);
+            rot.mapVectors(n);
+            double nl = Math.hypot(n[0], n[1]);
+            double ix = -n[0] / nl, iy = -n[1] / nl;
+            double body = luma(out, edge[0] + ix * 14, edge[1] + iy * 14), peak = 0, energy = 0;
+            for (double d = .2; d <= 10; d += .1) {
+                double v = Math.max(0, luma(out, edge[0] + ix * d, edge[1] + iy * d) - body);
+                peak = Math.max(peak, v);
+                energy += v * .1;
+            }
+            widths[t] = energy / Math.max(peak, 1e-6);
+            System.out.printf("transform %s rim width %.2f display px%n", java.util.Arrays.toString(transforms[t]), widths[t]);
+        }
+        for (double w : widths) assertEquals("rim width in display px", widths[0], w, .6);
     }
 }

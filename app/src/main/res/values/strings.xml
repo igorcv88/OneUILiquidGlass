@@ -551,7 +551,7 @@
     <string name="clock_style_apple_on">Apple-style clock on</string>
     <string name="clock_style_samsung_on">Samsung clock restored</string>
     <string name="clock_depth">Depth effect</string>
-    <string name="clock_depth_desc">The wallpaper subject passes in front of the figures. Uses Samsung\'s own subject region; the time stays readable</string>
+    <string name="clock_depth_desc">The wallpaper subject passes in front of the figures. While on, Samsung\'s Adaptive Stretch no longer bends the clock around the subject: manual expansion, uniform heights and limits stay; turning it off restores Samsung\'s behaviour</string>
     <string name="clock_depth_on">Depth effect on</string>
     <string name="clock_depth_off">Depth effect off: native Samsung layout</string>
     <string name="clock_glass">Liquid Glass</string>
@@ -559,7 +559,7 @@
     <string name="clock_glass_off">Clock glass off</string>
     <string name="clock_glass_refraction">Refraction</string>
     <string name="clock_glass_blur">Blur</string>
-    <string name="clock_glass_light">Lighting</string>
+    <string name="clock_glass_light">Lighting intensity</string>
     <string name="clock_advanced">Advanced</string>
     <string name="clock_advanced_desc">Diagnostics</string>
     <string name="clock_summary">%1$s · %2$s</string>
@@ -579,4 +579,17 @@
     <string name="clock_backdrop_light">Light</string>
     <string name="clock_backdrop_detail">Detail</string>
     <string name="clock_material_restore">Restore the whole material</string>
+    <string name="clock_simple">Basic</string>
+    <string name="clock_simple_note">100% is the calibrated default. Each control edits the same value as its advanced parameter.</string>
+    <string name="clock_simple_custom">custom · %1$s</string>
+    <string name="clock_route">Live route</string>
+    <string name="clock_route_none">No report from the lock screen yet. Lock and unlock once with clock glass on.</string>
+    <string name="clock_route_state">Route %1$s · %2$s · geometry %3$s</string>
+    <string name="clock_route_texture">wallpaper texture available</string>
+    <string name="clock_route_no_texture">no wallpaper texture</string>
+    <string name="clock_route_failure">Last failure: %1$s</string>
+    <string name="clock_route_no_refraction">Route %1$s draws no refraction: Refraction has no visible effect until a texture route (A or D) is back.</string>
+    <string name="clock_geometry_exact">exact</string>
+    <string name="clock_geometry_provisional">provisional</string>
+    <string name="clock_geometry_none">not measured</string>
 </resources>

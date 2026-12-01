@@ -309,6 +309,7 @@ final class ClockBackdrop {
         if (now - statusAt > 10_000L) {
             statusAt = now;
             ClockHooks.event("CLOCK_PRODUCER_STATUS", backdrop.status() + " depth{" + DepthSource.status() + "}");
+            ClockStatus.failure(view.getContext(), backdrop.lastFailure());
         }
         // A transient rejection must not leave the native display list in place, but a persistent one
         // must not turn into a redraw loop: at most three retries per reason and generation.

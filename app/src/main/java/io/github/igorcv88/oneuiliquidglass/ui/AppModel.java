@@ -60,6 +60,7 @@ public final class AppModel {
         activity = a;
         this.io = io;
         repo = new ConfigRepository(a);
+        repo.migrateClockLegacy();
         lens = new SfLiveController(a, io);
         root = new RootAccess(a, io);
         ui = a.getSharedPreferences("ui", Activity.MODE_PRIVATE);

@@ -105,6 +105,7 @@ final class GlyphGlass {
             uniform float adaptRange;
             uniform float innerLine;
             uniform float rimOnly;
+            uniform float4 dim;
 
             float shiftAt(float depth, float b) {
                 if (depth >= b || b <= 0.0) return 0.0;
@@ -115,78 +116,79 @@ final class GlyphGlass {
                 return b * s * tan(t1 - t2);
             }
 
-            half3 sampleAt(float2 local) {
-                float2 screen = screenOrigin + axisX * local.x + axisY * local.y;
+            half3 sampleScreen(float2 screen) {
                 return backdrop.eval((screen - surfaceOrigin) * wallpaperScale).rgb;
+            }
+
+            // Local (glyph) normal -> display normal through the inverse transpose of the glyph
+            // matrix J = [axisX axisY]; the returned length k converts local distances along that
+            // normal to display distances (d_display = d_local / k). Exact for any affine matrix,
+            // including non-uniform scale, rotation and shear.
+            float2 displayNormal(float2 n, out float k) {
+                float det = axisX.x * axisY.y - axisY.x * axisX.y;
+                float2 t = float2(axisY.y * n.x - axisX.y * n.y, -axisY.x * n.x + axisX.x * n.y) / det;
+                k = length(t);
+                return k > 0.00001 ? t / k : float2(0.0);
             }
 
             half4 main(float2 p) {
                 float2 uv = (p - origin) * rasterScale;
                 half4 field = contour.eval(uv);
-                float depth = float(field.r) * float(field.r) * range / rasterScale;  // sqrt-encoded
-                // Local half stroke -> local bevel: narrow strokes get a narrow bevel.
-                float halfWidth = float(thickness.eval(uv).r) * range / rasterScale;
-                float b = clamp(halfWidth * bevelRatio, bevelMin, bevelMax);
+                float depthLocal = float(field.r) * float(field.r) * range / rasterScale;  // sqrt-encoded
+                float halfLocal = float(thickness.eval(uv).r) * range / rasterScale;
                 float2 inward = float2(field.g, field.b) * 2.0 - 1.0;
                 float nl = length(inward);
                 inward = nl > 0.05 ? inward / nl : float2(0.0);
-                if (rimOnly > 0.5) {
-                    // Route B: Samsung's path blur is the body; only the light of the profile is
-                    // drawn, premultiplied (no refraction, no fill, no backdrop sample).
-                    half4 lt = thickness.eval(uv);
-                    float2 sm = float2(lt.g, lt.b) * 2.0 - 1.0;
-                    float sml = length(sm);
-                    sm = sml > 0.05 ? sm / sml : inward;
-                    float2 outw = -(axisX * sm.x + axisY * sm.y);
-                    float owl = length(outw);
-                    outw = owl > 0.0001 ? outw / owl : float2(0.0);
-                    float fc = dot(outw, lightDir);
-                    float bd = 1.0 - smoothstep(0.0, max(b, 1.0), depth);
-                    float ed = 1.0 - smoothstep(0.6 * rimWidth, 1.4 * rimWidth, depth);
-                    float k = smoothstep(-0.35, 1.0, fc), bk = smoothstep(-0.35, 1.0, -fc);
-                    float light = (k * k * ed * weights.x + bk * ed * weights.y + ed * ed * weights.z) * lit;
-                    float shadeA = bk * bd * (1.0 - bd) * weights.w * lit;
-                    float a = clamp(light + shadeA + lift * lit, 0.0, 1.0);
-                    return half4(half3(clamp(light + lift * lit, 0.0, 1.0)), half(a));
-                }
-                // Normalised Snell profile: shape from the bevel, amplitude from the profile.
-                // Fold guard: on a narrow bevel the amplitude is capped so the sample point still moves
-                // monotonically with depth (no mirrored fold on thin strokes).
-                float amp = min(gain, foldLimit * b);
-                float s = shiftAt(depth, b) / max(b * shapeNorm, 0.0001) * amp;
-                half3 c = half3(sampleAt(p + inward * (s * (1.0 - dispersion))).r,
-                                sampleAt(p + inward * s).g,
-                                sampleAt(p + inward * (s * (1.0 + dispersion))).b);
-                if (lit <= 0.0) return half4(c, 1.0);
-                half3 linear = toLinearSrgb(c);
-                float luma = dot(float3(linear), float3(0.2126, 0.7152, 0.0722));
-
-                // Lighting uses its own low-pass normal (thickness.gb), so stroke-level curvature
-                // shades the rim while raster noise in the refraction normal does not.
-                half4 local = thickness.eval(uv);
-                float2 smooth = float2(local.g, local.b) * 2.0 - 1.0;
-                float sl = length(smooth);
-                smooth = sl > 0.05 ? smooth / sl : inward;
-                // Screen-space outward normal; light from the upper left in display space.
-                float2 outward = -(axisX * smooth.x + axisY * smooth.y);
-                float ol = length(outward);
-                outward = ol > 0.0001 ? outward / ol : float2(0.0);
+                // Everything optical is in display pixels: the field is converted along its own normal,
+                // so a scaled, stretched or sheared glyph keeps the same rim, bevel and displacement.
+                float k = 1.0;
+                float2 inwardD = nl > 0.05 ? displayNormal(inward, k) : float2(0.0);
+                float toDisplay = k > 0.00001 ? 1.0 / k : 1.0;
+                float depth = depthLocal * toDisplay;
+                float b = clamp(halfLocal * toDisplay * bevelRatio, bevelMin, bevelMax);
+                float2 P = screenOrigin + axisX * p.x + axisY * p.y;
+                // Lighting normal (low-pass) in display space.
+                half4 lt = thickness.eval(uv);
+                float2 sm = float2(lt.g, lt.b) * 2.0 - 1.0;
+                float sml = length(sm);
+                sm = sml > 0.05 ? sm / sml : inward;
+                float kk = 1.0;
+                float2 outward = -displayNormal(sm, kk);
                 float facing = dot(outward, lightDir);
                 float band = 1.0 - smoothstep(0.0, max(b, 1.0), depth);
                 // Specular rim: its own narrow width, independent of the refracting bevel; a flat top
                 // over the first ~0.6 width so every contour pixel reaches it (crisp, unaliased line).
                 float edge = 1.0 - smoothstep(0.6 * rimWidth, 1.4 * rimWidth, depth);
-                // Local adaptation from a fixed, normal-independent footprint around the pixel: the
-                // backdrop is already blurred, so this is a continuous low-frequency luminance.
-                float r = b + 6.0;
-                float3 around = (float3(toLinearSrgb(sampleAt(p + float2(r, r))))
-                        + float3(toLinearSrgb(sampleAt(p + float2(-r, r))))
-                        + float3(toLinearSrgb(sampleAt(p + float2(r, -r))))
-                        + float3(toLinearSrgb(sampleAt(p + float2(-r, -r))))) * 0.25;
-                float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
-                float adapt = mix(1.0 + adaptRange, 1.0 - adaptRange, clamp(ambient, 0.0, 1.0));
                 float key = smoothstep(-0.35, 1.0, facing);
                 float back = smoothstep(-0.35, 1.0, -facing);
+                if (rimOnly > 0.5) {
+                    // Route B: Samsung's path blur is the body; only the light of the profile is
+                    // drawn, premultiplied (no refraction, no fill, no backdrop sample).
+                    float light = (key * key * edge * weights.x + back * edge * weights.y + edge * edge * weights.z) * lit;
+                    float shadeA = back * band * (1.0 - band) * weights.w * lit;
+                    float a = clamp(light + shadeA + lift * lit, 0.0, 1.0) * (1.0 - dim.a);
+                    return half4(half3(clamp(light + lift * lit, 0.0, 1.0) * (1.0 - dim.a)), half(a));
+                }
+                // Normalised Snell profile: shape from the bevel, amplitude from the profile, both in
+                // display pixels. Fold guard: on a narrow bevel the amplitude is capped so the sample
+                // point still moves monotonically with depth (no mirrored fold on thin strokes).
+                float amp = min(gain, foldLimit * b);
+                float s = shiftAt(depth, b) / max(b * shapeNorm, 0.0001) * amp;
+                half3 c = half3(sampleScreen(P + inwardD * (s * (1.0 - dispersion))).r,
+                                sampleScreen(P + inwardD * s).g,
+                                sampleScreen(P + inwardD * (s * (1.0 + dispersion))).b);
+                if (lit <= 0.0) return half4(mix(c, half3(dim.rgb), half(dim.a)), 1.0);
+                half3 linear = toLinearSrgb(c);
+                float luma = dot(float3(linear), float3(0.2126, 0.7152, 0.0722));
+                // Local adaptation from a fixed, normal-independent display footprint: the backdrop is
+                // already blurred, so this is a continuous low-frequency luminance.
+                float r = b + 6.0;
+                float3 around = (float3(toLinearSrgb(sampleScreen(P + float2(r, r))))
+                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, r))))
+                        + float3(toLinearSrgb(sampleScreen(P + float2(r, -r))))
+                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, -r))))) * 0.25;
+                float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
+                float adapt = mix(1.0 + adaptRange, 1.0 - adaptRange, clamp(ambient, 0.0, 1.0));
                 float rim = key * key * edge * weights.x * adapt;
                 float cool = back * edge * weights.y * adapt;
                 float fresnel = edge * edge * weights.z;
@@ -208,7 +210,10 @@ final class GlyphGlass {
                 // Slight milky lift toward white in display (perceptual) space: the reference glass
                 // reads a little lighter than its backdrop; a black backdrop rises by `lift` only.
                 half3 shown = fromLinearSrgb(clamp(linear, 0.0, 1.0));
-                return half4(mix(shown, half3(1.0), half(lift * lit)), 1.0);
+                shown = mix(shown, half3(1.0), half(lift * lit));
+                // SystemUI scrims (notification dimming) sit between the wallpaper and the clock: the
+                // backdrop is the undimmed wallpaper, so the same scrim is composited last.
+                return half4(mix(shown, half3(dim.rgb), half(dim.a)), 1.0);
             }
             """;
     static final int MAX_DIMENSION = 256;
@@ -299,6 +304,7 @@ final class GlyphGlass {
         shader.setFloatUniform("adaptRange", profile.adapt());
         shader.setFloatUniform("innerLine", profile.inner());
         shader.setFloatUniform("rimOnly", 0f);
+        shader.setFloatUniform("dim", 0f, 0f, 0f, 0f);
         shader.setFloatUniform("rimWidth", profile.rimWidth());
         shader.setFloatUniform("weights", profile.rim(), profile.cool(), profile.fresnel(), profile.shade());
         shader.setFloatUniform("saturation", profile.saturation());
@@ -307,6 +313,12 @@ final class GlyphGlass {
         shader.setFloatUniform("dispersion", profile.dispersion());
         shader.setFloatUniform("lit", lit);
         return shader;
+    }
+
+    /** Scrim over the wallpaper (sRGB colour, alpha), composited after the glass; 0 alpha = none. */
+    static void dim(RuntimeShader shader, int color, float alpha) {
+        shader.setFloatUniform("dim", ((color >> 16) & 0xff) / 255f, ((color >> 8) & 0xff) / 255f, (color & 0xff) / 255f,
+                Math.max(0f, Math.min(1f, alpha)));
     }
 
     private static Bitmap blank;

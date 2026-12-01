@@ -282,6 +282,10 @@ final class LockBackdropSource {
         return Math.min(BACKOFF_MAX_MS, BACKOFF_MS << Math.min(cycles, 5));
     }
 
+    String lastFailure() {
+        return lastFailure;
+    }
+
     /** One-line producer state, also after the attempts ran out (CLOCK_PRODUCER_STATUS). */
     String status() {
         Engine e = engine.get();
