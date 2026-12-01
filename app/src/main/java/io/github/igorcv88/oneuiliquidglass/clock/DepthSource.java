@@ -250,38 +250,6 @@ final class DepthSource {
         return new Region(background.getBounds());
     }
 
-    static void installSolverHook() {
-        try {
-            Method method = WallpaperManager.class.getMethod("semGetWallpaperBackgroundRegion",
-                    int.class, int.class, String.class, int.class);
-            XposedBridge.hookMethod(method, new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (Boolean.TRUE.equals(OWN_CALL.get()) || p.hasThrowable()
-                            || !ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)) return;
-                    if (!(p.getResult() instanceof Bundle in)) return;
-                    if (!stretchConsumer(Thread.currentThread().getStackTrace())) return;
-                    String scene = String.valueOf(p.args[2]);
-                    Region background = in.getParcelable("background_region", Region.class);
-                    if (background == null) return;
-                    // Depth and Samsung's adaptive stretch are exclusive layouts: with Depth on, the
-                    // stretch solver sees no subject obstacle at all (it no longer deforms each numeral
-                    // around the subject); the manual expansion, movable area and widget limits stay.
-                    Bundle out = new Bundle(in);
-                    out.putParcelable("background_region", depthLayout(background));
-                    p.setResult(out);
-                    if (!scene.equals(lastSolverLog)) {
-                        lastSolverLog = scene;
-                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "layout=depth subjectAvoidance=off consumer="
-                                + SOLVER_CONSUMER + " scene#" + Integer.toHexString(scene.hashCode())
-                                + " mask=" + (current != null && scene.equals(current.scene())));
-                    }
-                }
-            });
-        } catch (NoSuchMethodException | RuntimeException | LinkageError e) {
-            report("noRegionApi", e.getClass().getSimpleName());
-        }
-    }
-
     private static void report(String reason, String detail) {
         ClockHooks.event("CLOCK_DEPTH_FALLBACK_NATIVE", "reason=" + reason + " " + detail);
     }

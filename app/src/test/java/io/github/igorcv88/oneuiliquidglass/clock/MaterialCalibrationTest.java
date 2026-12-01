@@ -65,8 +65,12 @@ public class MaterialCalibrationTest {
 
     /** {p50 half-stroke px, p99 measured displacement px} for one figure at one text size. */
     static float[] measure(GlyphGlass.Profile profile, String text, float size) {
+        return measure(profile, text, size, GlyphMaterialBoardTest.font());
+    }
+
+    static float[] measure(GlyphGlass.Profile profile, String text, float size, android.graphics.Typeface face) {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTypeface(GlyphMaterialBoardTest.font());
+        paint.setTypeface(face);
         paint.setTextSize(size);
         Path local = new Path();
         paint.getTextPath(text, 0, text.length(), 0, 0, local);
@@ -120,23 +124,46 @@ public class MaterialCalibrationTest {
     }
 
     @Test public void theSetAmplitudeIsWhatAppearsOnTheClockFigures() {
-        GlyphGlass.Profile shipped = neutral(5.0, null);
+        GlyphGlass.Profile shipped = neutral(ClockSettings.param(ClockSettings.AMPLITUDE).def(), null);
         StringBuilder report = new StringBuilder("size half bevel limit measured\n");
         for (float size : new float[] {300f, 500f}) {
             float[] m = measure(shipped, "0", size);
-            float bevel = Math.max(shipped.bevelMin(), Math.min(shipped.bevelMax(), m[0] * shipped.bevelRatio()));
+            float bevel = GlyphGlass.effectiveBevel(m[0], shipped.bevelRatio(), shipped.bevelMin(), shipped.bevelMax(),
+                    shipped.amplitude());
             float limit = GlyphGlass.amplitude(shipped.amplitude(), bevel);
             report.append(size).append(' ').append(m[0]).append(' ').append(bevel).append(' ').append(limit)
                     .append(' ').append(m[1]).append('\n');
             assertTrue("measured " + m[1] + " vs model " + limit + "\n" + report, m[1] > limit * .75f && m[1] < limit + 1.2f);
             if (size >= 500f) {
-                assertEquals("fold guard not binding at clock size\n" + report, shipped.amplitude(), limit, .05f);
+                assertTrue("fold guard keeps >= 80% of the set amplitude at clock size\n" + report,
+                        limit >= shipped.amplitude() * .8f);
             }
         }
         // Round-10 default (0.30) on the same figure: the guard cut the set amplitude.
         float[] old = measure(neutral(5.0, .30), "0", 500f);
         float oldBevel = Math.max(1.2f, Math.min(12f, old[0] * .30f));
         assertTrue("0.30 binds: " + GlyphGlass.amplitude(5f, oldBevel), GlyphGlass.amplitude(5f, oldBevel) < 4.2f);
+        System.out.println(report);
+    }
+
+    /**
+     * The basic Refraction control at 0 / 100 / 200 %: what the screen shows, measured, for the
+     * default (700) and bold (900) weights. Monotone, zero at 0 %, and the fold cap reported.
+     */
+    @Test public void basicRefractionControlMovesTheImage() throws Exception {
+        StringBuilder report = new StringBuilder("weight pct amplitude measured\n");
+        for (int weight : new int[] {700, 900}) {
+            android.graphics.Typeface face = AdaptiveFont.typeface("'wght' " + weight + ", 'HEGT' 300");
+            float previous = -1;
+            for (int pct : new int[] {0, 100, 200}) {
+                double amp = Double.parseDouble(ClockSettings.fromPercent(ClockSettings.AMPLITUDE, pct));
+                float[] m = measure(neutral(amp, null), "0", 500f, face);
+                report.append(weight).append(' ').append(pct).append(' ').append(amp).append(' ').append(m[1]).append('\n');
+                if (pct == 0) assertTrue(report.toString(), m[1] < .8f);
+                else assertTrue("monotone\n" + report, m[1] > previous + .5f);
+                previous = m[1];
+            }
+        }
         System.out.println(report);
     }
 

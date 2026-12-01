@@ -28,9 +28,11 @@ import java.util.concurrent.Executors;
  * other window, no lock-screen capture and no SystemUI surface is read, so the unsaved scene is what
  * refracts and a saved wallpaper never stands in for it.</p>
  *
- * <p>Not readable this way: content of a {@link SurfaceView} (live wallpaper or video previews
- * hosted through {@code SurfaceControlViewHost}). Such a scene is reported as {@code editorSurface}
- * and the clock stays native in the editor; nothing is simulated.</p>
+ * <p>A {@link SurfaceView} in the scene (video or live previews) is read with {@code PixelCopy} of
+ * that SurfaceView: Dressroom's own surface, asynchronously, at most every 250 ms, and drawn at the
+ * view's place in the recording. Content that is not in that surface (a child surface of another
+ * process) copies as blank or fails: reported as {@code editorSurface}/{@code editorBlank}, and the
+ * editor clock stays native; nothing is simulated.</p>
  *
  * <p>Depth: ObjectCapture runs in this process (the SDK lives in Dressroom) on the same scene image,
  * debounced, once per scene content, so the subject mask follows the unsaved wallpaper and its crop.</p>
@@ -110,6 +112,7 @@ final class EditorBackdrop {
         }
         try {
             if (!LockBackdropSource.covered(probe)) return surface[0] ? "editorSurface" : "uncovered";
+            if (blank(probe)) return "editorBlank";
             int key = contentKey(probe);
             if (frame != null && key == contentKey && frame.width() == w && frame.height() == h) return null;
             Bitmap texture;
@@ -187,10 +190,57 @@ final class EditorBackdrop {
         canvas.restoreToCount(save);
     }
 
-    /** A subtree; TextureView by its bitmap, SurfaceView content is unreadable (reported). */
+    private static final java.util.Map<SurfaceView, Bitmap> COPIES = new java.util.WeakHashMap<>();
+    private static final java.util.Map<SurfaceView, Long> COPIED_AT = new java.util.WeakHashMap<>();
+    private static final java.util.Map<SurfaceView, String> COPY_STATE = new java.util.WeakHashMap<>();
+
+    /** Main thread: asks for a fresh copy of a SurfaceView's own surface (rate-limited). */
+    static void requestCopy(SurfaceView view) {
+        long now = SystemClock.uptimeMillis();
+        Long at = COPIED_AT.get(view);
+        if (at != null && now - at < RENDER_MS) return;
+        COPIED_AT.put(view, now);
+        int w = Math.max(1, Math.round(view.getWidth() * SCALE)), h = Math.max(1, Math.round(view.getHeight() * SCALE));
+        if (view.getHolder() == null || view.getHolder().getSurface() == null || !view.getHolder().getSurface().isValid()) {
+            state(view, "noSurface");
+            return;
+        }
+        Bitmap dest = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            android.view.PixelCopy.request(view, dest, result -> {
+                if (result == android.view.PixelCopy.SUCCESS) {
+                    Bitmap old = COPIES.put(view, dest);
+                    if (old != null && old != dest) old.recycle();
+                    state(view, "copied");
+                    ClockHooks.invalidateGlyphs();
+                } else {
+                    dest.recycle();
+                    state(view, "copyFailed:" + result);
+                }
+            }, MAIN);
+        } catch (RuntimeException e) {
+            dest.recycle();
+            state(view, "copy:" + e.getClass().getSimpleName());
+        }
+    }
+
+    private static void state(SurfaceView view, String state) {
+        if (!state.equals(COPY_STATE.put(view, state))) {
+            ClockHooks.trace("CLOCK_EDITOR_BACKDROP", "surface=" + Integer.toHexString(System.identityHashCode(view)), state);
+        }
+    }
+
+    /** A subtree; TextureView by its bitmap, SurfaceView by its last PixelCopy (else reported). */
     private static void drawTree(Canvas canvas, View view, boolean[] surface) {
-        if (view instanceof SurfaceView) {
-            surface[0] = true;
+        if (view instanceof SurfaceView sv) {
+            requestCopy(sv);
+            Bitmap copy = COPIES.get(sv);
+            if (copy == null || copy.isRecycled()) {
+                surface[0] = true;
+                return;
+            }
+            canvas.drawBitmap(copy, null, new android.graphics.Rect(0, 0, view.getWidth(), view.getHeight()),
+                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
             return;
         }
         if (view instanceof TextureView texture) {
@@ -219,6 +269,21 @@ final class EditorBackdrop {
             if (c instanceof ViewGroup g && special(g)) return true;
         }
         return false;
+    }
+
+    /** A uniform near-black probe: a surface that copied nothing (another process's layer). */
+    static boolean blank(Bitmap probe) {
+        int n = probe.getWidth() * probe.getHeight();
+        int[] px = new int[n];
+        probe.getPixels(px, 0, probe.getWidth(), 0, 0, probe.getWidth(), probe.getHeight());
+        double sum = 0, sq = 0;
+        for (int c : px) {
+            double l = .2126 * ((c >> 16) & 255) + .7152 * ((c >> 8) & 255) + .0722 * (c & 255);
+            sum += l;
+            sq += l * l;
+        }
+        double mean = sum / n, var = sq / n - mean * mean;
+        return mean < 6 && var < 4;
     }
 
     static int contentKey(Bitmap probe) {

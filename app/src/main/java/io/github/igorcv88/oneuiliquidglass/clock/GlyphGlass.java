@@ -31,13 +31,13 @@ final class GlyphGlass {
      */
     record Profile(String name, float bevelRatio, float bevelMin, float bevelMax, float amplitude, float rimWidth,
             float rim, float cool, float fresnel, float shade, float saturation, float blurSigma, float lift,
-            float ior, float dispersion, float lightAngle, float adapt, float inner, float intensity) {
+            float ior, float dispersion, float lightAngle, float adapt, float inner, float intensity, float sheen) {
         /** Calibration variant: the optical terms of the board, everything else at the defaults. */
         static Profile variant(String name, float bevelRatio, float bevelMin, float bevelMax, float amplitude,
                 float rimWidth, float rim, float cool, float fresnel, float shade, float saturation, float blurSigma,
                 float lift) {
             return new Profile(name, bevelRatio, bevelMin, bevelMax, amplitude, rimWidth, rim, cool, fresnel, shade,
-                    saturation, blurSigma, lift, 1.5f, .06f, 236f, .30f, .22f, 1f);
+                    saturation, blurSigma, lift, 1.5f, .06f, 236f, .30f, .22f, 1f, 0f);
         }
 
         /** The owner's parameters (ClockSettings keys), each falling back to its default. */
@@ -48,7 +48,7 @@ final class GlyphGlass {
                     f(v, "clock.body.shade"), f(v, "clock.body.saturation"), f(v, "clock.body.blur"),
                     f(v, "clock.body.lift"), f(v, "clock.refract.ior"), f(v, "clock.refract.dispersion"),
                     f(v, "clock.light.angle"), f(v, "clock.light.adapt"), f(v, "clock.rim.inner"),
-                    f(v, "clock.light.intensity"));
+                    f(v, "clock.light.intensity"), f(v, "clock.body.sheen"));
         }
 
         private static float f(java.util.Map<String, Double> v, String key) {
@@ -67,8 +67,8 @@ final class GlyphGlass {
     /** Calibration variants rendered against CLOCK on identical backgrounds (round 8 boards). */
     static final Profile VARIANT_A = Profile.variant("flat-a", .25f, 1.2f, 10f, 4f, 1.4f, .22f, .12f, .03f, .02f,
             1.03f, 1.5f, .04f);
-    static final Profile VARIANT_B = Profile.variant("flat-b", .48f, 1.2f, 12f, 5f, 1.6f, .30f, .16f, .045f, .03f,
-            1.04f, 2.2f, .06f);
+    /** Selected default (round 12, variant "d" of docs/clock/renders/round12): the owner profile. */
+    static final Profile VARIANT_B = CLOCK;
     static final Profile VARIANT_C = Profile.variant("flat-c", .40f, 1.2f, 14f, 7f, 2.0f, .35f, .20f, .06f, .05f,
             1.05f, 3.0f, .10f);
     static final float BEVEL_RATIO = CLOCK.bevelRatio(), BEVEL_MIN = CLOCK.bevelMin(), BEVEL_MAX = CLOCK.bevelMax();
@@ -106,6 +106,9 @@ final class GlyphGlass {
             uniform float innerLine;
             uniform float rimOnly;
             uniform float4 dim;
+            uniform float2 boxOrigin;
+            uniform float2 boxSize;
+            uniform float sheen;
 
             float shiftAt(float depth, float b) {
                 if (depth >= b || b <= 0.0) return 0.0;
@@ -145,7 +148,11 @@ final class GlyphGlass {
                 float2 inwardD = nl > 0.05 ? displayNormal(inward, k) : float2(0.0);
                 float toDisplay = k > 0.00001 ? 1.0 / k : 1.0;
                 float depth = depthLocal * toDisplay;
-                float b = clamp(halfLocal * toDisplay * bevelRatio, bevelMin, bevelMax);
+                // Bevel from the profile; when the set amplitude needs a wider bevel to stay fold-free,
+                // the bevel widens up to 95% of the half-stroke (round 12: above 100% the basic
+                // Refraction control used to saturate on the fold cap and change nothing).
+                float halfD = halfLocal * toDisplay;
+                float b = max(clamp(halfD * bevelRatio, bevelMin, bevelMax), min(gain / foldLimit, halfD * 0.95));
                 float2 P = screenOrigin + axisX * p.x + axisY * p.y;
                 // Lighting normal (low-pass) in display space.
                 half4 lt = thickness.eval(uv);
@@ -210,7 +217,18 @@ final class GlyphGlass {
                 // Slight milky lift toward white in display (perceptual) space: the reference glass
                 // reads a little lighter than its backdrop; a black backdrop rises by `lift` only.
                 half3 shown = fromLinearSrgb(clamp(linear, 0.0, 1.0));
-                shown = mix(shown, half3(1.0), half(lift * lit));
+                // Luminance-adaptive body (round 12): a milky lift reads on dark and mid backdrops but
+                // vanishes on light ones, where the body instead takes a slight smoky tint, so the
+                // volume stays visible on any wallpaper (adaptRange scales both).
+                float bright = smoothstep(0.35, 0.9, ambient);
+                shown = mix(shown, half3(1.0), half(lift * lit * (1.0 - 0.75 * bright)));
+                shown = shown * half(1.0 - adaptRange * 0.45 * bright * lit);
+                // Distributed sheen (round 12): a soft reflection across the whole body, strongest on
+                // the side facing the light, so the body reads as a lit glass volume and not only as
+                // a lit contour. Glyph-relative, so it follows the figure at any height or position.
+                float2 pn = clamp((p - boxOrigin) / max(boxSize, float2(1.0)), 0.0, 1.0) - 0.5;
+                float toward = clamp(0.5 + dot(pn, lightDir) * 1.2, 0.0, 1.0);
+                shown = mix(shown, half3(1.0), half(sheen * lit * toward * toward));
                 // SystemUI scrims (notification dimming) sit between the wallpaper and the clock: the
                 // backdrop is the undimmed wallpaper, so the same scrim is composited last.
                 return half4(mix(shown, half3(dim.rgb), half(dim.a)), 1.0);
@@ -312,6 +330,10 @@ final class GlyphGlass {
         shader.setFloatUniform("ior", profile.ior());
         shader.setFloatUniform("dispersion", profile.dispersion());
         shader.setFloatUniform("lit", lit);
+        shader.setFloatUniform("boxOrigin", geometry.left() + 2f / geometry.scale(), geometry.top() + 2f / geometry.scale());
+        shader.setFloatUniform("boxSize", Math.max(1f, (geometry.distance().getWidth() - 4) / geometry.scale()),
+                Math.max(1f, (geometry.distance().getHeight() - 4) / geometry.scale()));
+        shader.setFloatUniform("sheen", profile.sheen());
         return shader;
     }
 
@@ -390,6 +412,12 @@ final class GlyphGlass {
      * displaced sample would fold back on itself.
      */
     static final float FOLD_LIMIT = shape(IOR)[1];
+
+    /** Host model of the shader's bevel (display px) for a half-stroke, profile and gain. */
+    static float effectiveBevel(float halfDisplay, float ratio, float min, float max, float gain) {
+        float b = Math.max(min, Math.min(max, halfDisplay * ratio));
+        return Math.max(b, Math.min(gain / FOLD_LIMIT, halfDisplay * .95f));
+    }
 
     static float amplitude(float gain, float bevel) {
         return Math.min(gain, FOLD_LIMIT * bevel);
