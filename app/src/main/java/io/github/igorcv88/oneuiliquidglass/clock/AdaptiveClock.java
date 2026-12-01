@@ -169,7 +169,8 @@ final class AdaptiveClock {
             Scope scope = providerScope.get();
             long id = scope == null ? ClockHooks.nextTraceId() : scope.id;
             int selected = (int) getType.invoke(input);
-            int rounded = roundedType(selected, owner.getClass() == vertical);
+            String path = (String) getPath.invoke(input);
+            int rounded = roundedType(selected, owner.getClass() == vertical, path);
             boolean sameData = rounded == SAME_FAMILY;
             int slot = owner.getClass() == vertical ? 805 : 804;
             String context = "fontTx=" + id + " owner=" + Integer.toHexString(System.identityHashCode(owner))
@@ -177,7 +178,6 @@ final class AdaptiveClock {
                     + " role=" + (scope == null ? "direct" : scope.role);
             ClockHooks.trace("CLOCK_FONT_DATA_INTERCEPTED", context, "stage=nativeSetter type=" + selected
                     + " providerScope=" + (scope != null));
-            String path = (String) getPath.invoke(input);
             Object heights = getHeights.invoke(input);
             String rejection = rejection(sameData ? slot : rounded, path, heights);
             // When the same native provider is on the stack, also verify Samsung's stretch gate.
@@ -373,20 +373,26 @@ final class AdaptiveClock {
     }
 
     /**
-     * Horizontal 804 / vertical 805 select fonts/9_One_Stretch_Clock_H.ttf through rl2.o. The
-     * flat-terminal OneUISans family is moved there; the round family itself is left native.
+     * Horizontal 804 / vertical 805 select fonts/9_One_Stretch_Clock_H.ttf through rl2.o, whose HEGT
+     * contract the adaptive font reproduces. Apple style is independent of the Samsung font chosen
+     * before: every digital font type (0, 800-802, the 803-805 stretch family, and others such as
+     * 503 or 814 seen on device, or a downloaded font path) is moved to that contract; the
+     * original data is remembered and restored when the style is switched back.
      */
     static int roundedType(int selected, boolean vertical) {
         return switch (selected) {
-            case 0, 800, 801, 802 -> vertical ? 805 : 804;
             case 803, 804, 805 -> SAME_FAMILY;
-            default -> 0;
+            default -> vertical ? 805 : 804;
         };
     }
 
+    /** Same-family data is kept only when it does not point at a downloaded font file. */
+    static int roundedType(int selected, boolean vertical, String path) {
+        int rounded = roundedType(selected, vertical);
+        return rounded == SAME_FAMILY && path != null && !path.isEmpty() ? (vertical ? 805 : 804) : rounded;
+    }
+
     static String rejection(int rounded, String path, Object heights) {
-        if (rounded == 0) return "fontType";
-        if (path != null && !path.isEmpty()) return "fontPath";
         return validHeights(heights) ? null : "fontHeights";
     }
 

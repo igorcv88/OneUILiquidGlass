@@ -39,6 +39,9 @@ import org.json.JSONObject;
  * centre crop. Animated types (motion, animated, gif, video) are refused: their surface does not
  * show a still image.</p>
  */
+// Runs inside SystemUI and Dressroom, which hold READ_WALLPAPER_INTERNAL; the which values are the
+// framework FLAG_SYSTEM/FLAG_LOCK chosen at runtime.
+@android.annotation.SuppressLint({"MissingPermission", "WrongConstant"})
 final class ManagerBackdrop implements LockBackdropSource.Engine {
     static final int FLAG_SYSTEM = 1, FLAG_LOCK = 2, MODE_MAIN = 4;
     /** semGetWallpaperType values whose surface is a still image (image, multipack, unknown). */

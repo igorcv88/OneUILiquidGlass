@@ -57,3 +57,7 @@ Not done:
 - The Region's on-device granularity is still unmeasured. `CLOCK_DEPTH_MASK` logs the rectangle count.
 
 Tests: `DepthMaskTest` (subject complement, solver band and bounds, legibility fraction, alignment through translation/scale/singular transforms, partial occlusion of fill and shadow, blur path subtraction without mutation), `ClockContractTest` (opt-in, energy), `ControlMatrixTest`.
+
+## Eighth round correction
+
+The seventh-round device log showed `background_region` as 8 rectangles, whose complement covered almost the whole display. It is a placement region, not a subject silhouette. Using it as the mask hid every glyph, and the legibility guard drew them whole. The mask now comes from Samsung ObjectCapture in the Dressroom process (`DepthProducer`, `DepthSource`), and the solver change is limited to `aod.k49`. Details are in `physical-retest.md`, eighth round.

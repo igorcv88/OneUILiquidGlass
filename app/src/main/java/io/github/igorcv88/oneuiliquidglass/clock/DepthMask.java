@@ -7,15 +7,13 @@ import android.graphics.Region;
 import android.graphics.RegionIterator;
 
 /**
- * Geometry of the native clock depth effect, all in display pixels (the space of Samsung's
- * {@code background_region}, whose bounds are the display size).
+ * Geometry of the native clock depth effect, all in display pixels (the space of the subject mask,
+ * see {@link DepthSource}).
  *
  * <ul>
- *   <li>{@link #subject}: display minus the native background region.</li>
- *   <li>{@link #relax}: what the stretch solver is shown. The top {@link #OVERLAP} of the subject
- *   becomes background, so the figures may grow over the top of the subject and no further; the rest
- *   of the subject stays an obstacle, which bounds the overlap.</li>
- *   <li>{@link #hiddenFraction}: legibility guard per digit slot.</li>
+ *   <li>{@link #OVERLAP}: how far into the subject's height the stretch solver may grow the
+ *   figures ({@link DepthSource#relax}).</li>
+ *   <li>{@link #glyphHiddenFraction}: legibility guard per glyph, on its painted area.</li>
  *   <li>{@link #local}: the subject in a slot's own coordinates, through the same display transform
  *   the glass backdrop uses.</li>
  * </ul>
@@ -23,25 +21,25 @@ import android.graphics.RegionIterator;
 final class DepthMask {
     /** Fraction of the subject's height (from its top) that the solver may place figures over. */
     static final float OVERLAP = .30f;
-    /** A slot whose box would be hidden beyond this fraction is drawn whole (time stays readable). */
+    /** A glyph whose painted area would be hidden beyond this fraction is drawn whole (readable time). */
     static final float MAX_HIDDEN = .55f;
 
-    static Region subject(Region background) {
-        Region subject = new Region(background.getBounds());
-        subject.op(background, Region.Op.DIFFERENCE);
-        return subject;
-    }
-
-    static Region relax(Region background, float overlap) {
-        Region subject = subject(background);
-        Region relaxed = new Region(background);
-        if (subject.isEmpty() || overlap <= 0f) return relaxed;
-        Rect box = subject.getBounds();
-        int bottom = box.top + Math.round(box.height() * Math.min(1f, overlap));
-        Region band = new Region(box.left, box.top, box.right, bottom);
-        band.op(subject, Region.Op.INTERSECT);
-        relaxed.op(band, Region.Op.UNION);
-        return relaxed;
+    /**
+     * Fraction of a glyph's painted area (its outline in display pixels, not its slot box) that
+     * the subject covers.
+     */
+    static float glyphHiddenFraction(Region subject, Path glyphOnDisplay) {
+        android.graphics.RectF bounds = new android.graphics.RectF();
+        glyphOnDisplay.computeBounds(bounds, true);
+        Rect clip = new Rect();
+        bounds.roundOut(clip);
+        if (clip.isEmpty()) return 0f;
+        Region glyph = new Region();
+        glyph.setPath(glyphOnDisplay, new Region(clip));
+        long total = area(glyph);
+        if (total == 0) return 0f;
+        glyph.op(subject, Region.Op.INTERSECT);
+        return area(glyph) / (float) total;
     }
 
     static long area(Region region) {

@@ -1,4 +1,60 @@
-# DZIF clock retest — seventh round
+# DZIF clock retest — eighth round
+
+Seventh-round evidence (`OULG_Clock_Round7_Filtered.zip`, build `fe17402`):
+- 77 glass requests, 77 admissions and 77 intercepted draws, all rejected `wallpaper`. There was no `CLOCK_BACKDROP_READY`, shader or commit.
+- After a SystemUI restart: `CLOCK_BACKDROP_REJECTED reason=noEngine` and `CLOCK_BACKDROP_STATE engine=none offsets=null`.
+- Depth: `CLOCK_DEPTH_MASK rects=8 subject=[2,2][1439,3115]` and `CLOCK_DEPTH_LEGIBILITY hidden=100%`.
+- Font: 4 + 4 `CLOCK_PRESET_REJECTED reason=fontType`, for Samsung types 503 and 814.
+
+**Wallpaper recovery (cause and fix).**
+- **Cause.**
+  - Samsung's `ImageWallpaper.IntegratedEngine.onCreate` only builds an `ImageEngine` for wallpaper type 0. Types 1, 3, 4, 5 and 8 build Motion, Multipack, Animated, Gif or Video engines (decompiled DZIF SystemUI), and those never registered.
+  - `LockBackdropSource.current()` returned before any route when no engine was registered.
+- **New route (`ManagerBackdrop`).** It does not depend on ImageEngine and reproduces `WallpaperManagerImageSupplier.getWallpaperImage`:
+  - with the `cropHints` extra (Gson `List<Rect>`): the original file, decoded at a power-of-two reduction, plus those hints;
+  - otherwise the cropped bitmap with a full-image hint;
+  - in both cases projected with the native `drawFrameOnCanvas` transform (`NativeProjection`): nearest-aspect hint, cover fit, rounded centring. No centre crop is assumed.
+  - Animated types are refused, because their surface does not show a still image.
+- **Selection.** The route is used whenever no ImageEngine qualifies. An ImageEngine that registers replaces it, so the `engine:fullQuality` route that worked before is kept.
+- **Wallpaper changes.**
+  - `WallpaperManager.addOnColorsChangedListener` fires on every change, whatever the engine.
+  - On each change the ids are re-read, a new generation starts, attempts reset and the forView retries clear. No SystemUI restart is needed.
+  - The texture identity is the lock and system wallpaper ids plus the wallpaper type, so a texture from an earlier wallpaper is never served.
+
+**Optical profile (cause and fix).**
+- **Cause.** The seventh-round screenshot shows a tube or inflated look: a 0.72 × half-stroke bevel, refraction scaled with the bevel, a wide highlight on one side and a dark band on the other.
+- **References.** Your iOS 26 references show a flat slab instead: high transmission with a slight milky lift, a crisp thin specular rim on both sides, a narrow lens band at the contour, and no inner shading.
+- **New `GlyphGlass.Profile`:**
+  - refraction amplitude in pixels, independent of the bevel width, with a fold guard on narrow bevels;
+  - specular rim with its own width (1.6 px) and a flat top, so it does not alias;
+  - second specular on the edges facing away from the light;
+  - shade 0.03, perceptual lift 0.06;
+  - adaptive inner line on bright backdrops, for legibility;
+  - backdrop blur σ 2.2 surface px;
+  - depth encoded as sqrt(d), so the rim is resolved below a pixel.
+- **Boards.** Variants A, B and C against the round-7 material on identical backgrounds: `renders/round8/variants-{swirl,light,dark,detail}.png`. B is shipped. The round-7 normals are kept. Rim continuity at 4×: mean second difference ~1 % of the rim swing.
+
+**Depth.**
+- `background_region` is a coarse placement region, not a silhouette, and is no longer used as a mask.
+- The mask comes from Samsung ObjectCapture, run inside Dressroom, where the deepsky SDK is:
+  - `DepthProducer` hooks `DressRoomProvider.call` for one private method, accepts only SystemUI's uid, and segments the lock wallpaper as projected on the display (same transform as the glass backdrop);
+  - the reply is an 8-bit mask at half resolution, deflated. There are no pixels in logs.
+- **SystemUI side.**
+  - One request per identity (wallpaper ids, scene, display, rotation).
+  - A result for a superseded identity is dropped, and a mask from another scene of the same size never applies.
+  - Failures are retried with backoff, up to three times, and again right after a wallpaper change.
+- **Solver.** Only `aod.k49` (the stretch clock's region provider) sees the relaxed region: native background, plus everything outside the subject, plus the top 30 % of the subject. Its cache is cleared when the flag or the mask changes.
+- **Legibility.** Measured on the glyph's painted area (native outline), not on the slot box.
+- **Scope.** The module's LSPosed scope now includes Dressroom (`com.samsung.android.app.dressroom`). LSPosed has to enable it once.
+
+**Typography.** Apple style now moves every Samsung digital font type, including a downloaded font file, to the 804/805 HEGT contract. The original data is restored when switched off.
+
+Physical validation (three steps):
+1. Glass quality and motion.
+2. Wallpaper change and automatic recovery.
+3. Depth effect with the adaptive font.
+
+# Seventh round
 
 Sixth-round evidence (`OULG_Clock_Motion.log`): glass works on a still clock, with Samsung and adaptive fonts. 31 requested/admitted, 25 shader/commit, 6 `ownerOrVisibility`, 6 `distancePending`, no wallpaper/zoom/transform rejections.
 

@@ -204,6 +204,7 @@ final class ClockBackdrop {
                 ClockHooks.event("CLOCK_BACKDROP_WALLPAPER_CHANGED", "which=" + which);
                 retries.clear();
                 backdrop.wallpaperChanged();
+                DepthSource.wallpaperChanged();
                 ClockHooks.invalidateGlyphs();
             }, MAIN);
         } catch (RuntimeException e) {

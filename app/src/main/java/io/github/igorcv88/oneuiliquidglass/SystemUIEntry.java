@@ -10,6 +10,12 @@ import io.github.igorcv88.oneuiliquidglass.hooks.HeadsUpHooks;
 public final class SystemUIEntry implements IXposedHookLoadPackage {
     private static boolean installed;
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
+        if (io.github.igorcv88.oneuiliquidglass.clock.DepthProducer.PACKAGE.equals(p.packageName)
+                && p.packageName.equals(p.processName)) {
+            // Depth effect: subject segmentation runs where Samsung's ObjectCapture SDK lives.
+            io.github.igorcv88.oneuiliquidglass.clock.DepthProducer.install(p.classLoader);
+            return;
+        }
         if (!"com.android.systemui".equals(p.packageName) || !"com.android.systemui".equals(p.processName)) return;
         synchronized (SystemUIEntry.class) { if (installed) return; installed = true; }
         try {

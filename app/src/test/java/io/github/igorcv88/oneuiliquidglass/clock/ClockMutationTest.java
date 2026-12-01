@@ -93,11 +93,17 @@ public class ClockMutationTest {
             assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(start, false));
             assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(start, true));
         }
-        assertEquals(0, AdaptiveClock.roundedType(812, false));
-        assertEquals(0, AdaptiveClock.roundedType(700, false));
+        // Seventh device run: 503 and 814 were rejected "fontType"; Apple style now applies to them.
+        for (int start : new int[] {503, 814, 812, 700}) {
+            assertEquals(804, AdaptiveClock.roundedType(start, false));
+            assertEquals(805, AdaptiveClock.roundedType(start, true));
+        }
+        // A downloaded font file in the stretch family is replaced too (its data is rebuilt).
+        assertEquals(804, AdaptiveClock.roundedType(804, false, "imported.ttf"));
+        assertEquals(AdaptiveClock.SAME_FAMILY, AdaptiveClock.roundedType(804, false, ""));
         assertNull(AdaptiveClock.rejection(805, "", List.of(1f, 1.4f, 1f, 1.2f)));
-        assertEquals("fontType", AdaptiveClock.rejection(0, "", null));
-        assertEquals("fontPath", AdaptiveClock.rejection(804, "imported", null));
+        assertNull(AdaptiveClock.rejection(804, "imported", null));
+        assertEquals("fontHeights", AdaptiveClock.rejection(804, "", List.of(Float.NaN)));
         assertEquals("fontHeights", AdaptiveClock.rejection(804, "", List.of(Float.NaN)));
     }
 

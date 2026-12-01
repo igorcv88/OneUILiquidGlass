@@ -68,6 +68,7 @@ public final class ClockHooks {
     private static final int RECOVERY_LIMIT = 6;
     private static final long RECOVERY_DELAY_MS = 250L;
     private static GlyphGlass.Geometry flat;
+    private static boolean depthWasOff = true;
     private static final int VISIBLE_GLYPH_LIMIT = 16;
     private static volatile ClockBackdrop backdrop;
     private static volatile Binding binding;
@@ -197,6 +198,11 @@ public final class ClockHooks {
         }
         boolean clearGlass = !enabled(ProductFlags.CLOCK_GLASS);
         boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
+        if (clearDepth != depthWasOff) {
+            depthWasOff = clearDepth;
+            // The solver must re-measure with (or without) the relaxed region at once.
+            DepthSource.clearSolverCache();
+        }
         GLYPHS.forEach((view, state) -> {
             if (clearGlass) state.clearOptics();
             if (clearDepth) {
@@ -269,6 +275,19 @@ public final class ClockHooks {
             glyphDraw = ClockContract.method(noPadding, "onDraw", void.class, Canvas.class);
             Method plainDraw = ClockContract.method(basic, "onDraw", void.class, Canvas.class);
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
+            try {
+                // Stretch-clock region provider: kept so its per-scene cache can be cleared.
+                Class<?> regionProvider = Class.forName(DepthSource.SOLVER_CONSUMER, false, loader);
+                for (java.lang.reflect.Constructor<?> c : regionProvider.getDeclaredConstructors()) {
+                    hooks.add(XposedBridge.hookMethod(c, new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) {
+                            DepthSource.solverCacheOwner(p.thisObject);
+                        }
+                    }));
+                }
+            } catch (ClassNotFoundException | RuntimeException | LinkageError e) {
+                event("CLOCK_DEPTH_SOLVER", "noRegionProvider " + e.getClass().getSimpleName());
+            }
             try {
                 hooks.add(XposedBridge.hookMethod(parentDraw, new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -566,9 +585,23 @@ public final class ClockHooks {
             observe(view);
             android.graphics.Rect box = DepthMask.displayBox(depthMatrix, view.getWidth(), view.getHeight());
             if (!android.graphics.Rect.intersects(box, mask.bounds())) return null;
-            float hidden = DepthMask.hiddenFraction(mask.subject(), box);
-            if (hidden > DepthMask.MAX_HIDDEN) {
-                event("CLOCK_DEPTH_LEGIBILITY", "slot hidden=" + Math.round(hidden * 100) + "% drawnWhole");
+            // Legibility on the glyph's painted area (the native outline), not on the slot box.
+            String key = mask.identity() + "|" + view.getText() + "|" + java.util.Arrays.toString(glyph.viewValues);
+            if (!key.equals(glyph.hiddenKey)) {
+                Path outline = (Path) noPaddingPath.invoke(view);
+                float hidden;
+                if (outline == null || outline.isEmpty()) {
+                    hidden = DepthMask.hiddenFraction(mask.subject(), box);
+                } else {
+                    Path onDisplay = new Path();
+                    outline.transform(depthMatrix, onDisplay);
+                    hidden = DepthMask.glyphHiddenFraction(mask.subject(), onDisplay);
+                }
+                glyph.hiddenKey = key;
+                glyph.hidden = hidden;
+            }
+            if (glyph.hidden > DepthMask.MAX_HIDDEN) {
+                event("CLOCK_DEPTH_LEGIBILITY", "glyph hidden=" + Math.round(glyph.hidden * 100) + "% drawnWhole");
                 return null;
             }
             Path local = DepthMask.local(mask.path(), depthMatrix);
@@ -934,6 +967,8 @@ public final class ClockHooks {
         final float[] viewValues = new float[9];
         boolean depthTracked;
         Path depthLocal;
+        String hiddenKey;
+        float hidden;
 
         Glyph(KeyguardManager lock, View owner, String slot) {
             this.lock = lock;

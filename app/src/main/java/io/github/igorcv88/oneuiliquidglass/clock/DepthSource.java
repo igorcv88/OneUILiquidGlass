@@ -12,26 +12,41 @@ import android.os.SystemClock;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import io.github.igorcv88.oneuiliquidglass.config.ProductFlags;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Subject segmentation for the depth effect, from Samsung's own wallpaper analysis.
+ * Subject segmentation for the depth effect.
  *
- * <p>Source: {@code WallpaperManager.semGetWallpaperBackgroundRegion(which, userId, sceneId,
- * rotation)} (the call the AOD's stretch solver makes through {@code aod.d26.C}), keyed by
- * {@code semGetWallpaperSceneId}. It runs on a worker, once per scene/display/rotation identity, and is
- * reused until that identity changes: no segmentation per frame. The deepsky ObjectCapture SDK lives
- * in the Dressroom process; here it is only probed and reported (no IPC producer in this build).</p>
+ * <p><b>Semantics, from the seventh device log.</b> {@code background_region} was 8 rectangles whose
+ * complement covered [2,2]-[1439,3115] of a 1440x3120 display: it is a coarse placement region for
+ * the stretch solver (where the clock may sit), not a silhouette. It is no longer used as a mask.</p>
  *
- * <p>The same framework method is hooked to relax the solver's obstacle ({@link DepthMask#relax}) for
- * every caller in SystemUI except this class, only while the depth flag is on.</p>
+ * <p><b>Mask.</b> Samsung's deepsky ObjectCapture, run in the Dressroom process
+ * ({@link DepthProducer}) on the lock wallpaper as projected on the display, returned over binder
+ * through {@code DressRoomProvider.call}. One request per identity (wallpaper ids, scene, display,
+ * rotation) on a worker; results for a superseded identity are dropped; a failure is retried with
+ * backoff (bounded) and immediately after a wallpaper change. No mask: native drawing.</p>
+ *
+ * <p><b>Solver.</b> Only the AOD's stretch-clock region provider ({@code aod.k49},
+ * WallpaperBgRegionProvider[clock_position]) gets a modified region, and only with a mask for the
+ * same scene: native background, plus everything outside the subject, plus the top {@link
+ * DepthMask#OVERLAP} of the subject. Every other caller gets the native bundle. The provider's
+ * per-scene cache is cleared when the flag or the mask changes, so the next measurement uses it.</p>
  */
 final class DepthSource {
-    static final int FLAG_LOCK = 2, FLAG_DISPLAY_PHONE = 4;
-    record Mask(String identity, Region subject, Path path, Rect bounds, int width, int height) {}
+    static final int FLAG_LOCK = 2;
+    /** AOD classes whose calls may see the relaxed region (stretch clock placement only). */
+    static final String SOLVER_CONSUMER = "aod.k49";
+    static final long RETRY_MS = 15_000L;
+    static final int MAX_FAILURES = 3;
+
+    record Mask(String identity, String scene, Region subject, Path path, Rect bounds, int width, int height,
+            String route) {}
 
     private static final ThreadLocal<Boolean> OWN_CALL = new ThreadLocal<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -41,106 +56,180 @@ final class DepthSource {
     private static final long CHECK_MS = 1000L;
 
     private static volatile Mask current;
-    private static volatile String failedIdentity;
-    private static long checkedAt;
+    /** Identity the latest request was made for; a result for any other identity is stale. */
+    private static volatile String wanted;
+    private static String failedIdentity;
+    private static int failures;
+    private static long failedAt, checkedAt;
+    private static boolean running;
     private static String lastSolverLog;
+    private static WeakReference<Object> solverCache = new WeakReference<>(null);
 
     static Mask current() {
         return current;
     }
 
-    /** Main thread. Throttled identity check; the segmentation itself only runs on a new identity. */
+    /** Main thread: a wallpaper change re-checks at once and forgets a failure. */
+    static void wallpaperChanged() {
+        checkedAt = 0;
+        failedIdentity = null;
+        failures = 0;
+        clearSolverCache();
+    }
+
+    /** Main thread. Throttled identity check; segmentation only runs for a new identity. */
     static void refresh(Context context, int width, int height, int rotation) {
         long now = SystemClock.uptimeMillis();
-        if (now - checkedAt < CHECK_MS) return;
+        if (now - checkedAt < CHECK_MS || running) return;
         checkedAt = now;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        WORKER.execute(() -> load(app, width, height, rotation));
+        running = true;
+        WORKER.execute(() -> {
+            try {
+                load(app, width, height, rotation);
+            } finally {
+                MAIN.post(() -> running = false);
+            }
+        });
+    }
+
+    static String identity(String wallpaper, String scene, int width, int height, int rotation) {
+        return wallpaper + "|" + scene + "|" + width + "x" + height + "|r" + rotation;
+    }
+
+    /** Whether a failed identity may be retried now (bounded, with backoff). */
+    static boolean retryAllowed(String identity, String failed, int failures, long failedAt, long now) {
+        if (!identity.equals(failed)) return true;
+        return failures < MAX_FAILURES && now - failedAt >= RETRY_MS * failures;
+    }
+
+    /** Whether a finished result may be published: it must answer the latest request. */
+    static boolean publishable(String resultIdentity, String latest) {
+        return resultIdentity != null && resultIdentity.equals(latest);
     }
 
     private static void load(Context context, int width, int height, int rotation) {
         WallpaperManager manager = WallpaperManager.getInstance(context);
-        int user = android.os.Process.myUserHandle().hashCode();
-        String scene;
-        try {
-            Method sceneId = WallpaperManager.class.getMethod("semGetWallpaperSceneId", int.class, int.class);
-            scene = String.valueOf(sceneId.invoke(manager, FLAG_LOCK, user));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            report("noSceneApi", e.getClass().getSimpleName());
-            return;
-        }
-        String identity = scene + "|" + width + "x" + height + "|r" + rotation;
+        String scene = scene(manager);
+        String wallpaper = new ManagerBackdrop(context).wallpaperIdentity();
+        String identity = identity(wallpaper, scene, width, height, rotation);
         Mask mask = current;
         if (mask != null && mask.identity().equals(identity)) return;
-        if (identity.equals(failedIdentity)) return;
-        Region background = null;
-        for (int which : new int[] {FLAG_LOCK, FLAG_LOCK | FLAG_DISPLAY_PHONE}) {
-            background = region(manager, which, user, scene, rotation);
-            if (background != null) break;
-        }
-        String rejection = rejection(background, width, height);
-        if (rejection != null) {
-            failedIdentity = identity;
-            MAIN.post(() -> {
+        if (mask != null) MAIN.post(() -> {
+            // Another wallpaper/scene/display: the old mask never applies to it.
+            if (current != null && !current.identity().equals(identity)) {
                 current = null;
                 ClockHooks.invalidateGlyphs();
-            });
-            report(rejection, "scene#" + Integer.toHexString(scene.hashCode()) + " display=" + width + "x" + height
-                    + (background == null ? "" : " bounds=" + background.getBounds().toShortString()));
+            }
+        });
+        long now = SystemClock.uptimeMillis();
+        if (!retryAllowed(identity, failedIdentity, failures, failedAt, now)) return;
+        wanted = identity;
+        Bundle reply;
+        try {
+            reply = context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD, identity, null);
+        } catch (RuntimeException e) {
+            reply = DepthProducer.error("binder:" + e.getClass().getSimpleName());
+        }
+        Mask next = decode(reply, identity, scene, width, height);
+        if (next == null) {
+            String reason = reply == null ? "noReply" : reply.getString("error", "invalidReply");
+            failures = identity.equals(failedIdentity) ? failures + 1 : 1;
+            failedIdentity = identity;
+            failedAt = SystemClock.uptimeMillis();
+            report(reason, "attempt=" + failures + "/" + MAX_FAILURES + " display=" + width + "x" + height);
             return;
         }
-        Region subject = DepthMask.subject(background);
-        Mask next = new Mask(identity, subject, subject.getBoundaryPath(), subject.getBounds(), width, height);
-        failedIdentity = null;
-        // Geometry only: scene hash, rectangle count and subject bounds. No pixels.
-        ClockHooks.event("CLOCK_DEPTH_MASK", "scene#" + Integer.toHexString(scene.hashCode()) + " rects="
-                + DepthMask.rects(background) + " subject=" + next.bounds().toShortString() + " display=" + width
-                + "x" + height + " objectCapture=" + objectCapture(context.getClassLoader()));
+        ClockHooks.event("CLOCK_DEPTH_MASK", "route=" + next.route() + " subject=" + next.bounds().toShortString()
+                + " rects=" + DepthMask.rects(next.subject()) + " mask=" + next.width() + "x" + next.height()
+                + " display=" + width + "x" + height + " scene#" + Integer.toHexString(scene.hashCode()));
         MAIN.post(() -> {
+            if (!publishable(next.identity(), wanted)) {
+                report("stale", "dropped");
+                return;
+            }
+            failedIdentity = null;
+            failures = 0;
             current = next;
+            clearSolverCache();
             ClockHooks.invalidateGlyphs();
         });
     }
 
-    /** Why a native region cannot serve as a mask, or null. */
-    static String rejection(Region background, int width, int height) {
-        if (background == null) return "noRegion";
-        Rect bounds = background.getBounds();
-        if (bounds.left != 0 || bounds.top != 0 || bounds.width() != width || bounds.height() != height) {
-            return "regionSize";
-        }
-        Region subject = DepthMask.subject(background);
-        if (subject.isEmpty()) return "noSubject";
-        return null;
-    }
-
-    private static Region region(WallpaperManager manager, int which, int user, String scene, int rotation) {
-        OWN_CALL.set(Boolean.TRUE);
-        try {
-            Method call = WallpaperManager.class.getMethod("semGetWallpaperBackgroundRegion",
-                    int.class, int.class, String.class, int.class);
-            Object bundle = call.invoke(manager, which, user, scene, rotation);
-            return bundle instanceof Bundle b ? b.getParcelable("background_region", Region.class) : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+    /** Reply to mask; null when absent, malformed or for another display size. */
+    static Mask decode(Bundle reply, String identity, String scene, int width, int height) {
+        if (reply == null || reply.containsKey("error")) return null;
+        int w = reply.getInt("width"), h = reply.getInt("height");
+        if (w <= 0 || h <= 0 || reply.getInt("displayWidth") != width || reply.getInt("displayHeight") != height) {
             return null;
-        } finally {
-            OWN_CALL.remove();
+        }
+        byte[] mask = SubjectMask.inflate(reply.getByteArray("mask"), w * h);
+        if (mask == null) return null;
+        Region subject = SubjectMask.region(mask, w, h, width, height);
+        if (subject.isEmpty()) return null;
+        return new Mask(identity, scene, subject, subject.getBoundaryPath(), subject.getBounds(), width, height,
+                reply.getString("route", "objectCapture"));
+    }
+
+    private static String scene(WallpaperManager manager) {
+        int user = android.os.Process.myUserHandle().hashCode();
+        try {
+            Method sceneId = WallpaperManager.class.getMethod("semGetWallpaperSceneId", int.class, int.class);
+            return String.valueOf(sceneId.invoke(manager, FLAG_LOCK, user));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return "noScene";
         }
     }
 
-    static String objectCapture(ClassLoader loader) {
-        try {
-            Class.forName("com.samsung.android.app.sdk.deepsky.objectcapture.ObjectCaptureProvider", false, loader);
-            return "present";
-        } catch (ClassNotFoundException | LinkageError e) {
-            return "absent";
+    /** The AOD's region cache (aod.k49), captured when it is built; cleared on flag/mask change. */
+    static void solverCacheOwner(Object provider) {
+        solverCache = new WeakReference<>(provider);
+    }
+
+    static void clearSolverCache() {
+        Object provider = solverCache.get();
+        if (provider == null) return;
+        for (Class<?> c = provider.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!java.util.Map.class.isAssignableFrom(f.getType())) continue;
+                try {
+                    f.setAccessible(true);
+                    Object map = f.get(provider);
+                    if (map instanceof java.util.concurrent.ConcurrentHashMap<?, ?> m) m.clear();
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // Cache stays; the next scene change refreshes it natively.
+                }
+            }
         }
+        ClockHooks.event("CLOCK_DEPTH_SOLVER", "cacheCleared");
+    }
+
+    /** True when the current call comes from the stretch-clock region provider. */
+    static boolean stretchConsumer(StackTraceElement[] stack) {
+        for (StackTraceElement e : stack) if (SOLVER_CONSUMER.equals(e.getClassName())) return true;
+        return false;
     }
 
     /**
-     * Relax the stretch solver's obstacle for SystemUI's callers (AOD clock position/stretch); the
-     * module's own mask query gets the native region. Off: the native result is returned untouched.
+     * Region shown to the stretch solver: native background, everything that is not subject, and
+     * the top {@code overlap} of the subject. Bounds stay the native ones (the AOD cache checks them).
      */
+    static Region relax(Region background, Region subject, float overlap) {
+        Region relaxed = new Region(background);
+        if (subject == null || subject.isEmpty()) return relaxed;
+        Rect bounds = background.getBounds();
+        Region outside = new Region(bounds);
+        outside.op(subject, Region.Op.DIFFERENCE);
+        relaxed.op(outside, Region.Op.UNION);
+        Rect box = subject.getBounds();
+        Region band = new Region(box.left, box.top, box.right,
+                box.top + Math.round(box.height() * Math.max(0f, Math.min(1f, overlap))));
+        band.op(subject, Region.Op.INTERSECT);
+        relaxed.op(band, Region.Op.UNION);
+        relaxed.op(bounds, Region.Op.INTERSECT);
+        return relaxed;
+    }
+
     static void installSolverHook() {
         try {
             Method method = WallpaperManager.class.getMethod("semGetWallpaperBackgroundRegion",
@@ -150,16 +239,19 @@ final class DepthSource {
                     if (Boolean.TRUE.equals(OWN_CALL.get()) || p.hasThrowable()
                             || !ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)) return;
                     if (!(p.getResult() instanceof Bundle in)) return;
-                    Region background = in.getParcelable("background_region", Region.class);
-                    if (background == null || DepthMask.subject(background).isEmpty()) return;
-                    Bundle out = new Bundle(in);
-                    out.putParcelable("background_region", DepthMask.relax(background, DepthMask.OVERLAP));
-                    p.setResult(out);
+                    if (!stretchConsumer(Thread.currentThread().getStackTrace())) return;
+                    Mask mask = current;
                     String scene = String.valueOf(p.args[2]);
+                    if (mask == null || !scene.equals(mask.scene())) return;
+                    Region background = in.getParcelable("background_region", Region.class);
+                    if (background == null) return;
+                    Bundle out = new Bundle(in);
+                    out.putParcelable("background_region", relax(background, mask.subject(), DepthMask.OVERLAP));
+                    p.setResult(out);
                     if (!scene.equals(lastSolverLog)) {
                         lastSolverLog = scene;
-                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "relaxed scene#" + Integer.toHexString(scene.hashCode())
-                                + " overlap=" + DepthMask.OVERLAP);
+                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "relaxed consumer=" + SOLVER_CONSUMER
+                                + " scene#" + Integer.toHexString(scene.hashCode()) + " overlap=" + DepthMask.OVERLAP);
                     }
                 }
             });
