@@ -89,7 +89,8 @@ public class DepthMaskTest {
         // Transient failure: retried with backoff, bounded; a new identity is always allowed.
         assertFalse(DepthSource.retryAllowed(same, same, 1, 1000, 1000 + DepthSource.RETRY_MS - 1));
         assertTrue(DepthSource.retryAllowed(same, same, 1, 1000, 1000 + DepthSource.RETRY_MS));
-        assertFalse(DepthSource.retryAllowed(same, same, DepthSource.MAX_FAILURES, 0, Long.MAX_VALUE / 2));
+        assertFalse("exhausted: paused", DepthSource.retryAllowed(same, same, DepthSource.MAX_FAILURES, 0, DepthSource.EXHAUSTED_RETRY_MS - 1));
+        assertTrue("exhausted: retried later, never abandoned", DepthSource.retryAllowed(same, same, DepthSource.MAX_FAILURES, 0, DepthSource.EXHAUSTED_RETRY_MS));
         assertTrue(DepthSource.retryAllowed(otherWallpaper, same, DepthSource.MAX_FAILURES, 0, 0));
     }
 

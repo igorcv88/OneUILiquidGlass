@@ -140,7 +140,6 @@ public final class DepthProducer {
         if (display == null) return error("noDisplay");
         int w = Math.max(1, Math.round(display[0] * SCALE)), h = Math.max(1, Math.round(display[1] * SCALE));
         Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Object capture = null;
         try {
             String route = source.drawNative(image);
             if (route == null || route.startsWith("!")) {
@@ -150,22 +149,21 @@ public final class DepthProducer {
                 if (live == null) return error("wallpaper:" + route);
                 route = live;
             }
-            Class<?> provider = Class.forName(CAPTURE, true, loader);
-            capture = provider.getMethod("getInstance", Context.class).invoke(null, context.getApplicationContext());
-            Method supported = capture.getClass().getMethod("isObjectCaptureSupported");
-            if (!Boolean.TRUE.equals(supported.invoke(capture))) return error("unsupported");
-            capture.getClass().getMethod("init").invoke(capture);
-            Object result = capture.getClass().getMethod("capture", Bitmap.class).invoke(capture, image);
-            if (result == null || !Boolean.TRUE.equals(result.getClass().getMethod("getIsCaptured").invoke(result))) {
-                return error("noSubject");
+            List<ObjectCaptureContract.Subject> subjects;
+            try {
+                subjects = new ObjectCaptureContract(loader).segment(context.getApplicationContext(), image);
+            } catch (ObjectCaptureContract.Failure f) {
+                Log.i(TAG, "CLOCK_DEPTH_PRODUCER failure=" + f.getMessage());
+                return error(f.stage + ":" + f.getMessage().substring(f.stage.length() + 1));
             }
             byte[] mask = new byte[w * h];
-            Object output = result.getClass().getMethod("getOutput").invoke(result);
-            List<?> objects = (List<?>) result.getClass().getMethod("getObjects").invoke(result);
-            if (output != null) merge(mask, output, w, h);
-            else if (objects != null) for (Object o : objects) merge(mask, o, w, h);
+            for (ObjectCaptureContract.Subject subject : subjects) {
+                byte[] part = SubjectMask.fromCutout(subject.cutout(), subject.bounds(), w, h);
+                for (int i = 0; i < mask.length; i++) if ((part[i] & 0xff) > (mask[i] & 0xff)) mask[i] = part[i];
+            }
             float covered = SubjectMask.coverage(mask);
-            if (covered <= 0f) return error("emptyMask");
+            if (covered <= 0f) return error("invalidMask:empty");
+            if (covered > .95f) return error("invalidMask:fullFrame");
             Bundle b = new Bundle();
             b.putInt("width", w);
             b.putInt("height", h);
@@ -175,17 +173,10 @@ public final class DepthProducer {
             b.putString("route", "objectCapture+" + route);
             b.putFloat("coverage", covered);
             return b;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError e) {
+        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
             return error("capture:" + e.getClass().getSimpleName());
         } finally {
             image.recycle();
-            if (capture != null) {
-                try {
-                    capture.getClass().getMethod("release").invoke(capture);
-                } catch (ReflectiveOperationException | RuntimeException ignored) {
-                    // The SDK frees its model on its own when the process goes.
-                }
-            }
         }
     }
 
@@ -220,12 +211,6 @@ public final class DepthProducer {
         c.drawBitmap(surface, origin[0], origin[1], new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
     }
 
-    private static void merge(byte[] mask, Object info, int w, int h) throws ReflectiveOperationException {
-        Bitmap cutout = (Bitmap) info.getClass().getMethod("getObjBitmap").invoke(info);
-        Rect bounds = (Rect) info.getClass().getMethod("getBoundRect").invoke(info);
-        byte[] part = SubjectMask.fromCutout(cutout, bounds, w, h);
-        for (int i = 0; i < mask.length; i++) if ((part[i] & 0xff) > (mask[i] & 0xff)) mask[i] = part[i];
-    }
 
     private DepthProducer() {}
 }

@@ -201,7 +201,13 @@ final class ClockBackdrop {
         // Which provider shows the lock wallpaper: a binder read, cached for a second.
         long[] checkedAt = {0};
         boolean[] liveActive = {false};
-        fallback = new FallbackBackdrop(live, manager, () -> {
+        android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        // Route D only on the shown lock screen (interactive, locked): the layers below SystemUI are
+        // then the wallpaper, not an app.
+        CaptureBackdrop capture = CaptureBackdrop.of(context, () -> keyguard != null && keyguard.isKeyguardLocked()
+                && power != null && power.isInteractive());
+        fallback = new FallbackBackdrop(live, manager, capture, () -> {
             long now = SystemClock.uptimeMillis();
             if (checkedAt[0] == 0 || now - checkedAt[0] > 1000) {
                 liveActive[0] = live.applicable();
@@ -299,6 +305,11 @@ final class ClockBackdrop {
             ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=forView reason=" + verdict.reason() + " gen="
                     + frame.revision() + " route=" + frame.route() + " " + geometry);
         }
+        long now = SystemClock.uptimeMillis();
+        if (now - statusAt > 10_000L) {
+            statusAt = now;
+            ClockHooks.event("CLOCK_PRODUCER_STATUS", backdrop.status() + " depth{" + DepthSource.status() + "}");
+        }
         // A transient rejection must not leave the native display list in place, but a persistent one
         // must not turn into a redraw loop: at most three retries per reason and generation.
         String key = verdict.reason() + "@" + (frame == null ? -1 : frame.revision());
@@ -311,6 +322,7 @@ final class ClockBackdrop {
     }
 
     private final Map<String, Integer> retries = new java.util.HashMap<>();
+    private long statusAt;
     private final Runnable retry = ClockHooks::invalidateGlyphs;
     private String lastState;
 

@@ -12,22 +12,38 @@ import java.util.function.BooleanSupplier;
  * produced an opaque frame. Identity, size and offsets follow the source that last produced it.
  */
 final class FallbackBackdrop implements LockBackdropSource.Engine {
-    private final LockBackdropSource.Engine live, manager;
+    private final LockBackdropSource.Engine live, manager, capture;
     private final BooleanSupplier liveActive;
     private LockBackdropSource.Engine chosen;
 
     FallbackBackdrop(LockBackdropSource.Engine live, LockBackdropSource.Engine manager, BooleanSupplier liveActive) {
+        this(live, manager, null, liveActive);
+    }
+
+    /**
+     * {@code capture} (route D, below-SystemUI layer capture) comes after every direct acquisition
+     * of the wallpaper: it is provider-independent but costs a capture.
+     */
+    FallbackBackdrop(LockBackdropSource.Engine live, LockBackdropSource.Engine manager, LockBackdropSource.Engine capture,
+            BooleanSupplier liveActive) {
         this.live = live;
         this.manager = manager;
+        this.capture = capture;
         this.liveActive = liveActive;
     }
 
     List<LockBackdropSource.Engine> order() {
-        List<LockBackdropSource.Engine> out = new ArrayList<>(2);
+        List<LockBackdropSource.Engine> out = new ArrayList<>(3);
         boolean preferLive = liveActive.getAsBoolean();
         out.add(preferLive ? live : manager);
         out.add(preferLive ? manager : live);
+        if (capture != null) out.add(capture);
         return out;
+    }
+
+    /** The source that produced the current texture, or null. */
+    LockBackdropSource.Engine chosen() {
+        return chosen;
     }
 
     private LockBackdropSource.Engine current() {
@@ -60,6 +76,15 @@ final class FallbackBackdrop implements LockBackdropSource.Engine {
         List<String> failures = new ArrayList<>(2);
         List<LockBackdropSource.Engine> sources = order();
         for (LockBackdropSource.Engine source : sources) {
+            if (source != chosen && wrongSize(source, target)) {
+                // This source works at another size than the texture was sized for: switch to it
+                // without acquiring anything; the size change makes the producer ask again at the
+                // right size (one capture, not two).
+                if (source instanceof CaptureBackdrop) {
+                    chosen = source;
+                    return "!fallback:resize";
+                }
+            }
             target.eraseColor(0);
             String result = source.drawNative(target);
             if (result != null && !result.startsWith("!") && LockBackdropSource.covered(target)) {
@@ -78,6 +103,13 @@ final class FallbackBackdrop implements LockBackdropSource.Engine {
         return "!" + String.join(",", failures);
     }
 
+    static boolean wrongSize(LockBackdropSource.Engine source, Bitmap target) {
+        int[] size = source.surfaceSize();
+        if (size == null) return false;
+        android.graphics.Point t = NativeProjection.size(size[0], size[1], LockBackdropSource.TEXTURE_SCALE);
+        return t.x != target.getWidth() || t.y != target.getHeight();
+    }
+
     @Override public String copySurface(Bitmap target) {
         return "!fallback:noSurface";
     }
@@ -86,5 +118,6 @@ final class FallbackBackdrop implements LockBackdropSource.Engine {
         chosen = null;
         if (live instanceof LiveBackdrop l) l.forgetIdentity();
         if (manager instanceof ManagerBackdrop m) m.forgetIdentity();
+        if (capture instanceof CaptureBackdrop c) c.forgetIdentity();
     }
 }

@@ -104,6 +104,7 @@ final class GlyphGlass {
             uniform float2 lightDir;
             uniform float adaptRange;
             uniform float innerLine;
+            uniform float rimOnly;
 
             float shiftAt(float depth, float b) {
                 if (depth >= b || b <= 0.0) return 0.0;
@@ -129,6 +130,25 @@ final class GlyphGlass {
                 float2 inward = float2(field.g, field.b) * 2.0 - 1.0;
                 float nl = length(inward);
                 inward = nl > 0.05 ? inward / nl : float2(0.0);
+                if (rimOnly > 0.5) {
+                    // Route B: Samsung's path blur is the body; only the light of the profile is
+                    // drawn, premultiplied (no refraction, no fill, no backdrop sample).
+                    half4 lt = thickness.eval(uv);
+                    float2 sm = float2(lt.g, lt.b) * 2.0 - 1.0;
+                    float sml = length(sm);
+                    sm = sml > 0.05 ? sm / sml : inward;
+                    float2 outw = -(axisX * sm.x + axisY * sm.y);
+                    float owl = length(outw);
+                    outw = owl > 0.0001 ? outw / owl : float2(0.0);
+                    float fc = dot(outw, lightDir);
+                    float bd = 1.0 - smoothstep(0.0, max(b, 1.0), depth);
+                    float ed = 1.0 - smoothstep(0.6 * rimWidth, 1.4 * rimWidth, depth);
+                    float k = smoothstep(-0.35, 1.0, fc), bk = smoothstep(-0.35, 1.0, -fc);
+                    float light = (k * k * ed * weights.x + bk * ed * weights.y + ed * ed * weights.z) * lit;
+                    float shadeA = bk * bd * (1.0 - bd) * weights.w * lit;
+                    float a = clamp(light + shadeA + lift * lit, 0.0, 1.0);
+                    return half4(half3(clamp(light + lift * lit, 0.0, 1.0)), half(a));
+                }
                 // Normalised Snell profile: shape from the bevel, amplitude from the profile.
                 // Fold guard: on a narrow bevel the amplitude is capped so the sample point still moves
                 // monotonically with depth (no mirrored fold on thin strokes).
@@ -278,6 +298,7 @@ final class GlyphGlass {
         shader.setFloatUniform("lightDir", (float) Math.cos(angle), (float) Math.sin(angle));
         shader.setFloatUniform("adaptRange", profile.adapt());
         shader.setFloatUniform("innerLine", profile.inner());
+        shader.setFloatUniform("rimOnly", 0f);
         shader.setFloatUniform("rimWidth", profile.rimWidth());
         shader.setFloatUniform("weights", profile.rim(), profile.cool(), profile.fresnel(), profile.shade());
         shader.setFloatUniform("saturation", profile.saturation());
@@ -285,6 +306,19 @@ final class GlyphGlass {
         shader.setFloatUniform("ior", profile.ior());
         shader.setFloatUniform("dispersion", profile.dispersion());
         shader.setFloatUniform("lit", lit);
+        return shader;
+    }
+
+    private static Bitmap blank;
+
+    /**
+     * Route B: the profile's light only, premultiplied, over a body drawn by Samsung's path blur.
+     * No backdrop is sampled (a 1x1 placeholder satisfies the input).
+     */
+    static synchronized RuntimeShader rimOnly(Profile profile, Geometry geometry) {
+        if (blank == null) blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        RuntimeShader shader = create(profile, geometry, blank, 1, 1, 0f, profile.intensity());
+        shader.setFloatUniform("rimOnly", 1f);
         return shader;
     }
 

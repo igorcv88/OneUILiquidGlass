@@ -208,14 +208,22 @@ public final class ClockHooks {
             return;
         }
         boolean clearGlass = !enabled(ProductFlags.CLOCK_GLASS);
+        Binding bound = binding;
+        // Glass off: the module's body goes too, Samsung's clock is back to its own state.
+        if (clearGlass && bound != null && bound.pathBlur.installed()) bound.pathBlur.clear();
         boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
         if (clearDepth != depthWasOff) {
             depthWasOff = clearDepth;
             // The solver must re-measure with (or without) the relaxed region at once.
             DepthSource.clearSolverCache();
+            // Switched on again: the mask producer starts over (failures and backoff forgotten).
+            if (!clearDepth) DepthSource.wallpaperChanged();
         }
         GLYPHS.forEach((view, state) -> {
-            if (clearGlass) state.clearOptics();
+            if (clearGlass) {
+                state.clearOptics();
+                state.rimShader = null;
+            }
             if (clearDepth) {
                 // Native again: no clip, no blur-path subtraction, no movement tracking.
                 state.depthTracked = false;
@@ -654,11 +662,12 @@ public final class ClockHooks {
             try {
                 for (Map.Entry<View, Glyph> entry : GLYPHS.entrySet()) {
                     Glyph glyph = entry.getValue();
-                    if ((glyph.shader == null && !glyph.depthTracked) || !(entry.getKey() instanceof TextView view)
+                    boolean lit = glyph.shader != null || glyph.rimShader != null;
+                    if ((!lit && !glyph.depthTracked) || !(entry.getKey() instanceof TextView view)
                             || !view.isAttachedToWindow()) continue;
                     view.getRootView().getLocationOnScreen(probeRoot);
                     boolean moved = false;
-                    if (glyph.shader != null) {
+                    if (lit) {
                         displayTransform(view, probeRoot[0], probeRoot[1], probe);
                         probe.getValues(probeValues);
                         moved = moved(glyph.matrixValues, probeValues);
@@ -696,13 +705,6 @@ public final class ClockHooks {
             ClockBackdrop.Placed placed = source == null ? null : source.forView(view);
             LockBackdropSource.Frame frame = placed == null ? null : placed.frame();
             Glyph glyph = draw.glyph;
-            if (frame == null) {
-                glyph.shader = null;
-                glyph.frame = null;
-                draw.outcome("wallpaper");
-                draw.log("CLOCK_DRAW_REJECTED", "reason=wallpaper");
-                return null;
-            }
             Shape key = new Shape(view.getText().toString(), paint.getTypeface(), paint.getTextSize(),
                     paint.getTextScaleX(), paint.getTextSkewX(), paint.getFlags(),
                     paint.getTextAlign(), paint.getTextLocales(), paint.isElegantTextHeight(),
@@ -730,6 +732,8 @@ public final class ClockHooks {
                 return null;
             }
             GlyphGlass.Profile profile = profile();
+            if (frame == null) return continuity(draw, glyph, profile);
+            if (pathBlur.installed()) MAIN.post(pathBlur::clear);
             float gain = profile.amplitude();
             float lit = profile.intensity();
             if (glyph.shader == null || glyph.frame != frame || glyph.profile != profile) {
@@ -745,7 +749,8 @@ public final class ClockHooks {
             if (GlyphGlass.position(glyph.shader, transform, placed.surfaceLeft(), placed.surfaceTop(),
                     glyph.matrixValues)) {
                 observe(view);
-                draw.log("CLOCK_GLASS_MATERIAL", "gen=" + frame.revision() + " route=" + frame.route()
+                route(frame.route().startsWith("capture") ? "D" : "A", frame.route(), true);
+                draw.log("CLOCK_GLASS_MATERIAL", "material=refraction gen=" + frame.revision() + " route=" + frame.route()
                         + " surface=" + placed.surfaceLeft() + "," + placed.surfaceTop() + " bevel="
                         + Math.round(glyph.geometry.bevel() * 10) / 10f + " geometry=" + glyph.source
                         + " repositions=" + glyph.repositions);
@@ -754,6 +759,106 @@ public final class ClockHooks {
             draw.outcome("transform");
             draw.log("CLOCK_DRAW_REJECTED", "reason=transform");
             return null;
+        }
+
+        final ClockPathBlur pathBlur = new ClockPathBlur();
+        private String route;
+        private boolean installPosted;
+
+        /** Logs the route actually used, once per change: A/D refract, B does not, native is Samsung's. */
+        private void route(String tier, String detail, boolean refraction) {
+            String next = tier + ":" + detail;
+            if (next.equals(route)) return;
+            route = next;
+            trace("CLOCK_ROUTE", "tier=" + tier, "route=" + detail + " refraction=" + refraction);
+        }
+
+        /**
+         * No texture: route B when a glyph-path blur body exists (Samsung's own clock blur, or the
+         * module's path blur installed on Samsung's blur container), with the profile's light only;
+         * otherwise Samsung's native drawing for this frame (route 4). The module's body is installed
+         * outside the draw; until it is, the slot stays native, so there is never a frame with a
+         * light-only glyph over no body.
+         */
+        private Shader continuity(Draw draw, Glyph glyph, GlyphGlass.Profile profile) throws ReflectiveOperationException {
+            TextView view = draw.view;
+            glyph.frame = null;
+            View owner = glyph.owner.get();
+            boolean samsungBody = glyph.nativeBlur;
+            if (!samsungBody && (owner == null || !pathBlur.installed())) {
+                if (owner != null && !installPosted) {
+                    installPosted = true;
+                    MAIN.post(() -> {
+                        installPosted = false;
+                        installBody(owner, profile);
+                    });
+                }
+                glyph.shader = null;
+                route("native", samsungBody ? "samsungBlurPending" : "bodyPending", false);
+                draw.outcome("wallpaper");
+                draw.log("CLOCK_DRAW_REJECTED", "reason=wallpaper continuity=native");
+                return null;
+            }
+            if (!samsungBody && !installPosted) {
+                // Follow minute changes and stretch: refresh the body's outline after this draw.
+                installPosted = true;
+                MAIN.post(() -> {
+                    installPosted = false;
+                    installBody(owner, profile);
+                });
+            }
+            if (glyph.rimShader == null || glyph.rimGeometry != glyph.geometry || glyph.rimProfile != profile) {
+                glyph.rimShader = GlyphGlass.rimOnly(profile, glyph.geometry);
+                glyph.rimGeometry = glyph.geometry;
+                glyph.rimProfile = profile;
+            }
+            int[] root = new int[2];
+            view.getRootView().getLocationOnScreen(root);
+            displayTransform(view, root[0], root[1], glyph.matrix);
+            if (!GlyphGlass.position(glyph.rimShader, glyph.matrix, 0, 0, glyph.matrixValues)) return null;
+            glyph.shader = null;
+            draw.pass.opaque = true;
+            observe(view);
+            route("B", samsungBody ? "samsungBlur" : "modulePathBlur", false);
+            draw.log("CLOCK_GLASS_MATERIAL", "material=rimOnly route=" + (samsungBody ? "samsungBlur" : "modulePathBlur")
+                    + " bevel=" + Math.round(glyph.geometry.bevel() * 10) / 10f);
+            return glyph.rimShader;
+        }
+
+        /** Main thread, outside a draw: the module's glyph-path blur body for one clock owner. */
+        private void installBody(View owner, GlyphGlass.Profile profile) {
+            if (!enabled(ProductFlags.CLOCK_GLASS)) {
+                pathBlur.clear();
+                return;
+            }
+            java.util.List<Path> outlines = new ArrayList<>();
+            java.util.List<Matrix> matrices = new ArrayList<>();
+            int[] root = new int[2];
+            try {
+                for (Map.Entry<View, Glyph> e : GLYPHS.entrySet()) {
+                    View v = e.getKey();
+                    if (e.getValue().owner.get() != owner || !v.isAttachedToWindow() || !v.isShown()) continue;
+                    Path outline = (Path) noPaddingPath.invoke(v);
+                    if (outline == null || outline.isEmpty()) continue;
+                    v.getRootView().getLocationOnScreen(root);
+                    Matrix m = new Matrix();
+                    v.transformMatrixToGlobal(m);
+                    m.postTranslate(root[0], root[1]);
+                    outlines.add(outline);
+                    matrices.add(m);
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                event("CLOCK_ROUTE", "tier=native reason=outline " + e.getClass().getSimpleName());
+                return;
+            }
+            if (outlines.isEmpty()) return;
+            View host = owner.getRootView().findViewWithTag(ClockPathBlur.CONTAINER_TAG);
+            int[] at = new int[2];
+            if (host != null) host.getLocationOnScreen(at);
+            String failure = pathBlur.install(owner,
+                    ClockPathBlur.union(outlines, matrices, at[0], at[1]), ClockPathBlur.radius(profile.blurSigma()));
+            if (failure != null) event("CLOCK_ROUTE", "tier=native bodyUnavailable=" + failure);
+            else invalidateGlyphs();
         }
 
         private void end(XC_MethodHook.MethodHookParam p) {
@@ -975,6 +1080,9 @@ public final class ClockHooks {
         LockBackdropSource.Frame frame;
         float gain, lit;
         GlyphGlass.Profile profile;
+        RuntimeShader rimShader;
+        GlyphGlass.Geometry rimGeometry;
+        GlyphGlass.Profile rimProfile;
         /** exact | cached | flat: where the current field came from (log only). */
         String source = "none";
         int repositions;

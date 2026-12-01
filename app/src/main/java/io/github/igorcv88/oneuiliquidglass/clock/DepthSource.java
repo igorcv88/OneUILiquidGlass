@@ -100,8 +100,22 @@ final class DepthSource {
     /** Whether a failed identity may be retried now (bounded, with backoff). */
     static boolean retryAllowed(String identity, String failed, int failures, long failedAt, long now) {
         if (!identity.equals(failed)) return true;
-        return failures < MAX_FAILURES && now - failedAt >= RETRY_MS * failures;
+        // Bounded, never permanent: after MAX_FAILURES the same identity is tried again only after
+        // EXHAUSTED_RETRY_MS (Dressroom may come up late, the SDK may finish loading).
+        if (failures >= MAX_FAILURES) return now - failedAt >= EXHAUSTED_RETRY_MS;
+        return now - failedAt >= RETRY_MS * failures;
     }
+
+    static final long EXHAUSTED_RETRY_MS = 10 * 60_000L;
+
+    /** Producer state for logs, also after failures ran out. */
+    static String status() {
+        Mask m = current;
+        return "mask=" + (m == null ? "none" : m.route() + " " + m.bounds().toShortString()) + " failures=" + failures
+                + "/" + MAX_FAILURES + " lastFailure=" + lastFailure + " running=" + running;
+    }
+
+    private static volatile String lastFailure = "none";
 
     /** Whether a finished result may be published: it must answer the latest request. */
     static boolean publishable(String resultIdentity, String latest) {
@@ -137,6 +151,7 @@ final class DepthSource {
             failures = identity.equals(failedIdentity) ? failures + 1 : 1;
             failedIdentity = identity;
             failedAt = SystemClock.uptimeMillis();
+            lastFailure = reason;
             report(reason, "attempt=" + failures + "/" + MAX_FAILURES + " display=" + width + "x" + height);
             return;
         }

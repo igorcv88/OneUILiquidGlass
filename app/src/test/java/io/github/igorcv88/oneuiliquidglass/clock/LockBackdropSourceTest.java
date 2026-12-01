@@ -314,7 +314,7 @@ public class LockBackdropSourceTest {
         }
     }
 
-    static final class FakeEngine implements LockBackdropSource.Engine {
+    static class FakeEngine implements LockBackdropSource.Engine {
         int width = 108, height = 234;
         boolean main = true, paint = true, visible = true, alive = true, preview = false, zoom = false;
         String wallpaper = "6:12:3";

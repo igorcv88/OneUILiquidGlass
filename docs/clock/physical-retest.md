@@ -1,4 +1,46 @@
-# DZIF clock retest — ninth round
+# DZIF clock retest — tenth round
+
+Ninth-round evidence (`OULG_Clock_Round9.zip`, 288 lines):
+- 55 glass requests, 55 admissions, 55 intercepted draws, all rejected `wallpaper`. There was no READY, shader or commit, and no backdrop line at all in the window.
+- Ten effective adaptive-font applications.
+- Depth: `capture:NoSuchMethodException`, attempts 1/3 to 3/3.
+
+**ObjectCapture (cause and fix).**
+- **Cause.** The producer asked the SDK result for `getIsCaptured()`. In the Dressroom APK's bytecode, `ObjectResult` is a Kotlin data class: its getter is `isCaptured()`, and `getIsCaptured` is only jadx's label for `component1()`.
+- **Fix: `ObjectCaptureContract`.**
+  - Resolves each step against the real bytecode: `ObjectCaptureProvider.getInstance(Context)`, then the `base.ObjectCapture` interface (`isObjectCaptureSupported`, `init`, `capture(Bitmap)`, `release`), `isCaptured()`, `getOutput()`/`getObjects()`, and `getObjBitmap()`/`getBoundRect()`.
+  - Calls go through the interface, not the implementation class. The SDK is always released.
+  - Every failure names its stage: `sdk` (missing or unsupported), `init`, `method:<class>#<names>(<params>)`, `capture`, `noSubject`, `invalidMask` (empty or full frame). Publication failures stay in `DepthSource` (`stale`, `regionSize`, binder).
+- **Reference.** The Dressroom Advanced reference (`ObjectCaptureBackend.java`) was not available in this environment. The contract was read from the Dressroom APK itself.
+
+**Producer lifecycle.**
+- `produce()` exceptions now complete the request, so `working` is always reset.
+- A production that never reports back is abandoned after 15 s (epoch abandon; a late result is dropped).
+- Exhausted attempts are retried after an exponential pause (5 s up to 120 s), never abandoned. Attempts reset on wallpaper change and on switching the glass off and on.
+- `CLOCK_PRODUCER_STATUS` (every 10 s while glass draws are rejected) reports engine, attempts, cycles, readiness, publications, last failure, and the depth producer state.
+- `DepthSource`: after three failures the same identity is retried after 10 min instead of never. Wallpaper change or switching depth on starts over.
+
+**Backdrop routes (order).**
+1. **A.** Direct wallpaper: ImageEngine (`engine:*`), WallpaperManager (`manager:*`), Wallpaper Live (`live:*`).
+2. **D.** `capture:belowSystemUi`: one display capture with every SystemUI window excluded (`LayerCapture`, the CaptureApi used by CaptureHub).
+   - That removes the notification shade with the clock, notifications, Now Bar and media, plus the status and navigation bars. What remains on the lock screen is the wallpaper layer.
+   - Taken only while the keyguard is shown and the screen interactive, once per wallpaper identity, at half resolution, then reused. Secure frames are refused.
+   - Display space, origin 0. Full refraction and all 18 parameters.
+   - Switching to it costs no extra capture (a size switch is announced first).
+3. **B.** No texture: `samsungBlur` when Samsung's clock blur is on, else `modulePathBlur`.
+   - `modulePathBlur` is Samsung's contract (`SemBlurInfo.Builder(0)`, `setBackgroundClipPath(union of getPathForBlur)`, `setRadius`) on the `lock_clock_blur` container. Counters are included, and the container's visibility is restored when it is removed.
+   - The glyph draws the profile's light only (premultiplied, no fill, no refraction), so the body is never composed twice.
+   - Until the body is installed the slot stays native, so no frame shows light over nothing.
+4. **Native.**
+
+`CLOCK_ROUTE tier=A|D|B|native route=… refraction=true|false` is logged on every change. `CLOCK_GLASS_MATERIAL` carries `material=refraction` or `material=rimOnly`.
+
+Limits:
+- D freezes an animated wallpaper at its capture.
+- B follows the glyphs on the next draw after a movement, as Samsung's own blur does.
+- C (SurfaceFlinger glyph optics) is not implemented.
+
+# Ninth round
 
 Eighth-round evidence:
 - Build `9c2f1b4`: 60 glass requests, admissions and intercepted draws, all rejected `wallpaper`. There was no READY, shader or commit.

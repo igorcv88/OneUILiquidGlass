@@ -180,6 +180,10 @@ final class LockBackdropSource {
     void setEnabled(boolean on) {
         if (enabled == on) return;
         enabled = on;
+        // Switching the glass on again starts from a clean slate.
+        attempts = 0;
+        cycles = 0;
+        exhaustedAt = 0;
         if (!on) {
             frame = null;
             epoch.update(null);
@@ -263,15 +267,54 @@ final class LockBackdropSource {
     /** Bounded retries per revision: a failed key is retried on later draws, not every frame forever. */
     static final int MAX_ATTEMPTS = 3;
 
+    /** After MAX_ATTEMPTS failures the key is retried after a growing pause, never abandoned. */
+    static final long BACKOFF_MS = 5_000L, BACKOFF_MAX_MS = 120_000L;
+    /** A production that never reports back (a stuck worker) is abandoned after this. */
+    static final long STUCK_MS = 15_000L;
+    private int cycles;
+    private long exhaustedAt, startedAt;
+    private String lastFailure = "none";
+    private long published;
+    /** Test hook: the clock used for backoff and stuck detection. */
+    java.util.function.LongSupplier clock = android.os.SystemClock::uptimeMillis;
+
+    static long backoff(int cycles) {
+        return Math.min(BACKOFF_MAX_MS, BACKOFF_MS << Math.min(cycles, 5));
+    }
+
+    /** One-line producer state, also after the attempts ran out (CLOCK_PRODUCER_STATUS). */
+    String status() {
+        Engine e = engine.get();
+        return "engine=" + (e == null ? "none" : e.getClass().getSimpleName()) + " enabled=" + enabled
+                + " working=" + working + " attempts=" + attempts + "/" + MAX_ATTEMPTS + " cycles=" + cycles
+                + " ready=" + epoch.ready() + " rev=" + epoch.revision() + " published=" + published
+                + " lastFailure=" + lastFailure;
+    }
+
     void request() {
         Engine e = engine.get();
         if (e == null || !enabled) return;
         Object key = key(e);
         if (key == null) return;
+        long now = clock.getAsLong();
+        if (working && now - startedAt > STUCK_MS) {
+            // The worker never reported back: free the producer, the late result is dropped by the epoch.
+            working = false;
+            pending = false;
+            lastFailure = "stuck";
+            epoch.abandon();
+        }
         if (epoch.update(key)) {
             attempts = 0;
-        } else if (epoch.ready() || attempts >= MAX_ATTEMPTS) {
+            cycles = 0;
+        } else if (epoch.ready()) {
             return;
+        } else if (attempts >= MAX_ATTEMPTS) {
+            if (exhaustedAt == 0) exhaustedAt = now;
+            if (now - exhaustedAt < backoff(cycles)) return;
+            attempts = 0;
+            cycles++;
+            exhaustedAt = 0;
         }
         if (working) {
             pending = true;
@@ -291,12 +334,26 @@ final class LockBackdropSource {
     private void start(Engine e, Object key) {
         long token = epoch.revision();
         int[] size = e.surfaceSize();
+        if (size == null) return;
         Observation seen = observation;
         working = true;
-        worker.execute(() -> {
-            Produced produced = produce(e, size[0], size[1], seen);
-            main.execute(() -> finish(e, key, token, size, produced));
-        });
+        startedAt = clock.getAsLong();
+        try {
+            worker.execute(() -> {
+                Produced produced;
+                try {
+                    produced = produce(e, size[0], size[1], seen);
+                } catch (Throwable t) {
+                    // Any failure of a route still completes the request: working is always reset.
+                    produced = new Produced(null, null, "exception:" + t.getClass().getSimpleName());
+                }
+                Produced done = produced;
+                main.execute(() -> finish(e, key, token, size, done));
+            });
+        } catch (RuntimeException rejected) {
+            working = false;
+            lastFailure = "workerRejected";
+        }
     }
 
     private record Produced(Bitmap bitmap, String route, String reason) {}
@@ -363,6 +420,13 @@ final class LockBackdropSource {
 
     private void finish(Engine e, Object key, long token, int[] size, Produced produced) {
         working = false;
+        if (produced.bitmap == null) {
+            lastFailure = produced.reason;
+            if (attempts >= MAX_ATTEMPTS && exhaustedAt == 0) exhaustedAt = clock.getAsLong();
+        } else {
+            published++;
+            lastFailure = "none";
+        }
         boolean current = Objects.equals(key, epoch.key()) && engine.get() == e;
         if (!epoch.complete(token, produced.bitmap != null) || !current) {
             if (produced.bitmap != null) produced.bitmap.recycle();
@@ -410,6 +474,12 @@ final class LockBackdropSource {
             revision++;
             ready = false;
             return true;
+        }
+
+        /** A request that never completed: its token no longer matches anything. */
+        void abandon() {
+            revision++;
+            ready = false;
         }
 
         boolean complete(long token, boolean success) {
