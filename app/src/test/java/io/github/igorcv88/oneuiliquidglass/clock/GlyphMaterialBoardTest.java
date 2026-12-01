@@ -261,7 +261,9 @@ public class GlyphMaterialBoardTest {
             m.setScale(sx, sy);
             m.postRotate(deg);
             m.postTranslate(320, 210);
-            RuntimeShader shader = GlyphGlass.create(GlyphGlass.CLOCK, geometry, backdrop, W, H, 0f, 1f);
+            // The rim alone: the bevel relief (round 15) lights the bevel by its orientation to the
+            // light, which a rotation changes by design; it is measured by its own test.
+            RuntimeShader shader = GlyphGlass.create(RIM_ONLY_LIGHT, geometry, backdrop, W, H, 0f, 1f);
             assertTrue(GlyphGlass.position(shader, m, new float[9]));
             Bitmap out = HardwareRender.render(W, H, c -> {
                 c.drawBitmap(backdrop, 0, 0, null);
@@ -295,5 +297,41 @@ public class GlyphMaterialBoardTest {
             System.out.printf("transform %s rim width %.2f display px%n", java.util.Arrays.toString(transforms[t]), widths[t]);
         }
         for (double w : widths) assertEquals("rim width in display px", widths[0], w, .6);
+    }
+
+    static final GlyphGlass.Profile RIM_ONLY_LIGHT = GlyphGlass.Profile.of(java.util.Map.of(
+            io.github.igorcv88.oneuiliquidglass.config.ClockSettings.SHADE, 0.0));
+
+    /** Round 15: the bevel relief brightens the side facing the light and darkens the other. */
+    @Test public void bevelReliefLightsTheSideFacingTheLight() {
+        float outer = 60, inner = 30;
+        Path ring = new Path();
+        ring.setFillType(Path.FillType.EVEN_ODD);
+        ring.addCircle(0, 0, outer, Path.Direction.CW);
+        ring.addCircle(0, 0, inner, Path.Direction.CW);
+        GlyphGlass.Geometry geometry = GlyphGlass.rasterize(ring);
+        Bitmap backdrop = wallpaper(UNIFORM);
+        Matrix m = new Matrix();
+        m.setTranslate(320, 210);
+        float[][] lumas = new float[2][2];
+        GlyphGlass.Profile[] profiles = {RIM_ONLY_LIGHT, GlyphGlass.CLOCK};
+        for (int i = 0; i < 2; i++) {
+            RuntimeShader shader = GlyphGlass.create(profiles[i], geometry, backdrop, W, H, 0f, 1f);
+            assertTrue(GlyphGlass.position(shader, m, new float[9]));
+            Bitmap out = HardwareRender.render(W, H, c -> {
+                c.drawBitmap(backdrop, 0, 0, null);
+                c.concat(m);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setShader(shader);
+                c.drawPath(ring, p);
+            });
+            // Default light 236 deg: from the upper left. Mid-bevel on the upper-left outer edge
+            // (facing the light) and on the lower-right one (facing away), past the rim.
+            double d = 7, o = (outer - d) / Math.sqrt(2);
+            lumas[i][0] = (float) luma(out, 320 - o, 210 - o);
+            lumas[i][1] = (float) luma(out, 320 + o, 210 + o);
+        }
+        assertTrue("lit side brighter with relief: " + java.util.Arrays.deepToString(lumas), lumas[1][0] > lumas[0][0] + 4);
+        assertTrue("far side darker with relief: " + java.util.Arrays.deepToString(lumas), lumas[1][1] < lumas[0][1] - 4);
     }
 }
