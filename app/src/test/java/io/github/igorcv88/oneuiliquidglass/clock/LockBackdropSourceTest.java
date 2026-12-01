@@ -367,8 +367,60 @@ public class LockBackdropSourceTest {
         assertEquals(0, source.recentScenes());
     }
 
+    /**
+     * Round 15: a capture with the wrong content (taken while the wallpaper looked different) kept
+     * the same identity at every wake and stayed until the editor forced a change. The wake check
+     * re-captures in the background and replaces only a texture whose content differs.
+     */
+    @Test public void wakeCheckReplacesACaptureWhoseContentDiffersAndKeepsAGoodOne() {
+        FakeEngine engine = new FakeEngine();
+        engine.nativeResult = "capture:belowSystemUi";
+        engine.base = Color.rgb(200, 200, 205);          // the wrong, washed-out capture
+        Events events = new Events();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, events);
+        source.attach(engine);
+        source.setEnabled(true);
+        LockBackdropSource.Frame wrong = source.current();
+        assertNotNull(wrong);
+        // Next wake: the wallpaper as it really is.
+        engine.base = Color.rgb(30, 90, 40);
+        source.verify("wake");
+        LockBackdropSource.Frame fixed = source.current();
+        assertNotSame("content differed: replaced", wrong, fixed);
+        assertEquals(1, events.replaced);
+        // Same content at the next wake: kept, no new texture.
+        source.verify("wake");
+        assertSame(fixed, source.current());
+        assertEquals(1, events.replaced);
+        assertEquals(2, events.verified);
+        // Engine routes draw the wallpaper themselves: not checked.
+        FakeEngine direct = new FakeEngine();
+        LockBackdropSource other = new LockBackdropSource(DIRECT, DIRECT, null, events);
+        other.attach(direct);
+        other.setEnabled(true);
+        assertNotNull(other.current());
+        int draws = direct.nativeDraws;
+        other.verify("wake");
+        assertEquals(draws, direct.nativeDraws);
+    }
+
+    @Test public void signatureSeesContentNotNoise() {
+        int w = 72, h = 156;
+        int[] a = new int[w * h], b = new int[w * h];
+        java.util.Arrays.fill(a, Color.rgb(200, 200, 205));
+        for (int i = 0; i < b.length; i++) b[i] = (i / w) < h / 2 ? Color.rgb(200, 200, 205) : Color.rgb(30, 90, 40);
+        assertEquals(0f, LockBackdropSource.difference(LockBackdropSource.signature(a, w, h),
+                LockBackdropSource.signature(a, w, h)), 1e-6f);
+        assertTrue(LockBackdropSource.difference(LockBackdropSource.signature(a, w, h),
+                LockBackdropSource.signature(b, w, h)) > LockBackdropSource.VERIFY_DIFF);
+    }
+
     static final class Events implements LockBackdropSource.Listener {
-        int ready, reused;
+        int ready, reused, verified, replaced;
+        @Override public void backdropVerified(LockBackdropSource.Frame frame, String why, float diff, boolean r) {
+            verified++;
+            if (r) replaced++;
+        }
         @Override public void backdropReused(LockBackdropSource.Frame frame) { reused++; }
         final List<String> reasons = new ArrayList<>();
         @Override public void backdropChanged(LockBackdropSource.Frame frame) { ready++; }
@@ -384,6 +436,7 @@ public class LockBackdropSourceTest {
         float[] offsets = {0f, 0f};
         String dim = "none", nativeResult = "engine:test", surfaceResult = "!surface:none";
         int nativeDraws;
+        int base = Color.rgb(30, 120, 200);
 
         @Override public boolean mainLock() { return main; }
         @Override public boolean visible() { return visible; }
@@ -399,7 +452,7 @@ public class LockBackdropSourceTest {
             if (nativeResult.startsWith("!")) return nativeResult;
             if (paint) {
                 Canvas c = new Canvas(target);
-                c.drawColor(Color.rgb(30, 120, 200));
+                c.drawColor(base);
                 Paint p = new Paint();
                 p.setColor(Color.YELLOW);
                 c.drawRect(0, 0, target.getWidth() / 2f, target.getHeight(), p);

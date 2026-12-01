@@ -72,7 +72,7 @@ public final class ClockSettings {
         p(FRESNEL, GROUP_LIGHT, "Fresnel", "Clareamento uniforme no contorno, sem direção.", "", 0, .3, .005, 0.08);
         p(INNER, GROUP_LIGHT, "Linha interna em fundo claro", "Linha escura logo dentro do reflexo, proporcional ao brilho do fundo: separa o número de papéis de parede claros.", "", 0, .6, .01, 0.6);
         p(ADAPT, GROUP_LIGHT, "Adaptação ao fundo", "Quanto o reflexo se adapta à luminância local do papel de parede (mais forte no escuro, mais fraco no claro).", "", 0, .6, .01, 0.4);
-        p(SHADE, GROUP_BODY, "Relevo do bisel", "Volume do traço: ao longo do bisel, clareia o lado voltado para a luz e escurece o oposto. A direção vem do gradiente do papel de parede (do ângulo da luz em fundo uniforme). Zero deixa o vidro plano, só com transmissão e borda.", "", 0, 2, .01, 1.3);
+        p(SHADE, GROUP_BODY, "Relevo do bisel", "Volume do traço: ao longo do bisel, clareia o lado voltado para a luz e escurece o oposto (com metade da força). A direção vem do gradiente do papel de parede (do ângulo da luz em fundo uniforme). Zero deixa o vidro plano, só com transmissão e borda.", "", 0, 2, .01, 0.6);
         p(LIFT, GROUP_BODY, "Véu leitoso", "Clareamento do corpo em direção ao branco, em espaço perceptual. Fundos pretos sobem exatamente este valor.", "", 0, .4, .01, 0.14);
         p(SATURATION, GROUP_BODY, "Saturação transmitida", "Saturação do fundo visto através do número.", "×", .5, 2, .01, 1.08);
         p(SHEEN, GROUP_BODY, "Brilho do corpo", "Reflexo suave distribuído pelo corpo do número, mais forte do lado voltado para a luz (gradiente, não só a borda). Zero deixa o corpo só com a transmissão.", "", 0, .4, .01, 0);

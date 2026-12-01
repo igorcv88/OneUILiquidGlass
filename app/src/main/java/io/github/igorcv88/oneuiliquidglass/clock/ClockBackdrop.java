@@ -136,6 +136,13 @@ final class ClockBackdrop {
                         + " gen=" + revision + (route == null ? "" : " route=" + route));
             }
 
+            @Override public void backdropVerified(LockBackdropSource.Frame frame, String why, float diff, boolean replaced) {
+                ClockHooks.trace("CLOCK_BACKDROP_VERIFY", "gen=" + frame.revision(), "why=" + why + " route="
+                        + frame.route() + " scene=" + sceneOf(frame.identity()) + " diff="
+                        + (diff < 0 ? "none" : String.valueOf(Math.round(diff * 1000) / 1000f))
+                        + (replaced ? " replaced" : " kept"));
+            }
+
             @Override public void backdropReused(LockBackdropSource.Frame frame) {
                 // Main thread, inside a draw: the slots of this frame take it; others follow.
                 ClockHooks.trace("CLOCK_BACKDROP_REUSED", "gen=" + frame.revision(), "route=" + frame.route()
@@ -200,6 +207,11 @@ final class ClockBackdrop {
      * and the texture rebuilt without waiting for (or requiring) an engine draw.
      */
     private FallbackBackdrop fallback;
+
+    /** Main thread: content check of the texture in use (round 15), see LockBackdropSource.verify. */
+    void verify(String why) {
+        if (backdrop != null) backdrop.verify(why);
+    }
 
     /** The scene token inside a frame identity ("...:s1a2b3c|state"), for logs. */
     static String sceneOf(String identity) {

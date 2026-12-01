@@ -1,3 +1,14 @@
+# Round 15b — wrong backdrop content kept for minutes; relief toned down
+
+Owner's photo after `37f10a5`: the glass showed grey/white where trees are behind the digits, with chrome-like bands; it persisted across wakes until the lock-screen editor was opened. Log (`OULG_CLOCK`, 20:37–20:40):
+- Projection correct: `sample=[60,245][176,553]` of a 720x1560 texture = display y≈490–1106, where the clock is; `out=0% projection=ok`.
+- One texture generation (`gen=2`, route `capture:belowSystemUi`) at every wake; type 3 custompack with a fixed `mSceneId`, so the identity never changed and the texture was legitimately reused.
+- The capture itself held other content. When it was taken is outside the log window, so the state (bouncer or shade blur, dimming, unlock transition) is not known; a still wrong state passes the settle test.
+
+Fix: content check on every wake. 800 ms after screen-on (lock screen shown and interactive, the existing capture rule), the capture route re-captures the current scene in the background, with the texture in use kept on screen, and compares a 12x26 luminance signature with the one of the texture in use; above 0.06 mean difference the texture is replaced. `CLOCK_BACKDROP_VERIFY why=wake diff=… kept|replaced`. A bad capture now lasts at most one lock cycle instead of until a wallpaper change. Cost: one settled capture per wake on the capture route (type 3/7), in the background. The Depth mask is segmented from its own capture and is not checked here yet.
+
+Relief: default 1.3 → 0.6, and the far side darkens at half the rate the lit side brightens; full-strength darkening turned mid-grey strokes into chrome bands (simulated on a medium weight before the change).
+
 # Round 15 — material: from "outline" back to a glass volume
 
 Owner's photo after `90d2260` (Samsung font, thin weight): a transparent body inside a thin opaque line, nothing like the reference glass. The round-13 calibration removed the milky veil and the fixed corner light, and with them every term that gave volume: lift 0.04, sheen 0, an even 1.6 px rim, shade 0.05, blur 3 px, bevel capped at 12 px. A host replica of the shader (`renders/round15/glass_sim.py`, numpy; distance field by EDT, identity transform; not the device GPU) reproduces the photo (column R13/R14 of `renders/round15/r15-material-sim.png`).

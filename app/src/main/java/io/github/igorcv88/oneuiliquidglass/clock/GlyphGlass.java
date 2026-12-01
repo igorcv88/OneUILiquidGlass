@@ -221,6 +221,9 @@ final class GlyphGlass {
                 float facingR = dot(outward, reliefDir);
                 float reliefPeak = clamp(band * (1.0 - band) * 4.0, 0.0, 1.0) * step(depth, b);
                 float relief = weights.w * (0.6 + 0.4 * directional) * reliefPeak * facingR;
+                // The far side darkens at half the rate the lit side brightens: full-strength
+                // darkening turned mid-grey strokes into chrome bands (owner's photo, round 15).
+                relief = relief < 0.0 ? relief * 0.5 : relief;
 
                 // Clean transmission: no additive veil (blacks stay black), a slight gain and saturation.
                 half l = half(luma);

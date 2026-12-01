@@ -283,6 +283,15 @@ public final class ClockHooks {
     /** Depth layout per scene (round 13): which layout each scene's stretch heights were solved with. */
     static final DepthPolicy DEPTH_POLICY = new DepthPolicy();
 
+    /** Screen on (any thread): once the lock screen is up, the texture's content is checked. */
+    static void woke() {
+        if (editorProcess || !installed) return;
+        MAIN.postDelayed(() -> {
+            ClockBackdrop source = backdrop;
+            if (source != null && enabled(ProductFlags.CLOCK_GLASS)) source.verify("wake");
+        }, 800L);
+    }
+
     /** The lock wallpaper's scene changed (any thread): its stretch layout follows the Depth policy. */
     static void sceneChanged(String token) {
         if (editorProcess || !installed) return;

@@ -147,6 +147,7 @@ final class WallpaperScene {
                             epochAt = now;
                         }
                         wakeAt = now;
+                        ClockHooks.woke();
                         synchronized (WallpaperScene.class) {
                             stageWake = now;
                             STAGES.clear();
