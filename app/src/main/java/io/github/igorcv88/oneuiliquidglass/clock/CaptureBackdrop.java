@@ -100,6 +100,11 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
      * apart agree and the scene token did not change in between. A rotating collection never takes
      * an unsettled frame; other wallpapers take the last one after SETTLE_TRIES (subtle animation).
      */
+    /** Used directly (not through a fallback): the check is the same settled capture. */
+    @Override public String checkNative(Bitmap target) {
+        return drawNative(target);
+    }
+
     @Override public String drawNative(Bitmap target) {
         if (!ready.getAsBoolean()) return "!capture:notOnLockScreen";
         int[] size = surfaceSize();
@@ -154,7 +159,7 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
         }
     }
 
-    private String lastError = "unknown";
+    private volatile String lastError = "unknown";
 
     /** One capture as a software bitmap, or null (lastError set). */
     private Bitmap shoot(int[] size, float scale) {

@@ -59,6 +59,14 @@ final class LockBackdropSource {
         String stateKey();
         /** Native draw into {@code target}; returns the route used, or a "!reason" on failure. */
         String drawNative(Bitmap target);
+
+        /**
+         * A capture for the wake content check (round 15): the source already in use only, without
+         * changing which source is chosen (it runs beside production). Default: none.
+         */
+        default String checkNative(Bitmap target) {
+            return "!check:unsupported";
+        }
         /** Copies the wallpaper surface buffer, scaled, into {@code target}; null or "!reason". */
         String copySurface(Bitmap target);
     }
@@ -87,6 +95,15 @@ final class LockBackdropSource {
     }
 
     private final Executor worker, main;
+    /**
+     * Wake content checks run here, never on the production worker: a scene change during a check
+     * must not wait behind it (the texture for the new scene is produced at once).
+     */
+    private Executor verifier;
+
+    void verifier(Executor executor) {
+        verifier = executor;
+    }
     private final Replay replay;
     private final Listener listener;
     private final BackdropEpoch epoch = new BackdropEpoch();
@@ -469,10 +486,10 @@ final class LockBackdropSource {
         long token = epoch.revision();
         verifying = true;
         try {
-            worker.execute(() -> {
+            (verifier != null ? verifier : worker).execute(() -> {
                 Produced p;
                 try {
-                    p = produce(e, size[0], size[1], seen);
+                    p = produce(e, size[0], size[1], seen, true);
                 } catch (Throwable t) {
                     p = new Produced(null, null, "exception:" + t.getClass().getSimpleName());
                 }
@@ -514,6 +531,11 @@ final class LockBackdropSource {
 
     /** Worker thread. */
     Produced produce(Engine e, int width, int height, Observation seen) {
+        return produce(e, width, height, seen, false);
+    }
+
+    /** {@code check}: the wake content check, through {@link Engine#checkNative} only. */
+    Produced produce(Engine e, int width, int height, Observation seen, boolean check) {
         android.graphics.Point t = NativeProjection.size(width, height, TEXTURE_SCALE);
         List<String> failures = new ArrayList<>(3);
         Bitmap soft;
@@ -523,8 +545,8 @@ final class LockBackdropSource {
         } catch (RuntimeException | OutOfMemoryError oom) {
             return new Produced(null, null, "allocation");
         }
-        route = attempt(e.drawNative(soft), soft, failures);
-        if (route == null) {
+        route = attempt(check ? e.checkNative(soft) : e.drawNative(soft), soft, failures);
+        if (route == null && !check) {
             soft.eraseColor(0);
             route = attempt(e.copySurface(soft), soft, failures);
         }

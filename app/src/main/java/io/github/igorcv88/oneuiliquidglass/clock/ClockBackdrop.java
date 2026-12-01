@@ -50,6 +50,13 @@ final class ClockBackdrop {
     /** WallpaperManager semantic flags: FLAG_LOCK and the main-display mode bit. */
     static final int LOCK = 2, MAIN_DISPLAY = 4;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** Background content checks of the texture in use (round 15), separate from production. */
+    private static final ExecutorService VERIFIER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "oulg-clock-verify");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "oulg-clock-backdrop");
         t.setDaemon(true);
@@ -150,6 +157,7 @@ final class ClockBackdrop {
                 MAIN.post(ClockHooks::invalidateGlyphs);
             }
         });
+        backdrop.verifier(VERIFIER);
         backdrop.setEnabled(glassEnabled());
         Context system = ManagerBackdrop.systemContext();
         if (system != null) installManager(system);

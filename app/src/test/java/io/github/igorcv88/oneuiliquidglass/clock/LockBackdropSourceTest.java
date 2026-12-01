@@ -404,6 +404,34 @@ public class LockBackdropSourceTest {
         assertEquals(draws, direct.nativeDraws);
     }
 
+    /** The check never waits behind production nor blocks it: it runs on its own executor. */
+    @Test public void wakeCheckRunsBesideProduction() {
+        FakeEngine engine = new FakeEngine();
+        engine.nativeResult = "capture:belowSystemUi";
+        ArrayDeque<Runnable> production = new ArrayDeque<>(), checks = new ArrayDeque<>();
+        LockBackdropSource source = new LockBackdropSource(production::add, DIRECT, null, new Events());
+        source.verifier(checks::add);
+        source.attach(engine);
+        source.setEnabled(true);
+        source.current();
+        while (!production.isEmpty()) production.poll().run();
+        LockBackdropSource.Frame a = source.current();
+        assertNotNull(a);
+        source.verify("wake");
+        assertEquals("check queued on its own executor", 1, checks.size());
+        assertTrue(production.isEmpty());
+        // A new scene while the check is pending: its production starts at once.
+        engine.wallpaper = "6:12:3:sNext";
+        assertNull(source.current());
+        assertEquals(1, production.size());
+        production.poll().run();
+        LockBackdropSource.Frame next = source.current();
+        assertNotNull(next);
+        // The stale check completes afterwards and is dropped.
+        checks.poll().run();
+        assertSame(next, source.current());
+    }
+
     @Test public void signatureSeesContentNotNoise() {
         int w = 72, h = 156;
         int[] a = new int[w * h], b = new int[w * h];
@@ -460,5 +488,6 @@ public class LockBackdropSourceTest {
             return nativeResult;
         }
         @Override public String copySurface(Bitmap target) { return surfaceResult; }
+        @Override public String checkNative(Bitmap target) { return drawNative(target); }
     }
 }
