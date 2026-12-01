@@ -192,14 +192,29 @@ final class ClockBackdrop {
      * WallpaperManager reports new colours for every wallpaper change, so the identity is re-read
      * and the texture rebuilt without waiting for (or requiring) an engine draw.
      */
+    private FallbackBackdrop fallback;
+
     private void installManager(Context context) {
         if (manager != null) return;
         manager = new ManagerBackdrop(context);
-        if (Looper.myLooper() == Looper.getMainLooper()) backdrop.setFallback(manager);
-        else MAIN.post(() -> backdrop.setFallback(manager));
+        LiveBackdrop live = LiveBackdrop.of(context);
+        // Which provider shows the lock wallpaper: a binder read, cached for a second.
+        long[] checkedAt = {0};
+        boolean[] liveActive = {false};
+        fallback = new FallbackBackdrop(live, manager, () -> {
+            long now = SystemClock.uptimeMillis();
+            if (checkedAt[0] == 0 || now - checkedAt[0] > 1000) {
+                liveActive[0] = live.applicable();
+                checkedAt[0] = now;
+            }
+            return liveActive[0];
+        });
+        if (Looper.myLooper() == Looper.getMainLooper()) backdrop.setFallback(fallback);
+        else MAIN.post(() -> backdrop.setFallback(fallback));
         try {
             WallpaperManager.getInstance(context).addOnColorsChangedListener((colors, which) -> {
-                manager.forgetIdentity();
+                checkedAt[0] = 0;
+                fallback.forgetIdentity();
                 adapters.values().forEach(Adapter::forgetIdentity);
                 ClockHooks.event("CLOCK_BACKDROP_WALLPAPER_CHANGED", "which=" + which);
                 retries.clear();
@@ -305,7 +320,8 @@ final class ClockBackdrop {
         String state = selected == null ? "engine=none" : selected instanceof Adapter a
                 ? "engine=" + Integer.toHexString(System.identityHashCode(a.engine)) + " visible=" + selected.visible()
                 + " alive=" + selected.alive() + " preview=" + selected.preview() + " which=" + a.flags()
-                : "engine=manager id=" + selected.wallpaperIdentity();
+                : "engine=fallback id=" + selected.wallpaperIdentity() + " size="
+                + java.util.Arrays.toString(selected.surfaceSize());
         state += frame == null ? " frame=none" : " frameEngine=" + Integer.toHexString(System.identityHashCode(
                 frame.engine() instanceof Adapter a ? a.engine : frame.engine())) + " frameGen=" + frame.revision()
                 + " identityMatch=" + (selected != null && java.util.Objects.equals(frame.identity(),

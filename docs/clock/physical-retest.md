@@ -1,4 +1,40 @@
-# DZIF clock retest — eighth round
+# DZIF clock retest — ninth round
+
+Eighth-round evidence:
+- Build `9c2f1b4`: 60 glass requests, admissions and intercepted draws, all rejected `wallpaper`. There was no READY, shader or commit.
+- The new fallback was selected (`engine=manager id=mgr:49:37:t7`), and in three generations publishing failed with `manager:animatedType7,manager:noSurface,wallpaperManager:noProjection`.
+- `OULG_Wallpaper_State.txt`: the lock wallpaper (`mWhich=6`, `mWpType=7`, `contentType=layered`, crop 1442×3120, `hasCroppedObject=false`, set by Dressroom) is served by `com.samsung.android.wallpaper.live/.layered.LayeredWallpaperService`. The home wallpaper stays type 0 on SystemUI's ImageWallpaper.
+
+**Provider audit (Samsung Wallpaper Live 2.8.78, decompiled).**
+- `LayeredWallpaperService` is a `UnifiedWallpaperService`. Its engine factory (`c3.a`) builds the layered engine `f3.a` for type 7 with `contentType=layered`.
+- The package's provider `com.samsung.android.wallpaper.live.provider.sepwallpaper` (`C2.a.call`) accepts platform-signed callers and answers:
+  - `get_screenshot` (`which`, `user_id`, `purpose`, `image_format`) → `image_file_descriptor`. The layered engine PixelCopies its own surface for any purpose but `next`, and renders the scene afresh for `next`.
+  - `get_thumbnail` (render at display size), `get_state_shot`, `get_background_region` (built from the wallpaper's `bg_region` asset) and `get_scene_id`.
+- Its read permission is signature-level. SystemUI's manifest does not request it; Dressroom (system uid) does and calls `get_screenshot` itself.
+
+**New routes.**
+- `LiveBackdrop`. When the lock component is Samsung Wallpaper Live, the running engine's frame is read through `get_screenshot`, which covers only the wallpaper engine's own surface. The routes, in order, each used only if it yields opaque pixels:
+  - directly from SystemUI;
+  - else through Dressroom (`DepthProducer.METHOD_FRAME`, SystemUI's uid only, descriptor passed through);
+  - each first with the displayed surface (dimming included), then with the engine's fresh render.
+- The texture is the engine surface (1442×3120). It is placed centred on the display: offset 0.5, surface at −1, as the lock ImageEngine reported on this device. The live engine's own offsets cannot be read from SystemUI.
+- `FallbackBackdrop`. Used while no ImageEngine qualifies. The source matching the active provider goes first: `LiveBackdrop` for Wallpaper Live, `ManagerBackdrop` otherwise. The other source is still tried, and only valid content counts. A registered ImageEngine always wins, so `engine:fullQuality` is kept.
+- Wallpaper change: the colour event resets the provider choice, identities and attempts; the texture is rebuilt with no restart.
+- Depth: when the still image is unavailable, the Dressroom producer segments the live engine's fresh render, placed on the display the same way.
+
+| Provider | Route | Automated tests | Physical |
+|---|---|---|---|
+| ImageWallpaper type 0 (ImageEngine) | `engine:fullQuality` / `downScaled` | yes | validated (rounds 6–7) |
+| ImageWallpaper other types, no ImageEngine | `manager:*` | yes | not yet |
+| Samsung Wallpaper Live type 7 layered | `live:*` | yes (real PNG descriptors, direct refusal, three old routes failing, placement, composition, change and recovery) | not yet |
+| Wallpaper Live video / gif / multipack | `live:*` (a still frame of a moving surface) | route shared with type 7 | not yet; refraction shows the frame captured at render time |
+| Other third-party live wallpapers | none (`manager:animatedType`) | — | no glass |
+
+Limits:
+- The live engine's zoom during unlock is not followed: the frame is the one captured when the texture was built.
+- Layered wallpapers may carry a subject layer, but this one reports `hasCroppedObject=false`. The depth mask still comes from ObjectCapture.
+
+# Eighth round
 
 Seventh-round evidence (`OULG_Clock_Round7_Filtered.zip`, build `fe17402`):
 - 77 glass requests, 77 admissions and 77 intercepted draws, all rejected `wallpaper`. There was no `CLOCK_BACKDROP_READY`, shader or commit.

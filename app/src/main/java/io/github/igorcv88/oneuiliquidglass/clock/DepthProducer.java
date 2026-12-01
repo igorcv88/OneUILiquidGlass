@@ -29,11 +29,18 @@ public final class DepthProducer {
     static final String AUTHORITY = "com.samsung.android.app.dressroom.provider";
     static final String PROVIDER = "com.samsung.android.app.dressroom.provider.DressRoomProvider";
     static final String METHOD = "oulg.clock.subjectMask";
+    /**
+     * Wallpaper frame broker: SystemUI's own call to the Samsung Wallpaper Live provider needs a
+     * signature permission its manifest does not request; Dressroom (system uid) holds it. The
+     * reply is the live provider's own reply (an image file descriptor), passed through.
+     */
+    static final String METHOD_FRAME = "oulg.clock.wallpaperFrame";
     static final String CAPTURE = "com.samsung.android.app.sdk.deepsky.objectcapture.ObjectCaptureProvider";
     /** Mask resolution relative to the display: half, as a compromise of segmentation cost and edge. */
     static final float SCALE = .5f;
     private static final String TAG = "OULG_CLOCK";
 
+    private static final android.os.Handler CLOSER = new android.os.Handler(android.os.Looper.getMainLooper());
     private static String cachedIdentity;
     private static Bundle cached;
     private static boolean installed;
@@ -45,9 +52,10 @@ public final class DepthProducer {
             XposedHelpers.findAndHookMethod(ContentProvider.class, "call", String.class, String.class, String.class,
                     Bundle.class, new XC_MethodHook() {
                         @Override protected void beforeHookedMethod(MethodHookParam p) {
-                            if (!METHOD.equals(p.args[1]) || !PROVIDER.equals(p.thisObject.getClass().getName())) return;
+                            if (!PROVIDER.equals(p.thisObject.getClass().getName())) return;
                             Context context = ((ContentProvider) p.thisObject).getContext();
-                            p.setResult(answer(context, dressroom, (String) p.args[2]));
+                            if (METHOD.equals(p.args[1])) p.setResult(answer(context, dressroom, (String) p.args[2]));
+                            else if (METHOD_FRAME.equals(p.args[1])) p.setResult(frame(context, (Bundle) p.args[3]));
                         }
                     });
             // DressRoomProvider overrides the 3-argument call(); hook it too in case a caller path
@@ -55,9 +63,9 @@ public final class DepthProducer {
             XposedHelpers.findAndHookMethod(PROVIDER, dressroom, "call", String.class, String.class, Bundle.class,
                     new XC_MethodHook() {
                         @Override protected void beforeHookedMethod(MethodHookParam p) {
-                            if (!METHOD.equals(p.args[0])) return;
                             Context context = ((ContentProvider) p.thisObject).getContext();
-                            p.setResult(answer(context, dressroom, (String) p.args[1]));
+                            if (METHOD.equals(p.args[0])) p.setResult(answer(context, dressroom, (String) p.args[1]));
+                            else if (METHOD_FRAME.equals(p.args[0])) p.setResult(frame(context, (Bundle) p.args[2]));
                         }
                     });
             Log.i(TAG, "CLOCK_DEPTH_PRODUCER installed");
@@ -72,12 +80,46 @@ public final class DepthProducer {
         return b;
     }
 
-    private static synchronized Bundle answer(Context context, ClassLoader loader, String identity) {
-        if (context == null) return error("noContext");
+    static boolean fromSystemUi(Context context) {
         String[] callers = context.getPackageManager().getPackagesForUid(Binder.getCallingUid());
         boolean systemUi = false;
         if (callers != null) for (String c : callers) systemUi |= "com.android.systemui".equals(c);
-        if (!systemUi) return error("caller");
+        return systemUi;
+    }
+
+    /** Broker: the live provider's lock frame, for SystemUI only; only which/user/purpose pass. */
+    private static Bundle frame(Context context, Bundle extras) {
+        if (context == null) return error("noContext");
+        if (!fromSystemUi(context)) return error("caller");
+        if (extras == null) return error("noExtras");
+        Bundle request = LiveWallpaperShot.extras(extras.getInt("which", LiveWallpaperShot.LOCK_MAIN),
+                extras.getInt("user_id", 0), String.valueOf(extras.getString("purpose", LiveWallpaperShot.PURPOSE_SURFACE)));
+        long token = Binder.clearCallingIdentity();
+        try {
+            Bundle reply = LiveWallpaperShot.resolver(context).call(LiveWallpaperShot.AUTHORITY, LiveWallpaperShot.METHOD,
+                    request);
+            if (reply == null) return error("noFrame");
+            // The reply is marshalled after this returns (the descriptor is duplicated into it);
+            // Dressroom's own copy is closed shortly after, so no descriptor leaks per frame.
+            android.os.ParcelFileDescriptor mine = LiveWallpaperShot.descriptor(reply);
+            if (mine != null) CLOSER.postDelayed(() -> {
+                try {
+                    mine.close();
+                } catch (java.io.IOException ignored) {
+                    // Already closed.
+                }
+            }, 10_000L);
+            return reply;
+        } catch (RuntimeException e) {
+            return error("live:" + e.getClass().getSimpleName());
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    private static synchronized Bundle answer(Context context, ClassLoader loader, String identity) {
+        if (context == null) return error("noContext");
+        if (!fromSystemUi(context)) return error("caller");
         if (identity != null && identity.equals(cachedIdentity) && cached != null) return cached;
         long token = Binder.clearCallingIdentity();
         try {
@@ -101,7 +143,13 @@ public final class DepthProducer {
         Object capture = null;
         try {
             String route = source.drawNative(image);
-            if (route == null || route.startsWith("!")) return error("wallpaper:" + route);
+            if (route == null || route.startsWith("!")) {
+                // Samsung Wallpaper Live (e.g. layered, type 7): its engine's frame, placed on the
+                // display like the glass backdrop places it (centred surface).
+                String live = liveFrame(context, image, display);
+                if (live == null) return error("wallpaper:" + route);
+                route = live;
+            }
             Class<?> provider = Class.forName(CAPTURE, true, loader);
             capture = provider.getMethod("getInstance", Context.class).invoke(null, context.getApplicationContext());
             Method supported = capture.getClass().getMethod("isObjectCaptureSupported");
@@ -139,6 +187,37 @@ public final class DepthProducer {
                 }
             }
         }
+    }
+
+    /** The live engine's frame (fresh render first: no dim) drawn into a display-space image. */
+    static String liveFrame(Context context, Bitmap image, int[] display) {
+        for (String purpose : new String[] {LiveWallpaperShot.PURPOSE_RENDER, LiveWallpaperShot.PURPOSE_SURFACE}) {
+            Bitmap frame;
+            try {
+                frame = LiveWallpaperShot.decode(LiveWallpaperShot.descriptor(LiveWallpaperShot.resolver(context).call(
+                        LiveWallpaperShot.AUTHORITY, LiveWallpaperShot.METHOD, LiveWallpaperShot.extras(
+                                LiveWallpaperShot.LOCK_MAIN, android.os.Process.myUserHandle().hashCode(), purpose))), 1);
+            } catch (RuntimeException e) {
+                frame = null;
+            }
+            if (frame == null) continue;
+            try {
+                placeOnDisplay(frame, image, display[0], display[1], LiveBackdrop.OFFSET);
+                if (LockBackdropSource.covered(image)) return "live:" + purpose;
+            } finally {
+                frame.recycle();
+            }
+        }
+        return null;
+    }
+
+    /** A surface image placed on the display (surface origin from the offsets), scaled into image. */
+    static void placeOnDisplay(Bitmap surface, Bitmap image, int displayW, int displayH, float offset) {
+        int[] origin = LockBackdropSource.surfaceOrigin(surface.getWidth(), surface.getHeight(), displayW, displayH,
+                new float[] {offset, offset});
+        android.graphics.Canvas c = new android.graphics.Canvas(image);
+        c.scale(image.getWidth() / (float) displayW, image.getHeight() / (float) displayH);
+        c.drawBitmap(surface, origin[0], origin[1], new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
     }
 
     private static void merge(byte[] mask, Object info, int w, int h) throws ReflectiveOperationException {
