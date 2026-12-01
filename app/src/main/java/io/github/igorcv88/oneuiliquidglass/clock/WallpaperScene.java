@@ -109,6 +109,19 @@ final class WallpaperScene {
         return waited;
     }
 
+    private static long stageWake = -1;
+    private static final java.util.Set<String> STAGES = new java.util.HashSet<>();
+
+    /**
+     * Milliseconds from the last screen-on to the first time this stage is reached, once per wake
+     * (then -1). Stages are distinct: a glass route drawn ({@link #wakeLatency}) is not refraction
+     * with an exact field ({@code "refraction"}).
+     */
+    static synchronized long wakeStage(String stage) {
+        if (stageWake < 0 || !STAGES.add(stage)) return -1;
+        return SystemClock.uptimeMillis() - stageWake;
+    }
+
     static boolean lastWakeAdvanced() {
         return advanced;
     }
@@ -134,6 +147,10 @@ final class WallpaperScene {
                             epochAt = now;
                         }
                         wakeAt = now;
+                        synchronized (WallpaperScene.class) {
+                            stageWake = now;
+                            STAGES.clear();
+                        }
                     }
                     forget();
                 }

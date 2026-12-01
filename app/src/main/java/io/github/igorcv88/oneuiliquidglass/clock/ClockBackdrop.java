@@ -135,6 +135,13 @@ final class ClockBackdrop {
                 ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=" + stage + " reason=" + reason
                         + " gen=" + revision + (route == null ? "" : " route=" + route));
             }
+
+            @Override public void backdropReused(LockBackdropSource.Frame frame) {
+                // Main thread, inside a draw: the slots of this frame take it; others follow.
+                ClockHooks.trace("CLOCK_BACKDROP_REUSED", "gen=" + frame.revision(), "route=" + frame.route()
+                        + " scene=" + sceneOf(frame.identity()));
+                MAIN.post(ClockHooks::invalidateGlyphs);
+            }
         });
         backdrop.setEnabled(glassEnabled());
         Context system = ManagerBackdrop.systemContext();
@@ -193,6 +200,13 @@ final class ClockBackdrop {
      * and the texture rebuilt without waiting for (or requiring) an engine draw.
      */
     private FallbackBackdrop fallback;
+
+    /** The scene token inside a frame identity ("...:s1a2b3c|state"), for logs. */
+    static String sceneOf(String identity) {
+        if (identity == null) return "-";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(":([sw][0-9a-f?]+)\\|").matcher(identity);
+        return m.find() ? m.group(1) : "-";
+    }
 
     private void installManager(Context context) {
         if (manager != null) return;

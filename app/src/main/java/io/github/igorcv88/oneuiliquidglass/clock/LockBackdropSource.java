@@ -78,6 +78,9 @@ final class LockBackdropSource {
     interface Listener {
         void backdropChanged(Frame frame);
         void backdropRejected(String stage, String reason, long revision, String route);
+
+        /** A scene's earlier texture is served again (same identity) while a fresh one is made. */
+        default void backdropReused(Frame frame) {}
     }
 
     private final Executor worker, main;
@@ -105,7 +108,32 @@ final class LockBackdropSource {
     private volatile float blur = BLUR_SIGMA_PIXELS;
 
     void setBlur(float sigma) {
-        blur = Math.max(0f, Math.min(12f, sigma));
+        float next = Math.max(0f, Math.min(12f, sigma));
+        if (next != blur) recent.clear();
+        blur = next;
+    }
+
+    /**
+     * Round 14 (P0-B/C): textures already produced for the scenes of a rotating collection. A
+     * collection keeps one scene id per photo (the same token comes back on the next lap), but only
+     * the current scene had a texture, so every wake re-ran the settled capture and the clock went
+     * native, then rim-only, then glass (~1-1.5 s). Keyed by the full identity (wallpaper ids, scene
+     * token, native state), surface size, engine and blur: another photo, crop or state never
+     * matches. Cleared on a real wallpaper change, engine loss, blur change and switch-off.
+     */
+    static final int RECENT_SCENES = 3;
+    private final java.util.LinkedHashMap<String, Frame> recent = new java.util.LinkedHashMap<>(8, .75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Frame> eldest) {
+            return size() > RECENT_SCENES;
+        }
+    };
+
+    private String recentKey(Engine e, String identity, int width, int height) {
+        return System.identityHashCode(e) + "|" + identity + "|" + width + "x" + height + "|" + blur;
+    }
+
+    int recentScenes() {
+        return recent.size();
     }
     private String lastReason;
 
@@ -156,6 +184,7 @@ final class LockBackdropSource {
     /** Main thread. Destroy, which/surface/dim change: drop the texture, rebuild on demand. */
     void invalidate(Engine source, boolean destroyed) {
         if (destroyed) known.remove(source);
+        recent.values().removeIf(f -> f.engine == source);
         if (engine.get() != source) return;
         if (destroyed) {
             engine = new WeakReference<>(null);
@@ -172,6 +201,7 @@ final class LockBackdropSource {
      * differs.
      */
     void wallpaperChanged() {
+        recent.clear();
         generation++;
         select();
         if (enabled) request();
@@ -186,6 +216,7 @@ final class LockBackdropSource {
         exhaustedAt = 0;
         if (!on) {
             frame = null;
+            recent.clear();
             epoch.update(null);
         }
     }
@@ -205,8 +236,17 @@ final class LockBackdropSource {
         // same wallpaper identity and surface size. A different identity is never served.
         f = frame;
         int[] size = e.surfaceSize();
+        String id = identity(e);
         if (f != null && size != null && f.width == size[0] && f.height == size[1]
-                && Objects.equals(f.identity, identity(e))) return f;
+                && Objects.equals(f.identity, id)) return f;
+        // The same scene shown again: its own texture, while a fresh one is produced.
+        Frame kept = size == null ? null : recent.get(recentKey(e, id, size[0], size[1]));
+        if (kept != null && kept.engine == e && Objects.equals(kept.identity, id)) {
+            frame = kept;
+            reused++;
+            listener.backdropReused(kept);
+            return kept;
+        }
         reject("forView", working ? "rendering" : attempts >= MAX_ATTEMPTS ? "producerFailed" : "stale");
         return null;
     }
@@ -275,6 +315,7 @@ final class LockBackdropSource {
     private long exhaustedAt, startedAt;
     private String lastFailure = "none";
     private long published;
+    private long reused;
     /** Test hook: the clock used for backoff and stuck detection. */
     java.util.function.LongSupplier clock = android.os.SystemClock::uptimeMillis;
 
@@ -292,6 +333,7 @@ final class LockBackdropSource {
         return "engine=" + (e == null ? "none" : e.getClass().getSimpleName()) + " enabled=" + enabled
                 + " working=" + working + " attempts=" + attempts + "/" + MAX_ATTEMPTS + " cycles=" + cycles
                 + " ready=" + epoch.ready() + " rev=" + epoch.revision() + " published=" + published
+                + " reused=" + reused + " recent=" + recent.size()
                 + " lastFailure=" + lastFailure;
     }
 
@@ -445,6 +487,7 @@ final class LockBackdropSource {
                     identity(e));
             // The previous texture may still be referenced by a recorded display list: never recycle it.
             frame = published;
+            recent.put(recentKey(e, published.identity, size[0], size[1]), published);
             lastReason = null;
             listener.backdropChanged(published);
         }

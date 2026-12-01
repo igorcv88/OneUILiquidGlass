@@ -396,6 +396,51 @@ final class GlyphGlass {
         return true;
     }
 
+    /**
+     * Where a glyph samples the backdrop (round 14, P0-A). The texture is sampled with CLAMP: a
+     * glyph whose samples fall outside the texture shows the colour of the texture's edge row or
+     * column over its whole body (one small region of the photo spread over the clock), and a
+     * collapsed transform shows one texel. Both are projection errors, not glass.
+     *
+     * @param local glyph-local box that is drawn (canvas coordinates of the draw)
+     * @return the sampled box in texture pixels, the fraction of it outside the texture, and a
+     *     verdict: {@code ok}, {@code degenerate} (box under one texel or non-finite) or
+     *     {@code outside} (more than {@link #MAX_OUTSIDE} of the box clamps)
+     */
+    static Projection project(Matrix localToScreen, RectF local, int surfaceLeft, int surfaceTop, int frameWidth,
+            int frameHeight, int textureWidth, int textureHeight) {
+        RectF screen = new RectF(local);
+        localToScreen.mapRect(screen);
+        float sx = frameWidth > 0 ? textureWidth / (float) frameWidth : 0f;
+        float sy = frameHeight > 0 ? textureHeight / (float) frameHeight : 0f;
+        RectF texture = new RectF((screen.left - surfaceLeft) * sx, (screen.top - surfaceTop) * sy,
+                (screen.right - surfaceLeft) * sx, (screen.bottom - surfaceTop) * sy);
+        float area = texture.width() * texture.height();
+        if (!(Float.isFinite(area)) || texture.width() < 1f || texture.height() < 1f) {
+            return new Projection(texture, 1f, "degenerate");
+        }
+        RectF inside = new RectF(texture);
+        float outside = inside.intersect(0, 0, textureWidth, textureHeight)
+                ? 1f - inside.width() * inside.height() / area : 1f;
+        return new Projection(texture, outside, outside > MAX_OUTSIDE ? "outside" : "ok");
+    }
+
+    /** Above this clamped fraction a glyph would mostly show the texture's edge: not refracted. */
+    static final float MAX_OUTSIDE = .35f;
+
+    record Projection(RectF texture, float outside, String verdict) {
+        boolean ok() {
+            return "ok".equals(verdict);
+        }
+
+        /** Metadata only: the sampled box in texture pixels and the clamped share. */
+        String describe() {
+            return "sample=[" + Math.round(texture.left) + "," + Math.round(texture.top) + "]["
+                    + Math.round(texture.right) + "," + Math.round(texture.bottom) + "] out="
+                    + Math.round(outside * 100) + "% projection=" + verdict;
+        }
+    }
+
     /** Snell shift of a quarter-circle bevel of width 1 (shape only). */
     static double unitShift(double depth) {
         return unitShift(depth, IOR);

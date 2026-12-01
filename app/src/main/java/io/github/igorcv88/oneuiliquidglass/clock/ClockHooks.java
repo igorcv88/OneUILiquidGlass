@@ -58,7 +58,12 @@ public final class ClockHooks {
     /** Field worker: visible slots first, bounded droppable prewarm lane second. */
     private static final GeometryJobs.Worker FIELDS = new GeometryJobs.Worker("oulg-clock-path");
     /** Main thread only. Exact fields per glyph shape, shared by all slots and reused across minutes. */
-    private static final GeometryCache CACHE = new GeometryCache(8L << 20);
+    /**
+     * Round 14: 8 MB held about eleven tall fields once the raster went to 448 px (two ARGB rasters,
+     * ~0.7 MB each glyph), so the prewarmed figures evicted one another and the next minute's digit
+     * started flat. 24 MB keeps the eleven figures for a few sizes/weights; still bounded.
+     */
+    private static final GeometryCache CACHE = new GeometryCache(24L << 20);
     /** Shapes whose field is being computed (main thread only). */
     private static final Set<Contour> PENDING = new java.util.HashSet<>();
     /** Bounded re-records after a transient rejection, per slot (main thread only). */
@@ -308,6 +313,16 @@ public final class ClockHooks {
     }
 
     private static String lastPolicyLine;
+    private static java.lang.ref.WeakReference<View> lastDepthOwner = new java.lang.ref.WeakReference<>(null);
+
+    /** Solver answered without heights for this scene (any thread): unconfirmed, retried later. */
+    static void depthUnconfirmed(String token) {
+        DEPTH_POLICY.unconfirmed(token);
+        if (editorProcess || !installed || token == null) return;
+        MAIN.postDelayed(() -> {
+            if (token.equals(WallpaperScene.last())) depthScene(token, "unconfirmed");
+        }, 1000L);
+    }
 
     static boolean enabled(String flag) {
         return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(flag);
@@ -496,7 +511,7 @@ public final class ClockHooks {
                         if (!active || p.hasThrowable() || !(p.getResult() instanceof Path path)
                                 || !enabled(ProductFlags.CLOCK_DEPTH) || Looper.myLooper() != Looper.getMainLooper()) return;
                         Glyph glyph = GLYPHS.get((View) p.thisObject);
-                        if (glyph == null || glyph.depthLocal == null) return;
+                        if (glyph == null || glyph.depthLocal == null || !currentMask(glyph.depthMask)) return;
                         Path out = new Path(path);
                         if (out.op(glyph.depthLocal, Path.Op.DIFFERENCE)) p.setResult(out);
                     }
@@ -773,6 +788,13 @@ public final class ClockHooks {
                 GLYPHS.put(view, state);
                 view.addOnAttachStateChangeListener(DETACH);
                 event("CLOCK_OWNER_ATTACH", "family=" + owner.getClass().getSimpleName() + " slot=" + id);
+                if (!editorProcess && lastDepthOwner.get() != owner) {
+                    // A recreated owner/plugin: Depth attempts start over (round 14, no permanent give-up).
+                    lastDepthOwner = new java.lang.ref.WeakReference<>(owner);
+                    DEPTH_POLICY.ownerChanged();
+                    String scene = WallpaperScene.last();
+                    if (scene != null) MAIN.post(() -> depthScene(scene, "owner"));
+                }
             }
             if (editorProcess) {
                 // Editor: the canvas clock only, never the picker's thumbnails.
@@ -915,6 +937,10 @@ public final class ClockHooks {
         private Integer depthBegin(TextView view, Canvas canvas) throws ReflectiveOperationException {
             Glyph glyph = glyph(view);
             if (glyph == null) return null;
+            // Round 14: the subject outline is also subtracted from Samsung's blur path; it must
+            // never outlive the draw that decided it (AOD, another scene, another transform).
+            glyph.depthLocal = null;
+            glyph.depthMask = null;
             // AOD: the wallpaper (and its subject) is not what the AOD shows; nothing to occlude.
             if (ClockGate.AOD.equals(glyph.phase)) return null;
             android.view.Display display = view.getDisplay();
@@ -947,9 +973,15 @@ public final class ClockHooks {
             if (owner != null && !ownerOccludes(owner, mask)) return null;
             Path local = DepthMask.local(mask.path(), depthMatrix);
             if (local == null) return null;
-            glyph.depthLocal = local;
             int save = canvas.save();
-            canvas.clipOutPath(local);
+            try {
+                canvas.clipOutPath(local);
+            } catch (RuntimeException e) {
+                canvas.restoreToCount(save);
+                throw e;
+            }
+            glyph.depthLocal = local;
+            glyph.depthMask = mask.identity();
             return save;
         }
 
@@ -1096,14 +1128,41 @@ public final class ClockHooks {
             }
             Matrix transform = glyph.matrix;
             displayTransform(view, placed.rootLeft(), placed.rootTop(), transform);
+            // Projection contract (round 14): the texture, its surface and the glyph's transform must
+            // describe the same place. Mostly clamped or collapsed samples are not glass: the slot
+            // takes the discreet material, never one texture colour spread over the clock.
+            GlyphGlass.Projection projection = GlyphGlass.project(transform, sampledBox(glyph, view),
+                    placed.surfaceLeft(), placed.surfaceTop(), frame.width(), frame.height(),
+                    frame.bitmap().getWidth(), frame.bitmap().getHeight());
+            if (!projection.ok()) {
+                event("CLOCK_PROJECTION_REJECTED", glyph.slotTag() + " gen=" + frame.revision() + " route="
+                        + frame.route() + " frame=" + frame.width() + "x" + frame.height() + " tex="
+                        + frame.bitmap().getWidth() + "x" + frame.bitmap().getHeight() + " surfaceOrigin="
+                        + placed.surfaceLeft() + "," + placed.surfaceTop() + " root=" + placed.rootLeft() + ","
+                        + placed.rootTop() + " " + projection.describe() + " m=" + matrixHash(transform));
+                glyph.shader = null;
+                glyph.frame = null;
+                return discreet(draw, glyph, profile, "projection");
+            }
             glyph.dim = ScrimState.read(view);
             GlyphGlass.dim(glyph.shader, glyph.dim.color(), glyph.dim.alpha());
             if (GlyphGlass.position(glyph.shader, transform, placed.surfaceLeft(), placed.surfaceTop(),
                     glyph.matrixValues)) {
                 observe(view);
+                boolean flatField = "flat".equals(glyph.source);
                 route(frame.route().startsWith("capture") ? "D" : "A", frame.route(), true);
-                draw.log("CLOCK_GLASS_MATERIAL", "material=refraction gen=" + frame.revision() + " route=" + frame.route()
-                        + " surface=" + placed.surfaceLeft() + "," + placed.surfaceTop() + " bevel="
+                if (!flatField && !editorProcess) {
+                    long ms = WallpaperScene.wakeStage("refraction");
+                    if (ms >= 0) trace("CLOCK_WAKE_LATENCY", "stage=firstRefraction", "ms=" + ms + " " + glyph.slotTag()
+                            + " gen=" + frame.revision() + " proxy=draw");
+                }
+                // Flat = the field is pending: transmission only, no bevel, no displacement. Logged as
+                // such, never as refraction (round 14: 180 "refraction" events had ampPx=0).
+                draw.log("CLOCK_GLASS_MATERIAL", "material=" + (flatField ? "transmissionFlatPending" : "refraction")
+                        + " gen=" + frame.revision() + " route=" + frame.route()
+                        + " surfaceOrigin=" + placed.surfaceLeft() + "," + placed.surfaceTop() + " frame=" + frame.width()
+                        + "x" + frame.height() + " tex=" + frame.bitmap().getWidth() + "x" + frame.bitmap().getHeight()
+                        + " " + projection.describe() + " bevel="
                         + Math.round(glyph.geometry.bevel() * 10) / 10f + effective(glyph, profile) + " geometry=" + glyph.source
                         + " repositions=" + glyph.repositions + " dim=" + Math.round(glyph.dim.alpha() * 100) + "%");
                 return glyph.shader;
@@ -1308,6 +1367,37 @@ public final class ClockHooks {
                 + profile.amplitude() + (amp < profile.amplitude() - .05f ? "(foldCap)" : "");
     }
 
+    /** The mask a slot's subject cut was made from is still the one in force (scene included). */
+    static boolean currentMask(String identity) {
+        if (identity == null) return false;
+        DepthSource.Mask mask;
+        if (editorProcess) {
+            EditorBackdrop scene = editor;
+            mask = scene == null ? null : scene.mask();
+        } else {
+            mask = DepthSource.current();
+        }
+        return mask != null && identity.equals(mask.identity());
+    }
+
+    /** Glyph-local box the shader samples for: the field's box, else the outline's, else the view. */
+    static RectF sampledBox(Glyph glyph, View view) {
+        GlyphGlass.Geometry g = glyph.geometry;
+        if (g != null && g.halfStroke() > 0f && g.scale() > 0f) {
+            return new RectF(g.left() + 2f / g.scale(), g.top() + 2f / g.scale(),
+                    g.left() + (g.distance().getWidth() - 2f) / g.scale(), g.top() + (g.distance().getHeight() - 2f) / g.scale());
+        }
+        if (glyph.outlineBounds != null && !glyph.outlineBounds.isEmpty()) return new RectF(glyph.outlineBounds);
+        return new RectF(0, 0, Math.max(1, view.getWidth()), Math.max(1, view.getHeight()));
+    }
+
+    /** Short hash of a transform (identity of the projection in logs, not its values). */
+    static String matrixHash(Matrix m) {
+        float[] v = new float[9];
+        m.getValues(v);
+        return Integer.toHexString(java.util.Arrays.hashCode(v));
+    }
+
     static boolean moved(float[] recorded, float[] now) {
         for (int i = 0; i < 9; i++) if (Math.abs(recorded[i] - now[i]) > (i == 2 || i == 5 ? .25f : 1e-4f)) return true;
         return false;
@@ -1336,7 +1426,8 @@ public final class ClockHooks {
     }
 
     /** Text shapes already prewarmed (their contours are computed on the worker). Main thread. */
-    private static final java.util.Set<Shape> PREWARMED = new java.util.HashSet<>();
+    /** Prewarmed shape -> its contour (null while queued); main thread. */
+    private static final java.util.Map<Shape, Contour> PREWARMED = new java.util.HashMap<>();
 
     /**
      * Digit slots cycle through ten glyphs with the same paint: once one is drawn, the others (and
@@ -1348,8 +1439,14 @@ public final class ClockHooks {
         Paint copy = new Paint(paint);
         for (char c : "0123456789:".toCharArray()) {
             Shape next = key.withText(String.valueOf(c));
-            if (next.equals(key) || !PREWARMED.add(next)) continue;
+            if (next.equals(key)) continue;
+            // Prewarmed and still cached: nothing to do. Evicted since: prewarm again (round 14: the
+            // shape stayed marked done after its field left the cache, so it was never redone).
+            Contour done = PREWARMED.get(next);
+            if (done != null && CACHE.contains(done)) continue;
+            if (done == null && PREWARMED.containsKey(next)) continue; // queued, not finished
             if (PREWARMED.size() > 512) PREWARMED.clear();
+            PREWARMED.put(next, null);
             // Optional work on its own bounded lane: refusal never touches a visible slot's job.
             boolean queued = FIELDS.execute(false, () -> {
                 Path path = new Path();
@@ -1357,7 +1454,14 @@ public final class ClockHooks {
                 if (path.isEmpty()) return;
                 Contour contour = Contour.of(path);
                 GlyphGlass.Geometry geometry = rasterizeQuietly(path);
-                if (geometry != null) MAIN.post(() -> prewarmed(contour, geometry));
+                MAIN.post(() -> {
+                    if (geometry == null) {
+                        PREWARMED.remove(next);
+                        return;
+                    }
+                    PREWARMED.put(next, contour);
+                    prewarmed(contour, geometry);
+                });
             });
             if (!queued) PREWARMED.remove(next);
         }
@@ -1392,6 +1496,19 @@ public final class ClockHooks {
         }
     }
 
+    /** Contours some slot shows flat now (main thread writes, the field worker reads). */
+    private static final java.util.Set<Contour> WANTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Main thread: rebuilt from the slots after any field change (tens of slots at most). */
+    static void refreshWanted() {
+        java.util.Set<Contour> now = new java.util.HashSet<>();
+        GLYPHS.forEach((view, glyph) -> {
+            if ("flat".equals(glyph.source) && glyph.contour != null && view.isAttachedToWindow()) now.add(glyph.contour);
+        });
+        WANTED.retainAll(now);
+        WANTED.addAll(now);
+    }
+
     private static final GeometryJobs JOBS = new GeometryJobs(FIELDS, MAIN::post, GlyphGlass::rasterize,
             SystemClock::uptimeMillis, new GeometryJobs.Listener() {
                 @Override public void delivered(Contour key, GlyphGlass.Geometry geometry, long queuedAt, int attempt,
@@ -1409,7 +1526,7 @@ public final class ClockHooks {
                         if (key.equals(glyph.contour) && "flat".equals(glyph.source)) view.invalidate();
                     }), delay + 16);
                 }
-            });
+            }, WANTED::contains);
 
     /** Adopts a delivered field on every slot showing that contour, with per-slot telemetry. */
     private static void adoptExact(Contour key, GlyphGlass.Geometry geometry, long queuedAt, int attempt, String via) {
@@ -1546,6 +1663,8 @@ public final class ClockHooks {
         final String slot;
         Contour contour;
         RectF outlineBounds;
+        /** Identity of the mask {@link #depthLocal} was cut from. */
+        String depthMask;
         long flatSince;
         GlyphGlass.Geometry geometry;
         RuntimeShader shader;
@@ -1595,6 +1714,7 @@ public final class ClockHooks {
             geometry = next;
             source = from;
             flatSince = "flat".equals(from) ? SystemClock.uptimeMillis() : 0;
+            if (Looper.myLooper() == Looper.getMainLooper()) refreshWanted();
         }
 
         /** Owner and slot id only (no clock text). */

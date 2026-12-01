@@ -1,3 +1,35 @@
+# DZIF clock retest — fourteenth round (pipeline consistency after the round-14 physical log)
+
+Physical evidence (`90d2260`, APK `0.1.131-pr217+g90d2260277`, SHA-256 `30c7e2be…f0b23d`, 01/12/2026 19:40–19:46, Termux video collector): failed. Kept from round 13 and confirmed on device: the editor reads its configuration and draws glass (215 editor refraction events, 6 `CLOCK_EDITOR_CONFIG`); the Depth solver reaches the other scenes (`subjectAvoidance=off` on four scenes); the date loop is gone (343 events). Investigation stays open for the monochrome clock, the misplaced cut-out and the black awake screen: none was unambiguously reproduced in this collection, none is declared fixed.
+
+## Findings in the code (round 14)
+
+1. `surface=0,0` in `CLOCK_GLASS_MATERIAL` was the surface **origin** on the display (`Placed.surfaceLeft/Top`), 0,0 for a display-sized wallpaper, not a size. Renamed `surfaceOrigin=` and logged with `frame=` (surface size), `tex=` (texture size) and the sampled box.
+2. Flat geometry was logged `material=refraction` (180 events with `ampPx=0`). It is transmission with a pending field: now `material=transmissionFlatPending`.
+3. Geometry queue: the visible lane was FIFO and never dropped work. During drag/resize and minute changes, contours no longer shown were rastered before the shown ones (queues of 64–80, up to 2266 ms flat). Now the newest visible request runs first, and a visible job whose contour no slot shows flat any more is skipped (not a failure, no backoff).
+4. Geometry cache: 8 MB held about eleven tall fields after the raster went to 448 px, and a prewarmed shape stayed marked done after its field was evicted, so it was never prewarmed again and the next minute's digit started flat. Budget 24 MB; a shape is prewarmed again when its contour is no longer cached.
+5. Rotating collection on wake (correlated with the video: white, then outline, then glass at 02:15–02:18 of segment 2): each wake changes the scene; the sequence is native → route B `modulePathBlur` (rim only, reads as an outline) → route D after the settled capture (~1–1.5 s). Scene ids repeat per photo, but texture and mask existed only for the current scene, so every revisit recaptured and re-segmented (gen 10–15 for three scenes). `LockBackdropSource` and `DepthSource` now keep the last 3 textures / 4 masks keyed by the full identity (wallpaper ids, scene token, native state, surface/display size, engine, blur); a scene shown again gets its own texture and mask at once while a fresh capture runs. Never another photo's: the scene token is in the key. Cleared on a real wallpaper change, engine loss, blur change and switch-off. Log `CLOCK_BACKDROP_REUSED`, `CLOCK_DEPTH_MASK reused`.
+6. Depth cut-out on Samsung's blur path: `glyph.depthLocal` (subject outline also subtracted from `getPathForBlur`) was not cleared on every path of `depthBegin` (AOD returned early) and the blur hook did not check that the mask was still current. A cut from another scene, transform or phase could be subtracted. Now cleared at the start of every `depthBegin`, bound to its mask identity, and used only while that mask is in force. A failing `clipOutPath` restores the canvas.
+7. Depth confirmation: `heights=null` (scene `35f9364f`) was recorded as measured. Only solved heights confirm a scene now (`confirmed`/`unconfirmed` in `CLOCK_DEPTH_SOLVER`); an unconfirmed scene is asked again. Exhausted attempts re-arm after 15 s (at most 3 times) and start over on a new clock owner/plugin.
+
+## Projection contract
+
+Before a refracting draw, `GlyphGlass.project` maps the glyph's sampled box through the same transform and surface origin the shader uses, into texture pixels. A box under one texel, non-finite, or more than 35% outside the texture (CLAMP would spread the edge row/column over the glyph) is refused: the slot takes the discreet material and `CLOCK_PROJECTION_REJECTED` logs owner/slot, generation, route, frame/texture sizes, surface origin, root, the sampled box, the clamped share and a transform hash. This is a guard and a probe for the monochrome-clock report; whether it was the cause is not established.
+
+## Wake stages
+
+`CLOCK_WAKE_LATENCY` is now split: `firstGlassDrawMs` (any glass route, B included, proxy=draw) and `stage=firstRefraction` (first route A/D draw with an exact field). Neither is the presented frame.
+
+## Not addressed / blocked
+
+- Editor stretch path (P0-E): still not traced; no decompiled Dressroom. `tools/clock-diag/extract_editor_apks_termux.sh` copies the Dressroom and AOD APKs locally (su, no ADB) for private analysis.
+- AOD continuity, collapse/expand (P0-F), Apple font (P0-H), optical ablations (P0-G), landscape depth (P2): unchanged this round. The optical defaults of round 13 were not isolated on device (the R14 profile had blur 5 px set by the user).
+- Host Robolectric tests could not run in the development session (Maven Central 429); CI is the reference.
+
+## Collection
+
+`tools/clock-diag/collect_r15_video_termux.sh`: the owner's R14 video collector, with the Termux timeline's uptime read through `su` (empty in R14). Expected new lines: `CLOCK_BACKDROP_REUSED` and `CLOCK_DEPTH_MASK reused` on the second lap of a collection, `material=transmissionFlatPending` instead of flat "refraction", `CLOCK_PROJECTION_REJECTED` if a projection error occurs, `CLOCK_DEPTH_SOLVER … confirmed|unconfirmed`, `CLOCK_WAKE_LATENCY stage=firstRefraction`.
+
 # DZIF clock retest — thirteenth round (fixes after the round-13 physical log)
 
 Physical evidence (`eda724b`, APK `0.1.131-pr217+geda724bf6a`, 01/12/2026 18:37–18:44, Termux collector v3): failed. This round follows the consolidated handoff (owner's private package); host tests are not physical validation.

@@ -71,6 +71,7 @@ final class DepthSource {
 
     /** Main thread: a wallpaper change re-checks at once and forgets a failure. */
     static void wallpaperChanged() {
+        forgetRecent();
         checkedAt = 0;
         failedIdentity = null;
         failures = 0;
@@ -117,6 +118,31 @@ final class DepthSource {
 
     private static volatile String lastFailure = "none";
 
+    static final int RECENT_MASKS = 4;
+    private static final java.util.LinkedHashMap<String, Mask> RECENT = new java.util.LinkedHashMap<>(8, .75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Mask> eldest) {
+            return size() > RECENT_MASKS;
+        }
+    };
+
+    static Mask recent(String identity) {
+        synchronized (RECENT) {
+            return RECENT.get(identity);
+        }
+    }
+
+    static void remember(Mask mask) {
+        synchronized (RECENT) {
+            RECENT.put(mask.identity(), mask);
+        }
+    }
+
+    static void forgetRecent() {
+        synchronized (RECENT) {
+            RECENT.clear();
+        }
+    }
+
     /**
      * Mask state of one scene for the policy log: ready (published for this scene), failed (the
      * producer's last reason: noSubject, error) or pending. Depth on never means stretch in any of
@@ -146,6 +172,20 @@ final class DepthSource {
         String identity = identity(wallpaper, scene, width, height, rotation);
         Mask mask = current;
         if (mask != null && mask.identity().equals(identity)) return;
+        // Round 14: the scene shown again (rotating collection, next lap): its own mask, at once.
+        // Same identity = same wallpaper ids, scene token, display size and rotation.
+        Mask kept = recent(identity);
+        if (kept != null) {
+            MAIN.post(() -> {
+                if (current != null && current.identity().equals(identity)) return;
+                current = kept;
+                ClockHooks.event("CLOCK_DEPTH_MASK", "reused scene#" + Integer.toHexString(kept.scene().hashCode()));
+                clearSolverCache();
+                ClockHooks.invalidateGlyphs();
+                ClockHooks.depthScene(kept.scene(), "maskReused");
+            });
+            return;
+        }
         if (mask != null) MAIN.post(() -> {
             // Another wallpaper/scene/display: the old mask never applies to it.
             if (current != null && !current.identity().equals(identity)) {
@@ -189,6 +229,7 @@ final class DepthSource {
             failedIdentity = null;
             failures = 0;
             current = next;
+            remember(next);
             clearSolverCache();
             ClockHooks.invalidateGlyphs();
             // Mask committed: the scene's layout is checked again (no new save, owner or toggle).

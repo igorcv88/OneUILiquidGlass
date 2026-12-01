@@ -30,8 +30,14 @@ final class DepthPolicy {
     static final int MAX_ATTEMPTS = 2;
     private static final int MAX_SCENES = 64;
 
+    /** After the bounded attempts, one more is allowed after this long (manager/owner may be ready). */
+    static final long REARM_MS = 15_000L;
+
     private final Map<String, String> measured = lru();
     private final Map<String, Integer> attempts = lru();
+    private final Map<String, Long> exhaustedAt = lru();
+    private final Map<String, Integer> rearms = lru();
+    static final int MAX_REARMS = 3;
 
     private static <V> Map<String, V> lru() {
         return new LinkedHashMap<>(16, .75f, true) {
@@ -55,6 +61,8 @@ final class DepthPolicy {
         if (token == null) return;
         measured.put(token, mode);
         attempts.remove(token + "|" + mode);
+        exhaustedAt.remove(token + "|" + mode);
+        rearms.remove(token + "|" + mode);
     }
 
     /** Layout the scene was last measured with by this process, or null. */
@@ -78,10 +86,49 @@ final class DepthPolicy {
         String had = measured.get(token);
         if (want.equals(had)) return false;
         if (!depth && had == null && !depthUsed) return false;
-        String key = token + "|" + want;
+        return attempt(token + "|" + want, now());
+    }
+
+    private boolean attempt(String key, long now) {
         Integer n = attempts.get(key);
         int next = n == null ? 1 : n + 1;
+        if (next > MAX_ATTEMPTS) {
+            // Exhausted: never for good. One attempt again once REARM_MS has passed.
+            Long since = exhaustedAt.get(key);
+            if (since == null) {
+                exhaustedAt.put(key, now);
+                return false;
+            }
+            if (now - since < REARM_MS) return false;
+            int r = rearms.getOrDefault(key, 0);
+            if (r >= MAX_REARMS) return false; // until a new owner/plugin or a solved answer
+            rearms.put(key, r + 1);
+            exhaustedAt.remove(key);
+            next = MAX_ATTEMPTS;
+        }
         attempts.put(key, next);
-        return next <= MAX_ATTEMPTS;
+        return true;
+    }
+
+    /** The solver answered without heights: the scene stays unconfirmed (asked again later). */
+    synchronized void unconfirmed(String token) {
+        if (token != null) measured.remove(token);
+    }
+
+    /** A new clock owner or plugin: every scene's attempts start over (layouts stay known). */
+    synchronized void ownerChanged() {
+        attempts.clear();
+        exhaustedAt.clear();
+        rearms.clear();
+    }
+
+    private java.util.function.LongSupplier clock = System::currentTimeMillis;
+
+    void clock(java.util.function.LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    private long now() {
+        return clock.getAsLong();
     }
 }

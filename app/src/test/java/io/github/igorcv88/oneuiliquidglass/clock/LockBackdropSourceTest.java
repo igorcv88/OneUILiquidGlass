@@ -305,8 +305,71 @@ public class LockBackdropSourceTest {
         assertEquals(-1440, a.surfaceLeft());
     }
 
+    /**
+     * Round 14: a rotating collection shows the same scene again on the next lap. Its own earlier
+     * texture is served at once; another scene's is never served, and a real wallpaper change or a
+     * blur change drops them.
+     */
+    @Test public void aSceneShownAgainGetsItsOwnTextureNeverAnotherScenes() {
+        FakeEngine engine = new FakeEngine();
+        ArrayDeque<Runnable> queue = new ArrayDeque<>();
+        Events events = new Events();
+        LockBackdropSource source = new LockBackdropSource(queue::add, DIRECT, null, events);
+        source.attach(engine);
+        source.setEnabled(true);
+        engine.wallpaper = "6:12:3:sA";
+        assertNull(source.current());
+        while (!queue.isEmpty()) queue.poll().run();
+        LockBackdropSource.Frame a = source.current();
+        assertNotNull(a);
+        // Scene B: its capture is still running; A's texture is never served for it.
+        engine.wallpaper = "6:12:3:sB";
+        assertNull("no texture of the previous photo", source.current());
+        while (!queue.isEmpty()) queue.poll().run();
+        LockBackdropSource.Frame b = source.current();
+        assertNotNull(b);
+        assertNotSame(a, b);
+        // Back to A: served at once (same identity), while a fresh capture runs.
+        engine.wallpaper = "6:12:3:sA";
+        assertSame("A's own texture", a, source.current());
+        assertEquals(1, events.reused);
+        while (!queue.isEmpty()) queue.poll().run();
+        // A new scene C never takes A or B.
+        engine.wallpaper = "6:12:3:sC";
+        assertNull(source.current());
+        while (!queue.isEmpty()) queue.poll().run();
+        // Blur change: kept textures no longer match the processing.
+        source.setBlur(9f);
+        engine.wallpaper = "6:12:3:sA";
+        assertNull("blur changed: nothing kept", source.current());
+        while (!queue.isEmpty()) queue.poll().run();
+        engine.wallpaper = "6:12:3:sB";
+        assertNull(source.current());
+        while (!queue.isEmpty()) queue.poll().run();
+        // A real wallpaper change (new collection or crop): every kept texture goes.
+        source.wallpaperChanged();
+        engine.wallpaper = "6:12:3:sA";
+        assertNull("wallpaper changed: nothing kept", source.current());
+        assertTrue(source.recentScenes() <= LockBackdropSource.RECENT_SCENES);
+    }
+
+    @Test public void keptTexturesAreBounded() {
+        FakeEngine engine = new FakeEngine();
+        LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new Events());
+        source.attach(engine);
+        source.setEnabled(true);
+        for (String s : new String[] {"a", "b", "c", "d", "e"}) {
+            engine.wallpaper = "6:12:3:s" + s;
+            assertNotNull(source.current());
+        }
+        assertEquals(LockBackdropSource.RECENT_SCENES, source.recentScenes());
+        source.setEnabled(false);
+        assertEquals(0, source.recentScenes());
+    }
+
     static final class Events implements LockBackdropSource.Listener {
-        int ready;
+        int ready, reused;
+        @Override public void backdropReused(LockBackdropSource.Frame frame) { reused++; }
         final List<String> reasons = new ArrayList<>();
         @Override public void backdropChanged(LockBackdropSource.Frame frame) { ready++; }
         @Override public void backdropRejected(String stage, String reason, long revision, String route) {

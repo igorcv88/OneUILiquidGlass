@@ -64,12 +64,17 @@ final class StretchExclusion {
                     } catch (ReflectiveOperationException | RuntimeException ignored) {
                         // Heights unreadable: logged as such.
                     }
-                    if (!p.hasThrowable() && out != null)
+                    // Round 14: a call is not a result. Only heights that were actually solved confirm the
+                    // scene's layout (35f9364f logged heights=null and was taken as measured).
+                    boolean confirmed = !p.hasThrowable() && out != null && h != null && !h.isEmpty();
+                    if (confirmed)
                         ClockHooks.DEPTH_POLICY.solved(DepthPolicy.token(p.args[0]), (String) p.getObjectExtra("mode"));
+                    else ClockHooks.depthUnconfirmed(DepthPolicy.token(p.args[0]));
                     ClockHooks.trace("CLOCK_DEPTH_SOLVER", "layout=" + p.getObjectExtra("mode"),
                             ("depth".equals(p.getObjectExtra("mode")) ? "subjectAvoidance=off" : "subjectAvoidance=samsung")
                                     + " scene#" + Integer.toHexString(String.valueOf(p.args[0]).hashCode())
-                                    + " heights=" + h + (p.hasThrowable() ? " threw" : ""));
+                                    + " heights=" + h + (p.hasThrowable() ? " threw" : "")
+                                    + (confirmed ? " confirmed" : " unconfirmed"));
                 }
             });
             Class<?> manager = ClockContract.owned(aod, "aod.ys3");

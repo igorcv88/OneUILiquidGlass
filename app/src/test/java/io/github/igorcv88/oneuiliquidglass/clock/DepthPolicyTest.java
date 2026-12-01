@@ -72,6 +72,40 @@ public class DepthPolicyTest {
         assertTrue("Depth on: always", p.needsMeasure(scene("B"), true, false));
     }
 
+    /** Round 14: 35f9364f logged heights=null and was taken as measured. */
+    @Test public void answerWithoutHeightsLeavesTheSceneUnconfirmed() {
+        DepthPolicy p = new DepthPolicy();
+        String s = scene("35f9364f");
+        p.solved(s, DepthPolicy.DEPTH);
+        p.unconfirmed(s);
+        assertNull(p.measured(s));
+        assertTrue("asked again", p.needsMeasure(s, true));
+    }
+
+    @Test public void exhaustedAttemptsRearmAfterAPauseBoundedAndOnANewOwner() {
+        DepthPolicy p = new DepthPolicy();
+        long[] now = {0};
+        p.clock(() -> now[0]);
+        String s = scene("C");
+        assertTrue(p.needsMeasure(s, true));
+        assertTrue(p.needsMeasure(s, true));
+        assertFalse("bounded", p.needsMeasure(s, true));
+        now[0] += DepthPolicy.REARM_MS - 1;
+        assertFalse(p.needsMeasure(s, true));
+        int rearmed = 0;
+        for (int i = 0; i < 10; i++) {
+            now[0] += DepthPolicy.REARM_MS;
+            if (p.needsMeasure(s, true)) rearmed++;
+            p.needsMeasure(s, true); // the exhausted call that starts the next pause
+        }
+        assertEquals("never a loop: a few re-arms, then wait for an owner or an answer",
+                DepthPolicy.MAX_REARMS, rearmed);
+        p.ownerChanged();
+        assertTrue("recreated owner: attempts start over", p.needsMeasure(s, true));
+        p.solved(s, DepthPolicy.DEPTH);
+        assertFalse(p.needsMeasure(s, true));
+    }
+
     @Test public void wakeEpochTokensAreLeftToTheToggle() {
         DepthPolicy p = new DepthPolicy();
         assertFalse(p.needsMeasure("w34", true));
