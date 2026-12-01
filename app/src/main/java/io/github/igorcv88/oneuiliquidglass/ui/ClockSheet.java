@@ -9,8 +9,8 @@ import io.github.igorcv88.oneuiliquidglass.ui.kit.*;
 
 /**
  * Clock: every lock-screen clock control in one place. Style (Samsung or Apple-style figures; the
- * native Samsung stretch editor keeps manual expansion), the depth effect (feasibility only, not
- * available yet), Liquid Glass with its three levels, and the diagnostics under Advanced.
+ * native Samsung stretch editor keeps manual expansion), the depth effect (the wallpaper subject
+ * occludes the figures), Liquid Glass with its three levels, and the diagnostics under Advanced.
  */
 final class ClockSheet extends Sheet {
     private final Host host;
@@ -37,9 +37,15 @@ final class ClockSheet extends Sheet {
         styleNote.setPadding(t.dp(4), t.dp(10), t.dp(4), 0);
         style.addView(styleNote);
         style.addView(Ui.divider(activity, t, 0));
+        Toggle depthToggle = new Toggle(activity, t);
+        depthToggle.set("1".equals(st.shown(ProductFlags.CLOCK_DEPTH)), true);
+        depthToggle.listener((x, on) -> {
+            m.flag(ProductFlags.CLOCK_DEPTH, on);
+            host.feedback(activity.getString(on ? R.string.clock_depth_on : R.string.clock_depth_off));
+        });
         LinearLayout depth = Ui.listRow(activity, t, Icon.LAYERS, activity.getString(R.string.clock_depth),
-                activity.getString(R.string.clock_depth_unavailable), null);
-        Ui.enable(depth, false);
+                activity.getString(R.string.clock_depth_desc), depthToggle);
+        depth.setOnClickListener(v -> depthToggle.toggleByUser());
         style.addView(depth);
         body().addView(style, Ui.match());
 

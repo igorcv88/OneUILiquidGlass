@@ -551,7 +551,9 @@
     <string name="clock_style_apple_on">Apple-style clock on</string>
     <string name="clock_style_samsung_on">Samsung clock restored</string>
     <string name="clock_depth">Depth effect</string>
-    <string name="clock_depth_unavailable">Not available yet: feasibility audit in progress</string>
+    <string name="clock_depth_desc">The wallpaper subject passes in front of the figures. Uses Samsung\'s own subject region; the time stays readable</string>
+    <string name="clock_depth_on">Depth effect on</string>
+    <string name="clock_depth_off">Depth effect off: native Samsung layout</string>
     <string name="clock_glass">Liquid Glass</string>
     <string name="clock_glass_on">Clock glass on</string>
     <string name="clock_glass_off">Clock glass off</string>

@@ -169,6 +169,7 @@ public class ControlMatrixTest {
                 case ProductFlags.CLOCK_ADAPTIVE -> "CLOCK_ADAPTIVE";
                 case ProductFlags.CLOCK_GEOMETRY -> "CLOCK_GEOMETRY";
                 case ProductFlags.CLOCK_FILL -> "CLOCK_FILL";
+                case ProductFlags.CLOCK_DEPTH -> "CLOCK_DEPTH";
                 default -> null;
             };
             if (clockFlag != null) {

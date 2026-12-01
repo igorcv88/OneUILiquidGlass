@@ -39,7 +39,7 @@ public class ClockContractTest {
 
     @Test public void settingsAreIndependentlyOptInAndRespectLockscreenEnergyPause() {
         for (String flag : List.of(ProductFlags.CLOCK_GLASS, ProductFlags.CLOCK_ADAPTIVE,
-                ProductFlags.CLOCK_FILL, ProductFlags.CLOCK_GEOMETRY)) {
+                ProductFlags.CLOCK_FILL, ProductFlags.CLOCK_GEOMETRY, ProductFlags.CLOCK_DEPTH)) {
             assertTrue(ProductFlags.known(flag));
             assertFalse(ProductFlags.defaultEnabled(flag));
             assertTrue(EnergyGovernor.suspended(EnergyPolicy.BIT_KEYGUARD, flag));

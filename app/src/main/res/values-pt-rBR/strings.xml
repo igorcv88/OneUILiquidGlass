@@ -551,7 +551,9 @@
     <string name="clock_style_apple_on">Relógio estilo Apple ligado</string>
     <string name="clock_style_samsung_on">Relógio Samsung restaurado</string>
     <string name="clock_depth">Efeito de profundidade</string>
-    <string name="clock_depth_unavailable">Ainda não disponível: auditoria de viabilidade em andamento</string>
+    <string name="clock_depth_desc">O sujeito do papel de parede passa à frente dos números. Usa a região de sujeito da própria Samsung; o horário continua legível</string>
+    <string name="clock_depth_on">Efeito de profundidade ativado</string>
+    <string name="clock_depth_off">Efeito de profundidade desativado: layout nativo da Samsung</string>
     <string name="clock_glass">Liquid Glass</string>
     <string name="clock_glass_on">Vidro do relógio ligado</string>
     <string name="clock_glass_off">Vidro do relógio desligado</string>

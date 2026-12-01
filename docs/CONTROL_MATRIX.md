@@ -255,6 +255,7 @@ Guardados em `glass` SharedPreferences, entregues ao SystemUI pelo `ConfigProvid
 | `surface.clock.adaptive.enabled` | clock/AdaptiveClock | fonte nativa na próxima criação do relógio | inativo (opt-in) | ativo | ativo |
 | `surface.clock.geometry.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
 | `surface.clock.fill.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
+| `surface.clock.depth.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
 
 ## Funções sem propriedade
 

@@ -1,4 +1,37 @@
-# DZIF clock retest — sixth round
+# DZIF clock retest — seventh round
+
+Sixth-round evidence (`OULG_Clock_Motion.log`): glass works on a still clock, with Samsung and adaptive fonts. 31 requested/admitted, 25 shader/commit, 6 `ownerOrVisibility`, 6 `distancePending`, no wallpaper/zoom/transform rejections.
+
+**Motion (cause and fix).**
+- `ownerOrVisibility` included `alpha != 1` on the slot and every ancestor. Gestures, notifications and the bottom shortcuts animate that alpha. A draw during the animation was rejected, so the slot was re-recorded with the native solid material and stayed that way until the next text change.
+- Alpha no longer gates anything. The RenderNode multiplies the recorded glass by the same alpha as the native paint, so there is no double transparency and no forced opacity.
+- The remaining causes log their own reason: `detached`, `visibility`, `noDisplay`, `displayId`, `displayState`, `family`, `doze`, `dozeAmount`, `mediaExpanded`, `category`, `noOwner`, `limit`, `slot`, `keyguard`. Transient reasons get up to six re-records with increasing delay.
+- The shader's screen position is recorded with the display list. A slot moved by an ancestor's animated translation or scale, which does not call `onDraw`, kept the old mapping. A pre-draw listener on each glass window now compares each slot's display transform with the recorded one and re-records only the slots that moved: more than 0.25 px of translation, or any scale or rotation change. The wallpaper is not touched. Limit: an animation that runs only on the RenderThread (`RenderNodeAnimator`) bypasses pre-draw. It keeps the last mapping until its end.
+- Zoom: admission still rejects glass while the wallpaper engine is zooming and visible. This round's log showed no such rejection; it stays a guard.
+
+**Geometry interruptions.**
+- `requestGeometry` used to clear the optics first, so every minute change drew the native material for the worker's ~100 ms.
+- Fields are now cached per shape in an LRU of 8 MB, shared by all slots.
+- After the first digit of a paint set, the other nine digits and the colon are computed in the background, so a minute change is a cache hit.
+- A shape not yet computed draws flat glass: a 1×1 field deeper than any bevel, so no displacement and no rim. Another glyph's field is never reused.
+- The swap is atomic, with the shader rebuilt on the next draw. Stroked slots, whose outline comes from the OEM, cannot be prewarmed. They use the cache and flat glass.
+- `CLOCK_GLASS_MATERIAL` now logs `geometry=exact|cached|flat` and `repositions=`.
+
+**Rim striations (cause and fix).**
+- The field was a 3-4 chamfer, binarized at alpha 128. Chamfer isolines are octagons, so the normal snaps to eight directions, and `pow` amplified the steps.
+- It is replaced by an anti-aliased Euclidean transform: signed, with edge seeds placed inside the pixel by coverage and gradient (Gustavson-Strand model), and nearest-seed ties resolved over the 3×3 neighbourhood.
+- Refraction normals come from the field smoothed with σ 0.8 px. Lighting has its own low-pass normal (σ 2.2 px) in the thickness texture's G/B. The local half-stroke is smoothed with an inside-only mask.
+- Lighting response: smoothstep, no `pow` cusp. Ambient adaptation uses a fixed four-tap footprint, independent of the normal.
+- Measured: normal error on an analytic circle was 27.1° (chamfer), now 3.0° (refraction) and 0.7° (lighting). Rim roughness on a lit ring over a uniform backdrop (mean absolute second difference along the contour) was 3.68 levels, now 0.35, for the same rim swing (83 vs 86 levels).
+- Boards: `renders/round7/cmp-*.png` (before `b27de6c` / after, same inputs): lighting only on uniform grey (2× zoom), refraction only on detail, full material on light, dark and complex backgrounds. `motion-translate-expand.png` shows 0, 0.5 px and 7.3 px translation and a 1.15 expansion.
+
+**Clock profile.** Backdrop blur σ 7 → 4.5 surface px, so the blur is discreet. Refraction gain and bevel are unchanged. There is no tint. Refraction, blur and lighting controls are unchanged.
+
+**Depth effect (implemented).** See `depth-feasibility.md`, section "Implementation".
+
+Physical validation: three steps, as in the handoff `VALIDATION.md`, plus the depth toggle on a portrait wallpaper.
+
+# Sixth round
 
 Fifth-round evidence (`3baf9b7`): 30 glass draws were admitted and reached the body path. All were rejected `rootSize`: window 1440x3120, wallpaper surface 1442x3120 (texture 721x1560, identity matched, engine `which=7 visible=false alive=true`).
 

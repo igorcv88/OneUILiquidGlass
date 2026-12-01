@@ -46,6 +46,7 @@ public final class ClockHooks {
     private static final AtomicLong TRACE_IDS = new AtomicLong();
     private static final String TRANSACTION = "oulg.clock.draw";
     private static final String SCOPE = "oulg.clock.widgetScope";
+    private static final String DEPTH = "oulg.clock.depth";
     private static final Set<String> TIME_IDS = Set.of("common_hour", "common_minute", "common_colon",
             "common_sec_colon", "common_second", "common_hourMin", "common_hourMinSec", "common_hour10th",
             "common_hour1st", "common_minute10th", "common_minute1st", "common_stretch_hour10th",
@@ -116,6 +117,7 @@ public final class ClockHooks {
             event("CLOCK_LOADER_UNAVAILABLE", e.getClass().getSimpleName());
             return;
         }
+        DepthSource.installSolverHook();
         try {
             backdrop = new ClockBackdrop(systemUi);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -194,8 +196,14 @@ public final class ClockHooks {
             return;
         }
         boolean clearGlass = !enabled(ProductFlags.CLOCK_GLASS);
+        boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
         GLYPHS.forEach((view, state) -> {
             if (clearGlass) state.clearOptics();
+            if (clearDepth) {
+                // Native again: no clip, no blur-path subtraction, no movement tracking.
+                state.depthTracked = false;
+                state.depthLocal = null;
+            }
             view.invalidate();
         });
         SEEN.keySet().forEach(View::invalidate);
@@ -284,6 +292,36 @@ public final class ClockHooks {
                     @Override protected void afterHookedMethod(MethodHookParam p) {
                         if (p.getObjectExtra(SCOPE) == null) return;
                         router.exitWidget((GlyphFill.Scope) p.getObjectExtra(SCOPE + ".previous"));
+                    }
+                }));
+                hooks.add(XposedBridge.hookMethod(glyphDraw, new XC_MethodHook() {
+                    // Depth: the subject clips the whole slot transaction (shadow pass, body pass,
+                    // fill, glass refraction and rim, outline), so nothing of the glyph stays on it.
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        if (!active || Looper.myLooper() != Looper.getMainLooper()
+                                || !enabled(ProductFlags.CLOCK_DEPTH)) return;
+                        try {
+                            Integer save = depthBegin((TextView) p.thisObject, (Canvas) p.args[0]);
+                            if (save != null) p.setObjectExtra(DEPTH, save);
+                        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                            event("CLOCK_DEPTH_FALLBACK_NATIVE", "reason=" + e.getClass().getSimpleName());
+                        }
+                    }
+
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.getObjectExtra(DEPTH) instanceof Integer save) ((Canvas) p.args[0]).restoreToCount(save);
+                    }
+                }));
+                hooks.add(XposedBridge.hookMethod(noPaddingPath, new XC_MethodHook() {
+                    // Samsung's glyph blur host clips its SemBlur to this path: subtract the subject
+                    // so no blur residue remains on it. A new Path; the native one is not mutated.
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (!active || p.hasThrowable() || !(p.getResult() instanceof Path path)
+                                || !enabled(ProductFlags.CLOCK_DEPTH) || Looper.myLooper() != Looper.getMainLooper()) return;
+                        Glyph glyph = GLYPHS.get((View) p.thisObject);
+                        if (glyph == null || glyph.depthLocal == null) return;
+                        Path out = new Path(path);
+                        if (out.op(glyph.depthLocal, Path.Op.DIFFERENCE)) p.setResult(out);
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(plainDraw, new XC_MethodHook() {
@@ -500,6 +538,47 @@ public final class ClockHooks {
             return state;
         }
 
+        private final Matrix depthMatrix = new Matrix();
+        private final int[] depthRoot = new int[2];
+        private final android.graphics.Point depthDisplay = new android.graphics.Point();
+
+        /**
+         * Clip out the wallpaper subject for this slot. The subject is in display pixels; it is mapped
+         * into the slot through the slot's own view-to-display transform (ancestors' animated
+         * translation and scale, window position), the transform the glass backdrop uses. Returns the
+         * canvas save count, or null when the slot is drawn natively.
+         */
+        private Integer depthBegin(TextView view, Canvas canvas) throws ReflectiveOperationException {
+            Glyph glyph = glyph(view);
+            if (glyph == null) return null;
+            android.view.Display display = view.getDisplay();
+            display.getRealSize(depthDisplay);
+            DepthSource.refresh(view.getContext(), depthDisplay.x, depthDisplay.y, display.getRotation());
+            DepthSource.Mask mask = DepthSource.current();
+            glyph.depthLocal = null;
+            if (mask == null || mask.width() != depthDisplay.x || mask.height() != depthDisplay.y) return null;
+            view.getRootView().getLocationOnScreen(depthRoot);
+            depthMatrix.reset();
+            view.transformMatrixToGlobal(depthMatrix);
+            depthMatrix.postTranslate(depthRoot[0], depthRoot[1]);
+            depthMatrix.getValues(glyph.viewValues);
+            glyph.depthTracked = true;
+            observe(view);
+            android.graphics.Rect box = DepthMask.displayBox(depthMatrix, view.getWidth(), view.getHeight());
+            if (!android.graphics.Rect.intersects(box, mask.bounds())) return null;
+            float hidden = DepthMask.hiddenFraction(mask.subject(), box);
+            if (hidden > DepthMask.MAX_HIDDEN) {
+                event("CLOCK_DEPTH_LEGIBILITY", "slot hidden=" + Math.round(hidden * 100) + "% drawnWhole");
+                return null;
+            }
+            Path local = DepthMask.local(mask.path(), depthMatrix);
+            if (local == null) return null;
+            glyph.depthLocal = local;
+            int save = canvas.save();
+            canvas.clipOutPath(local);
+            return save;
+        }
+
         /**
          * Glyph-local to display pixels: window transform (every ancestor's translation, scale and
          * rotation, including the ones gesture and notification animations set) plus the window's
@@ -531,12 +610,23 @@ public final class ClockHooks {
             try {
                 for (Map.Entry<View, Glyph> entry : GLYPHS.entrySet()) {
                     Glyph glyph = entry.getValue();
-                    if (glyph.shader == null || !(entry.getKey() instanceof TextView view)
+                    if ((glyph.shader == null && !glyph.depthTracked) || !(entry.getKey() instanceof TextView view)
                             || !view.isAttachedToWindow()) continue;
                     view.getRootView().getLocationOnScreen(probeRoot);
-                    displayTransform(view, probeRoot[0], probeRoot[1], probe);
-                    probe.getValues(probeValues);
-                    if (moved(glyph.matrixValues, probeValues)) {
+                    boolean moved = false;
+                    if (glyph.shader != null) {
+                        displayTransform(view, probeRoot[0], probeRoot[1], probe);
+                        probe.getValues(probeValues);
+                        moved = moved(glyph.matrixValues, probeValues);
+                    }
+                    if (!moved && glyph.depthTracked) {
+                        probe.reset();
+                        view.transformMatrixToGlobal(probe);
+                        probe.postTranslate(probeRoot[0], probeRoot[1]);
+                        probe.getValues(probeValues);
+                        moved = moved(glyph.viewValues, probeValues);
+                    }
+                    if (moved) {
                         glyph.repositions++;
                         view.invalidate();
                     }
@@ -840,6 +930,10 @@ public final class ClockHooks {
         /** exact | cached | flat: where the current field came from (log only). */
         String source = "none";
         int repositions;
+        /** Depth: view-to-display values at the last clip, and the subject in view coordinates. */
+        final float[] viewValues = new float[9];
+        boolean depthTracked;
+        Path depthLocal;
 
         Glyph(KeyguardManager lock, View owner, String slot) {
             this.lock = lock;

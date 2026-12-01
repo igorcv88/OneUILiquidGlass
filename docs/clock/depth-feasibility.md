@@ -1,6 +1,6 @@
 # Native Clock Depth Effect — feasibility audit (DZIF)
 
-Status: audit only. No depth code ships in this round; the Clock page shows the option as unavailable. Liquid Glass stays the priority.
+Status: implemented in the seventh round (see "Implementation" at the end); the audit below is kept as written.
 
 Goal: the native clock may overlap the wallpaper subject, and only the clock pixels that should sit behind the subject are hidden. Three behaviours are preserved: Samsung's own adaptation (stretch_ui avoidance), adaptation with partial overlap, and manual expansion.
 
@@ -37,3 +37,23 @@ Not confirmed here: the Region's granularity on device (rectangle runs per row o
 1. Log the native Region once per sceneId (bounds, rect count, display size) to measure granularity. Bounded, no pixels.
 2. Implement the `DepthMask` cache keyed by sceneId and display size, plus the clipOut composition with host tests on synthetic regions: the clip affects fill, glass, shadow and outline together, and fallback is native.
 3. Wire the blur-host subtraction and the three behaviour modes on the Clock page.
+
+## Implementation (seventh round)
+
+Flag `surface.clock.depth.enabled` (opt-in, keyguard energy bit). Toggle on the Clock page. It works with Samsung fonts and with the adaptive font, with or without Liquid Glass.
+
+- **Segmentation** (`DepthSource`). A worker calls `semGetWallpaperSceneId(FLAG_LOCK, user)`, then `semGetWallpaperBackgroundRegion(which, user, sceneId, rotation)`. `which` is tried as `FLAG_LOCK`, then `FLAG_LOCK|FLAG_DISPLAY_PHONE`. The work runs once per identity (scene, display size, rotation), checked at most once per second from a draw, and is reused until that identity changes. A region whose bounds are not the display is rejected (`regionSize`), as are a missing region (`noRegion`) and an empty subject (`noSubject`). Rejection means native drawing. The log holds geometry only: scene hash, rectangle count, subject bounds, and whether ObjectCapture is present. ObjectCapture is only probed, because the deepsky SDK runs in the Dressroom process and this build has no IPC producer.
+- **Solver** (`DepthMask.relax`, hook on the same framework method, SystemUI callers only, module's own query excluded). The top 30 % of the subject becomes background, so the stretch solver can grow the figures over the top of the subject, and the rest of the subject remains an obstacle. That bounds the overlap. Region bounds stay the display, so the AOD's cache size check passes. The AOD caches regions per scene, so a toggle reaches the solver at the next scene measurement (wallpaper change or SystemUI restart). Off: the native bundle is returned untouched.
+- **Occlusion**:
+  - `clipOutPath(subject)` wraps `ClockNonePaddingTextView.onDraw`, the whole slot transaction. Shadow pass, body pass, fill, glass refraction and rim, and the outline are clipped together.
+  - The subject (display px) is mapped into the slot with the slot's view-to-display transform: `transformMatrixToGlobal`, then the window position. That is the transform the glass backdrop uses.
+  - The pre-draw listener re-records a depth slot when that transform moves, so the clip follows translations, scales and expansion.
+- **Blur**: `getPathForBlur()` returns a new path minus the subject, so Samsung's SemBlur host leaves no blur on it. The native path object is not mutated. Samsung decides when to re-apply its blur, so a mask that arrives after the blur was built takes effect at Samsung's next blur pass.
+- **Legibility**: a slot whose box would be more than 55 % hidden is drawn whole and logged `CLOCK_DEPTH_LEGIBILITY`.
+- **Off**: there is no clip, no path change and no solver change. Tracking state is cleared on the next invalidation.
+
+Not done:
+- Wallpaper zoom during unlock is not applied to the mask. Glass is also rejected while zooming.
+- The Region's on-device granularity is still unmeasured. `CLOCK_DEPTH_MASK` logs the rectangle count.
+
+Tests: `DepthMaskTest` (subject complement, solver band and bounds, legibility fraction, alignment through translation/scale/singular transforms, partial occlusion of fill and shadow, blur path subtraction without mutation), `ClockContractTest` (opt-in, energy), `ControlMatrixTest`.
