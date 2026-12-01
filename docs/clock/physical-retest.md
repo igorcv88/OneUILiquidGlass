@@ -1,3 +1,14 @@
+# Round 15 — material: from "outline" back to a glass volume
+
+Owner's photo after `90d2260` (Samsung font, thin weight): a transparent body inside a thin opaque line, nothing like the reference glass. The round-13 calibration removed the milky veil and the fixed corner light, and with them every term that gave volume: lift 0.04, sheen 0, an even 1.6 px rim, shade 0.05, blur 3 px, bevel capped at 12 px. A host replica of the shader (`renders/round15/glass_sim.py`, numpy; distance field by EDT, identity transform; not the device GPU) reproduces the photo (column R13/R14 of `renders/round15/r15-material-sim.png`).
+
+Change:
+- `clock.body.shade` becomes **bevel relief** (range 0–2, default 1.3): across the whole bevel, brighter on the side facing the light, darker on the other. The direction is the wallpaper's local gradient where there is one (round 13), the profile angle on a uniform backdrop, at 60% strength there. Route B keeps the old small shade (scaled).
+- Defaults: bevel ratio 0.62 → 0.95 and bevel max 12 → 40 px (a rounded edge over most of the half-stroke, where the refraction shows), rim width 2 px, key 0.7 / back 0.2 (directional only where the backdrop has a gradient), Fresnel 0.08, inner line 0.6, lift 0.14 (luminance-adaptive, as before), saturation 1.08, blur 6 px (frosted body). Amplitude stays 8 px: the fold guard caps it at ~0.62 × bevel, so a larger default would not appear and the basic control above 100% would do nothing.
+- Stored values are kept. A profile saved with the round-13/14 values (for example blur and refraction set by the basic sliders) keeps them until the optical profile is reset.
+
+Limits: thin weights have a narrow half-stroke, so bevel and refraction stay narrow; the material reads as pressed glass there, not as the reference's thick slab. Validation is physical: Samsung font, bold and thin, uniform and structured wallpapers, refraction 0/100/200%.
+
 # DZIF clock retest — fourteenth round (pipeline consistency after the round-14 physical log)
 
 Physical evidence (`90d2260`, APK `0.1.131-pr217+g90d2260277`, SHA-256 `30c7e2be…f0b23d`, 01/12/2026 19:40–19:46, Termux video collector): failed. Kept from round 13 and confirmed on device: the editor reads its configuration and draws glass (215 editor refraction events, 6 `CLOCK_EDITOR_CONFIG`); the Depth solver reaches the other scenes (`subjectAvoidance=off` on four scenes); the date loop is gone (343 events). Investigation stays open for the monochrome clock, the misplaced cut-out and the black awake screen: none was unambiguously reproduced in this collection, none is declared fixed.

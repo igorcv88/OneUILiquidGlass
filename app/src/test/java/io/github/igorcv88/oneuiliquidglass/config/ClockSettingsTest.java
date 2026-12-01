@@ -43,7 +43,7 @@ public class ClockSettingsTest {
         assertNull(folded.get(ClockSettings.REFRACTION));
         assertEquals("0.70", folded.get(ClockSettings.INTENSITY));
         assertEquals("12.0", folded.get(ClockSettings.AMPLITUDE));
-        assertEquals("round 13: 50% of the 3 px default", "1.5", folded.get(ClockSettings.BLUR_SIGMA));
+        assertEquals("round 15: 50% of the 6 px default", "3.0", folded.get(ClockSettings.BLUR_SIGMA));
         repo.replace(new HashMap<>(), true, null, ConfigRepository.Source.STYLE);
         assertNull(repo.overrides().get(ClockSettings.AMPLITUDE));
         // Corrupt storage never reaches SystemUI.
@@ -63,9 +63,9 @@ public class ClockSettingsTest {
         assertThrows(IllegalArgumentException.class, () -> ClockSettings.validate(ClockSettings.IOR, "abc"));
         ClockSettings.Param ratio = ClockSettings.param(ClockSettings.BEVEL_RATIO);
         assertEquals(.30, ratio.snap(.304), 1e-9);
-        assertEquals("round 12: calibrated visible body", .62, ratio.def(), 1e-9);
+        assertEquals("round 15: rounded bevel over most of the half-stroke", .95, ratio.def(), 1e-9);
         assertEquals(1.0, ratio.snap(9), 1e-9);
-        assertEquals("0.62", ratio.defaultText());
+        assertEquals("0.95", ratio.defaultText());
         for (ClockSettings.Param p : ClockSettings.params()) {
             assertEquals(p.key(), p.defaultText(), ClockSettings.validate(p.key(), p.defaultText()));
             assertTrue(p.key(), ClockSettings.GROUPS.contains(p.group()));
@@ -79,7 +79,7 @@ public class ClockSettingsTest {
         stored.put(ClockSettings.REFRACTION, "150");
         stored.put(ClockSettings.BLUR, "50");
         assertEquals(12.0, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-6);
-        assertEquals(1.5, ClockSettings.value(ClockSettings.BLUR_SIGMA, stored::get), 1e-6);
+        assertEquals(3.0, ClockSettings.value(ClockSettings.BLUR_SIGMA, stored::get), 1e-6);
         stored.put(ClockSettings.AMPLITUDE, "3.2");
         assertEquals("explicit value wins", 3.2, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-9);
         stored.put(ClockSettings.IOR, "9");
@@ -101,14 +101,13 @@ public class ClockSettingsTest {
             }
         }
         assertEquals("12.0", ClockSettings.fromPercent(ClockSettings.AMPLITUDE, 150));
-        assertEquals("3.9", ClockSettings.fromPercent(ClockSettings.BLUR_SIGMA, 130));
+        assertEquals("7.8", ClockSettings.fromPercent(ClockSettings.BLUR_SIGMA, 130));
         assertEquals("1.35", ClockSettings.fromPercent(ClockSettings.INTENSITY, 135));
-        // 125% of the 3 px blur (round 13 default) writes 3.8 (0.1 grid): shown as the slider's
-        // 125%, not 127%.
-        assertEquals(Integer.valueOf(125), ClockSettings.simplePercent(ClockSettings.BLUR_SIGMA, 3.8));
-        // An advanced value no slider step writes is custom: 3.7 = 123.3%.
-        assertNull(ClockSettings.simplePercent(ClockSettings.BLUR_SIGMA, 3.7));
-        assertEquals(370 / 3.0, ClockSettings.percent(ClockSettings.BLUR_SIGMA, 3.7), 1e-9);
+        // 125% of the 6 px blur (round 15 default) writes 7.5; 130% writes 7.8.
+        assertEquals(Integer.valueOf(125), ClockSettings.simplePercent(ClockSettings.BLUR_SIGMA, 7.5));
+        // An advanced value no slider step writes is custom: 7.6 = 126.7%.
+        assertNull(ClockSettings.simplePercent(ClockSettings.BLUR_SIGMA, 7.6));
+        assertEquals(760 / 6.0, ClockSettings.percent(ClockSettings.BLUR_SIGMA, 7.6), 1e-9);
         // Beyond 200% (advanced range up to 20 px) is also custom.
         assertFalse(ClockSettings.onSimpleGrid(ClockSettings.AMPLITUDE, 17.0));
     }

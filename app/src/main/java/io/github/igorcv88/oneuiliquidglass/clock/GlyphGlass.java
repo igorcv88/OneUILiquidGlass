@@ -172,7 +172,7 @@ final class GlyphGlass {
                     // Route B: Samsung's path blur is the body; only the light of the profile is
                     // drawn, premultiplied (no refraction, no fill, no backdrop sample).
                     float light = (key * key * edge * weights.x + back * edge * weights.y + edge * edge * weights.z) * lit;
-                    float shadeA = back * band * (1.0 - band) * weights.w * lit;
+                    float shadeA = back * band * (1.0 - band) * 0.04 * weights.w * lit;
                     float a = clamp(light + shadeA + lift * lit, 0.0, 1.0) * (1.0 - dim.a);
                     return half4(half3(clamp(light + lift * lit, 0.0, 1.0) * (1.0 - dim.a)), half(a));
                 }
@@ -213,7 +213,14 @@ final class GlyphGlass {
                 float rim = mix(even * 0.75, keyW * keyW * edge * weights.x, directional) * adapt;
                 float cool = mix(even * 0.25, backW * edge * weights.y, directional) * adapt;
                 float fresnel = edge * edge * weights.z;
-                float shade = back * band * (1.0 - band) * weights.w;
+                // Bevel relief (round 15): across the whole bevel, brighter on the side facing the
+                // light and darker on the other, so the stroke reads as a rounded glass volume and not
+                // as a transparent body inside a line (round-14 photo). The light is the wallpaper's
+                // local gradient where there is one; on a uniform backdrop the profile angle, weaker.
+                float2 reliefDir = normalize(lightDir * (1.0 - directional) + towardLight * directional + float2(0.00001));
+                float facingR = dot(outward, reliefDir);
+                float reliefPeak = clamp(band * (1.0 - band) * 4.0, 0.0, 1.0) * step(depth, b);
+                float relief = weights.w * (0.6 + 0.4 * directional) * reliefPeak * facingR;
 
                 // Clean transmission: no additive veil (blacks stay black), a slight gain and saturation.
                 half l = half(luma);
@@ -223,7 +230,7 @@ final class GlyphGlass {
                 float inner = smoothstep(0.8 * rimWidth, 1.6 * rimWidth, depth)
                         * (1.0 - smoothstep(1.6 * rimWidth, 3.2 * rimWidth, depth));
                 float darken = inner * innerLine * ambient * ambient;
-                linear = linear * half((1.0 - shade * lit - darken * lit) * (1.0 + 0.03 * lit));
+                linear = linear * half(max(0.0, 1.0 + relief * lit - darken * lit) * (1.0 + 0.03 * lit));
                 // Second specular on the edges facing away from the light (both sides of a glass edge
                 // catch light), neutral white like the key rim.
                 linear += half3((rim + fresnel) * lit) * half3(1.0, 0.995, 0.985)
