@@ -23,7 +23,8 @@ public class AdaptiveFontTest {
 
     @Test public void carriesTheSamsungAxesAndLicence() throws Exception {
         assertEquals("wght,HEGT", FontProbe.fvarAxes(AdaptiveFont.bytes()));
-        assertNotNull(AdaptiveFont.class.getClassLoader().getResource("oulg/clock/OFL-Inter.txt"));
+        // Original outlines (round 11): no third-party font licence travels with the file.
+        assertNull(AdaptiveFont.class.getClassLoader().getResource("oulg/clock/OFL-Inter.txt"));
     }
 
     @Test public void hegtGrowsEveryDigitDownwardByTheOneStretchAmount() throws Exception {

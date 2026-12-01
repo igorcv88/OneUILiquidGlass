@@ -1,5 +1,6 @@
 package io.github.igorcv88.oneuiliquidglass.clock;
 
+import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Shader;
@@ -116,6 +117,29 @@ final class GlyphFill {
         if (shadowLayer(replacement)) replacement.clearShadowLayer();
         if (opaque) replacement.setAlpha(255);
         return replacement;
+    }
+
+    /**
+     * The glyph's own coverage for the shadow-only clip: the stroked/path primitive's outline, or
+     * the text outline at the primitive's origin with the primitive's paint.
+     */
+    static Path coverage(Paint paint, boolean pathCall, Object pathArg, String text, float x, float y) {
+        if (pathCall) return pathArg instanceof Path p ? p : null;
+        if (text == null || text.isEmpty()) return null;
+        Path out = new Path();
+        paint.getTextPath(text, 0, text.length(), x, y, out);
+        return out.isEmpty() ? null : out;
+    }
+
+    /** Native primitive with the glyph interior clipped out: shadow outside the glyph only. */
+    static void drawShadowOnly(Canvas canvas, Path coverage, Runnable nativeDraw) {
+        int save = canvas.save();
+        try {
+            if (coverage != null) canvas.clipOutPath(coverage);
+            nativeDraw.run();
+        } finally {
+            canvas.restoreToCount(save);
+        }
     }
 
     /** Diagnostic fill: visibly distinct from any OEM palette, in the glyph's baseline space. */

@@ -67,7 +67,7 @@ final class GlyphGlass {
     /** Calibration variants rendered against CLOCK on identical backgrounds (round 8 boards). */
     static final Profile VARIANT_A = Profile.variant("flat-a", .25f, 1.2f, 10f, 4f, 1.4f, .22f, .12f, .03f, .02f,
             1.03f, 1.5f, .04f);
-    static final Profile VARIANT_B = Profile.variant("flat-b", .30f, 1.2f, 12f, 5f, 1.6f, .30f, .16f, .045f, .03f,
+    static final Profile VARIANT_B = Profile.variant("flat-b", .48f, 1.2f, 12f, 5f, 1.6f, .30f, .16f, .045f, .03f,
             1.04f, 2.2f, .06f);
     static final Profile VARIANT_C = Profile.variant("flat-c", .40f, 1.2f, 14f, 7f, 2.0f, .35f, .20f, .06f, .05f,
             1.05f, 3.0f, .10f);

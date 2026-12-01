@@ -33,6 +33,11 @@ final class GlyphRouter {
         boolean nativeShadowDrawn;
         /** Glass over the Samsung clock blur: the body copy is drawn opaque. */
         boolean opaque;
+        /**
+         * OEM shadow pass (A) of a slot whose body is glass: the native primitive keeps its shadow
+         * but is clipped out of the glyph, so no solid body stays under the material.
+         */
+        boolean shadowOnly;
         String primitive;
         String outcome;
         /** Caller-owned transaction state, e.g. the hook's trace context. */

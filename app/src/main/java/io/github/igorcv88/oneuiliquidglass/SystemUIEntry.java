@@ -14,6 +14,8 @@ public final class SystemUIEntry implements IXposedHookLoadPackage {
                 && p.packageName.equals(p.processName)) {
             // Depth effect: subject segmentation runs where Samsung's ObjectCapture SDK lives.
             io.github.igorcv88.oneuiliquidglass.clock.DepthProducer.install(p.classLoader);
+            // Lock-screen editor: the clock views Dressroom loads from the AOD plugin.
+            ClockHooks.installEditor(p.classLoader);
             return;
         }
         if (!"com.android.systemui".equals(p.packageName) || !"com.android.systemui".equals(p.processName)) return;

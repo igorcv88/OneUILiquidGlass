@@ -37,6 +37,18 @@ public final class ConfigClient {
         return revision;
     }
 
+    private static boolean readOnly;
+
+    /**
+     * Another hooked process (Dressroom's lock-screen editor): reads and observes the same snapshot,
+     * but never acknowledges reads, runs the energy policy or reports state: SystemUI owns those.
+     */
+    public static synchronized void startReadOnly(Context context) {
+        if (worker != null) return;
+        readOnly = true;
+        start(context, on -> { });
+    }
+
     public static synchronized void start(
             Context context, java.util.function.Consumer<Boolean> onEnabled) {
         if (worker != null) return;
@@ -117,7 +129,7 @@ public final class ConfigClient {
                                                                                 .Config.PACKAGE
                                                                         + ".ConfigReadReceiver"))
                                                 .putExtra("generation", next.get("generation"));
-                                app.sendBroadcast(ack);
+                                if (!readOnly) app.sendBroadcast(ack);
                                 if (observed) Probe.log("CONFIG_OBSERVER_READ", "changed=" + changed
                                         + " revision=" + revision);
                             }
@@ -152,7 +164,7 @@ public final class ConfigClient {
                     }
                     refresh.run();
                     // After the first read, so the policy starts from the user's saved settings.
-                    governor.start(app, worker);
+                    if (!readOnly) governor.start(app, worker);
                 });
     }
 
@@ -187,6 +199,7 @@ public final class ConfigClient {
 
         @Override
         public void report(EnergyPolicy.Decision decision, EnergyPolicy.Input input) {
+            if (readOnly) return;
             Probe.log("ENERGY_STATE", "reason=" + decision.reason + " mask=" + decision.suspendedMask
                     + " level=" + input.level + " charging=" + input.charging);
             try {

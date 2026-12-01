@@ -11,8 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * OULG Adaptive Clock: Apple-inspired digits derived from Inter (SIL OFL 1.1, see
- * resources/oulg/clock/OFL-Inter.txt), built by tools/clock-font with the DZIF stretch contract:
+ * OULG Adaptive Clock 2.0: tall condensed figures from original outlines (constant-width strokes,
+ * stadium 0/8, flagged footless 1, open 4, hooked 6/9, round colon), built by tools/clock-font with
+ * the DZIF stretch contract:
  * fvar wght 100..900 (default 700) and HEGT 1..1000 (default 1), digits 0.80 em tall at HEGT 1 and
  * 2.189 em taller at 1000, growing below the baseline like 9_One_Stretch_Clock_H, so Samsung's HEGT
  * converter for slot types 804/805 (p35) and its slot measurement see the same box.

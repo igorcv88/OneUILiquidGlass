@@ -1,4 +1,72 @@
-# DZIF clock retest — tenth round
+# DZIF clock retest — eleventh round
+
+Tenth-round evidence (`cdedfe6`): all 70 material events used route D (`capture:belowSystemUi`). Of those, 40 had `geometry=flat`, 25 `exact` and 5 `cached`. There was also a residual white region over the subject while notifications were present, 8 `drawnWhole` depth decisions at 58–67% hidden, a conflict with Samsung's Adaptive Stretch, and the three basic controls were missing.
+
+## P0 — material
+
+- **Exact geometry.** The geometry cache was keyed on Typeface identity. Samsung creates a new Typeface per slot and HEGT step, so path-drawn stretch slots never adopted their field. The key is now the effective contour (`Contour`: quantised outline hash plus bounds). The worker prewarms the slots' real glyphs. Each switch from flat to exact logs `CLOCK_GEOMETRY exact flatMs=… queueMs=… cache=… pending=…`, with durations only.
+- **Calibration, measured.** The host shader is rendered over a backdrop that encodes its own coordinates, with neutral transmission (`MaterialCalibrationTest`). The measured displacement matches `min(amplitude, FOLD_LIMIT × bevel)`: 2.00 vs 1.97 px and 3.16 vs 3.28 px. With the new condensed figures, the 0.30 bevel ratio let the fold guard bind, so only about 63% of the 5 px amplitude showed. The default bevel ratio is now **0.48**. At a 500 px text size the measured displacement is 5.10 px for a set 5.0 px, with no fold. Boards in `renders/round11/r11-material-*.png` show, left to right: backdrop, refraction only, lighting only, full material. The backdrops are detail, light, dark and complex. They are host hwui/Skia renders, not the device GPU.
+- **Display-space optics.** Normals are taken through the inverse transpose of the glyph Jacobian. Bevel, amplitude, rim and footprint are in display pixels, so a scaled, rotated or sheared slot keeps the same optical widths: rim width 1.13–1.30 px across scales 1–3, anisotropic scale and 30° rotation (`GlyphMaterialBoardTest`). Translation does not rebuild the field.
+- **Route indicator.** SystemUI reports route tier A/D/B/native, texture availability, provisional or exact geometry and the last failure to the app (`ClockStatus`, on change only). The Clock page shows this report. On B and native, the Refraction control is dimmed and the page says why.
+
+## P0 — dimming and white residue
+
+- **Dimming.** The D capture excludes SystemUI windows, so it has no scrim. Scrim colour and alpha (`scrim_behind`, `scrim_notifications`: drawable alpha × view alpha) are read on each draw and applied once in the shader (`dim` uniform). A change in dim re-records the slot through the pre-draw listener. The rim-only route B fades with the same alpha.
+- **Solid body under the glass.** The native shadow pass (OEM pass A, and the re-drawn shadow of the single pass) painted the full solid white body under the material. Any transparent or anti-aliased part of the material showed it. With glass lit, these passes now draw with the glyph interior clipped out: the native shadow outside the glyph stays, and no body is drawn inside it (`CLOCK_SHADOW_ONLY`, `ShadowOnlyPassTest`). The subject clip still applies to every pass, because the depth clip wraps the whole glyph draw. The subject cut is an occlusion of the drawn glass, not a new glass edge, so no bevel lighting is added on it.
+
+## P0 — Depth and Stretch exclusive
+
+With Depth on, the stretch solver receives the full region with no subject obstacle (`DepthSource.depthLayout`, `CLOCK_DEPTH_SOLVER layout=depth subjectAvoidance=off`), whether or not a mask exists, for every eligible family including the Apple style. Manual expansion, uniform heights and the screen limits are Samsung's own. With Depth off, the solver cache is cleared and Samsung's avoidance returns. WallpaperManager regions are not relaxed for other consumers. The app states the exclusivity.
+
+## P0 — whole-clock occlusion
+
+Legibility is decided per owner from the summed painted and hidden area of all its slots (`ownerOccludes`, `DepthMask.groupOccludes`). Every slot follows the same decision: all occluded, or the whole clock drawn in front. It is logged once per change (`CLOCK_DEPTH_LEGIBILITY clock hidden=…% slots=…`). The vertical clock goes through the same owner.
+
+## P1 — native editor (Dressroom)
+
+Dressroom's `ClockManager.loadPlugin` loads the AOD APK's `UfClockProvider` into Dressroom's own process through a `PathClassLoader`. The editor's clock views are therefore the same AOD classes. The module now binds the same glyph hooks to that loader (`CLOCK_EDITOR_INSTALLED`, `CLOCK_EDITOR_BOUND`):
+
+- Configuration is read through a read-only client. It sends no acknowledgement and runs no energy policy or status report, so SystemUI's state is never overwritten.
+- Admission requires the editor canvas clock. Picker thumbnails, drawn below 45% of the display width, are rejected as `thumbnail`. The keyguard check does not apply.
+- The texture is the scene being edited: the views drawn below the clock in the editor window, recorded in drawing order and rendered by HWUI (`EditorBackdrop`, `CLOCK_EDITOR_BACKDROP`). The views above the clock, other windows and lock-screen captures are not used, so an unsaved wallpaper is what refracts. It is re-rendered at most every 250 ms, and a new texture is made only when the content changed.
+- Depth in the editor runs ObjectCapture in-process on that same scene, debounced 600 ms after the scene settles (`CLOCK_EDITOR_DEPTH`).
+- The Apple-style font follows the same owner-level font hook as the lock screen.
+- Save and cancel are untouched: no Dressroom model or persisted value is written.
+
+Contracts not supported, reported and never simulated:
+
+- A scene inside a `SurfaceView` (live or video previews hosted through `SurfaceControlViewHost`) cannot be read. It reports `editorSurface` and the editor clock stays native.
+- Editor depth needs a full-screen editor window at the display origin, otherwise it reports `unavailable reason=window`.
+- If the editor's clock category is not `LOCK_SCREEN`, the gate rejects it with `category` (to be confirmed in the log).
+
+## P1 — figures
+
+OULG Adaptive Clock 2.0 is drawn from original outlines, with no font file read. It is built by `tools/clock-font/build_adaptive_clock_font.py`.
+
+- **Construction.** Each figure is a constant-width stroke along straight centrelines with circular fillets, offset into TrueType quadratics. Masters are wght 100, 700 and 900 at HEGT 1 and 1000, all with the same topology.
+- **Shapes.** Tall condensed figures (400/1000 em wide): stadium 0 and 8, a footless 1 with a flag, an open 4, a 6 and 9 with straight stems and hooks (the 9 with a longer tail), straight-sided 2/3/5/7, and round colon dots that move toward the middle as the clock grows.
+- **HEGT contract unchanged.** Figures are 0.80 em at HEGT 1 and 2.189 em taller at 1000, with the top fixed. Curves keep their radius and the stroke its width at any height.
+- **Licence.** The Inter derivation and its OFL file are gone. The font is MIT, like the sources.
+- **Tests.** `TypeBoardTest`: measured bounds equal rendered ink within 1 px at three height/weight settings, and the times are tabular. `AdaptiveFontTest`: the contract.
+- **Boards.** `renders/round11/r11-type-figures.png` and `r11-type-times.png` (9:41, 19:04, 13:24, 00:38, 23:39, 12:00).
+- **Limits.** These outlines follow the owner's references by eye. They are not Apple measurements, and their aesthetic needs physical approval.
+
+## P1 — basic controls
+
+Refraction, Blur and Lighting intensity are at the top of the Clock page. Each edits its canonical parameter (AMPLITUDE, BLUR_SIGMA, INTENSITY) as a percentage of its default (100% = default, 0–200% in 5% steps).
+
+- An advanced value that no slider step writes is shown as custom, with its exact percentage and physical value. Merely showing it never rewrites it.
+- Legacy REFRACTION/BLUR/LIGHT levels are folded once into the physical values SystemUI already used. This applies to stored preferences, imports and undo snapshots.
+- Reset and undo are atomic.
+- The 18 advanced parameters stay in four groups, collapsed by default.
+
+## Physical validation (three steps, `VALIDATION.md`)
+
+1. Glass with Depth off, Samsung and Apple fonts, compact and expanded. Adjust the three basic controls and one advanced parameter. Expect the route indicator to show A or D with exact geometry, `CLOCK_GEOMETRY exact flatMs` short, `CLOCK_SHADOW_ONLY` on the shadow pass and no white residue when notifications arrive.
+2. Depth with a well-defined subject: no stretch avoidance (`CLOCK_DEPTH_SOLVER layout=depth`) and one decision for the whole clock. In the editor, drag and resize. Expect `CLOCK_EDITOR_BOUND`, `CLOCK_EDITOR_BACKDROP frame` and `CLOCK_EDITOR_DEPTH mask`. Save, then switch Depth off: Samsung's stretch returns. Also test Depth without glass.
+3. Switch wallpaper (type 0 or 7) and back without restarting SystemUI. Glass and mask recover, with no residue.
+
+# Tenth round
 
 Ninth-round evidence (`OULG_Clock_Round9.zip`, 288 lines):
 - 55 glass requests, 55 admissions, 55 intercepted draws, all rejected `wallpaper`. There was no READY, shader or commit, and no backdrop line at all in the window.

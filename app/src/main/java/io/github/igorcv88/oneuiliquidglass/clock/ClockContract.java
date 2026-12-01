@@ -27,6 +27,17 @@ public final class ClockContract {
         return type;
     }
 
+    /**
+     * The clockpack plugin API (Category, ClockFontData, ...), as the plugin resolves it. SystemUI's
+     * plugin loader owns these classes; Dressroom's ClockManager loader delegates the
+     * {@code com.samsung.android.clockpack.plugins} namespace to Dressroom's own copy. Either way it
+     * is the class the plugin code itself uses.
+     */
+    static Class<?> api(ClassLoader loader, String name) throws ClassNotFoundException {
+        if (!name.startsWith("com.samsung.android.clockpack.plugins.")) return owned(loader, name);
+        return Class.forName(name, false, loader);
+    }
+
     static Method method(Class<?> owner, String name, Class<?> result, Class<?>... parameters)
             throws NoSuchMethodException {
         Method match = null;

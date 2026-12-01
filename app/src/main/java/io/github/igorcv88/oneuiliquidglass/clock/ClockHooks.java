@@ -82,6 +82,82 @@ public final class ClockHooks {
     private static volatile ClockBackdrop backdrop;
     private static volatile Binding binding;
     private static boolean installed;
+    /** Dressroom process: the lock-screen editor's clock (same AOD plugin code, editor scene backdrop). */
+    static volatile boolean editorProcess;
+    private static volatile EditorBackdrop editor;
+
+    /**
+     * Lock-screen editor (Dressroom). Dressroom's ClockManager loads the AOD APK's ClockProvider into
+     * its own process through a PathClassLoader; the editor's clock views are those classes. The
+     * same glyph hooks are bound to that loader once {@code ClockManager.loadPlugin} returns, with the
+     * editor scene as backdrop and depth source. Configuration is read, never reported, from here.
+     */
+    public static synchronized void installEditor(ClassLoader dressroom) {
+        if (installed || !ClockContract.supportedDevice()) return;
+        installed = true;
+        editorProcess = true;
+        try {
+            Class<?> manager = Class.forName("com.samsung.android.clockpack.plugins.clock.ClockManager", false, dressroom);
+            Method load = manager.getDeclaredMethod("loadPlugin", android.content.ComponentName.class);
+            Field app = manager.getDeclaredField("appContext");
+            app.setAccessible(true);
+            XposedBridge.hookMethod(load, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Object provider = p.getResult();
+                    if (provider == null) return;
+                    android.content.ComponentName component = (android.content.ComponentName) p.args[0];
+                    if (component == null || !ClockContract.AOD.equals(component.getPackageName())) return;
+                    try {
+                        Context context = (Context) app.get(p.thisObject);
+                        if (context == null) return;
+                        io.github.igorcv88.oneuiliquidglass.config.ConfigClient.startReadOnly(context);
+                        bindEditor(context, provider.getClass().getClassLoader(), dressroom);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                        event("CLOCK_EDITOR_UNAVAILABLE", e.getClass().getSimpleName());
+                    }
+                }
+            });
+            event("CLOCK_EDITOR_INSTALLED", "build=" + BuildId.get());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            event("CLOCK_EDITOR_UNAVAILABLE", "contract:" + e.getClass().getSimpleName());
+            return;
+        }
+        DepthSource.installSolverHook();
+    }
+
+    private static synchronized void bindEditor(Context context, ClassLoader loader, ClassLoader dressroom)
+            throws ReflectiveOperationException {
+        if (loader == null) return;
+        if (binding != null) {
+            if (binding.loader == loader) {
+                binding.active = true;
+                binding.prime();
+            } else {
+                event("CLOCK_EDITOR_UNAVAILABLE", "changedLoader");
+            }
+            return;
+        }
+        long version;
+        try {
+            version = context.getPackageManager().getPackageInfo(ClockContract.AOD, 0).getLongVersionCode();
+        } catch (PackageManager.NameNotFoundException e) {
+            return;
+        }
+        if (version != ClockContract.AOD_VERSION) {
+            event("CLOCK_EDITOR_UNAVAILABLE", "pluginVersion=" + version);
+            return;
+        }
+        editor = new EditorBackdrop(dressroom);
+        binding = new Binding(loader);
+        binding.prime();
+        event("CLOCK_EDITOR_BOUND", "pluginVersion=" + version + " build=" + BuildId.get());
+    }
+
+    /** Any attached glyph view (main thread), for a context. */
+    static View anyGlyphView() {
+        for (View v : GLYPHS.keySet()) if (v.isAttachedToWindow()) return v;
+        return null;
+    }
 
     static {
         OUTLINE.setStyle(Paint.Style.STROKE);
@@ -277,7 +353,7 @@ public final class ClockHooks {
             if (noPadding.getSuperclass() != parent || basic.getSuperclass() != TextView.class) {
                 throw new ClassNotFoundException("renderer lineage");
             }
-            Class<?> type = ClockContract.owned(loader, "com.samsung.android.clockpack.plugins.Category");
+            Class<?> type = ClockContract.api(loader, "com.samsung.android.clockpack.plugins.Category");
             category = ClockContract.method(abs, "getCategory", type);
             dozing = ClockContract.field(abs, "s0", boolean.class);
             dozeAmount = ClockContract.field(abs, "t0", float.class);
@@ -474,6 +550,8 @@ public final class ClockHooks {
                 if (!diagnostic && draw.mode == 0) return;
                 draw.pass = router.begin(view, canvas, paint, role, draw.mode);
                 draw.pass.opaque = draw.mode == 2 && glyph.nativeBlur;
+                draw.pass.shadowOnly = role == GlyphFill.Role.SHADOW && draw.mode == 2
+                        && (glyph.shader != null || glyph.rimShader != null);
                 draw.pass.tag = draw;
                 p.setObjectExtra(TRANSACTION, draw);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -486,6 +564,31 @@ public final class ClockHooks {
             return new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     GlyphRouter.Pass pass = router.active();
+                    if (pass != null && pass.shadowOnly && !pass.reached && p.thisObject == pass.canvas
+                            && p.args[paintIndex] == pass.widgetPaint && pass.tag instanceof Draw shadowDraw) {
+                        // Pass A of a glass slot: native shadow, glyph interior clipped out.
+                        pass.reached = true;
+                        Paint paint = (Paint) p.args[paintIndex];
+                        Path coverage = GlyphFill.coverage(paint, path, path ? p.args[0] : null,
+                                path ? null : String.valueOf(p.args[0]), path ? 0f : (float) p.args[1],
+                                path ? 0f : (float) p.args[2]);
+                        Object[] nativeArgs = p.args.clone();
+                        try {
+                            GlyphFill.drawShadowOnly((Canvas) p.thisObject, coverage, () -> {
+                                try {
+                                    XposedBridge.invokeOriginalMethod(p.method, p.thisObject, nativeArgs);
+                                } catch (ReflectiveOperationException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            });
+                            p.setResult(null);
+                            shadowDraw.log("CLOCK_SHADOW_ONLY", "pass=shadow coverage=" + (coverage != null));
+                        } catch (RuntimeException e) {
+                            // Unchanged native primitive below.
+                            shadowDraw.log("CLOCK_SHADOW_ONLY", "failed=" + e.getClass().getSimpleName());
+                        }
+                        return;
+                    }
                     if (pass == null || pass.mode == 0 || pass.reached || p.thisObject != pass.canvas
                             || !(pass.tag instanceof Draw draw)) return;
                     Paint paint = (Paint) p.args[paintIndex];
@@ -496,7 +599,15 @@ public final class ClockHooks {
                                 path ? 0f : (float) p.args[1], path ? 0f : (float) p.args[2],
                                 stroked.getBoolean(draw.view), (Path) nativeOutline.get(draw.view),
                                 (target, nativePaint, outline) -> material(draw, nativePaint, outline),
-                                () -> XposedBridge.invokeOriginalMethod(p.method, p.thisObject, nativeArgs));
+                                () -> GlyphFill.drawShadowOnly((Canvas) p.thisObject, GlyphFill.coverage(paint, path,
+                                        path ? nativeArgs[0] : null, path ? null : String.valueOf(nativeArgs[0]),
+                                        path ? 0f : (float) nativeArgs[1], path ? 0f : (float) nativeArgs[2]), () -> {
+                                    try {
+                                        XposedBridge.invokeOriginalMethod(p.method, p.thisObject, nativeArgs);
+                                    } catch (ReflectiveOperationException e) {
+                                        throw new IllegalStateException(e);
+                                    }
+                                }));
                         if (!pass.reached) return;
                         draw.log("CLOCK_PREPARE_HOOK_REACHED", "primitive=" + pass.primitive);
                         if (replacement == null) {
@@ -569,12 +680,34 @@ public final class ClockHooks {
                 view.addOnAttachStateChangeListener(DETACH);
                 event("CLOCK_OWNER_ATTACH", "family=" + owner.getClass().getSimpleName() + " slot=" + id);
             }
-            if (!state.lock.isKeyguardLocked()) {
+            if (editorProcess) {
+                // Editor: the canvas clock only, never the picker's thumbnails.
+                if (editorThumbnail(owner)) {
+                    gateReason = "thumbnail";
+                    return null;
+                }
+            } else if (!state.lock.isKeyguardLocked()) {
                 gateReason = "keyguard";
                 return null;
             }
             state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
             return state;
+        }
+
+        private final android.graphics.RectF thumbBox = new android.graphics.RectF();
+        private final Matrix thumbMatrix = new Matrix();
+
+        /** A clock drawn at less than 45% of the display width is a picker thumbnail, not the canvas. */
+        private boolean editorThumbnail(View owner) {
+            android.view.Display display = owner.getDisplay();
+            if (display == null) return true;
+            android.graphics.Point real = new android.graphics.Point();
+            display.getRealSize(real);
+            thumbMatrix.reset();
+            owner.transformMatrixToGlobal(thumbMatrix);
+            thumbBox.set(0, 0, owner.getWidth(), owner.getHeight());
+            thumbMatrix.mapRect(thumbBox);
+            return thumbBox.width() < real.x * .45f;
         }
 
         /** Per clock owner: the last whole-clock decision and its key (main thread). */
@@ -638,8 +771,14 @@ public final class ClockHooks {
             if (glyph == null) return null;
             android.view.Display display = view.getDisplay();
             display.getRealSize(depthDisplay);
-            DepthSource.refresh(view.getContext(), depthDisplay.x, depthDisplay.y, display.getRotation());
-            DepthSource.Mask mask = DepthSource.current();
+            DepthSource.Mask mask;
+            if (editorProcess) {
+                EditorBackdrop scene = editor;
+                mask = scene == null ? null : scene.mask();
+            } else {
+                DepthSource.refresh(view.getContext(), depthDisplay.x, depthDisplay.y, display.getRotation());
+                mask = DepthSource.current();
+            }
             glyph.depthLocal = null;
             if (mask == null || mask.width() != depthDisplay.x || mask.height() != depthDisplay.y) return null;
             view.getRootView().getLocationOnScreen(depthRoot);
@@ -737,7 +876,11 @@ public final class ClockHooks {
             TextView view = draw.view;
             if (draw.mode == 1) return GlyphFill.diagnosticFill(view.getTextSize());
             ClockBackdrop source = backdrop;
-            ClockBackdrop.Placed placed = source == null ? null : source.forView(view);
+            EditorBackdrop scene = editor;
+            View sceneOwner = draw.glyph.owner.get();
+            ClockBackdrop.Placed placed = editorProcess
+                    ? (scene == null || sceneOwner == null ? null : scene.forView(view, sceneOwner))
+                    : source == null ? null : source.forView(view);
             LockBackdropSource.Frame frame = placed == null ? null : placed.frame();
             Glyph glyph = draw.glyph;
             Shape key = new Shape(view.getText().toString(), paint.getTypeface(), paint.getTextSize(),
@@ -770,7 +913,7 @@ public final class ClockHooks {
                     } else if (SystemClock.uptimeMillis() >= glyph.retryAt) {
                         // Never another glyph's field: flat glass until this one is exact.
                         glyph.adopt(contour, flat(), "flat");
-                        ClockStatus.geometry(view.getContext(), "provisional");
+                        if (!editorProcess) ClockStatus.geometry(view.getContext(), "provisional");
                         submit(contour, () -> path);
                     }
                 }
@@ -825,7 +968,8 @@ public final class ClockHooks {
             trace("CLOCK_ROUTE", "tier=" + tier, "route=" + detail + " refraction=" + refraction);
             Glyph any = GLYPHS.isEmpty() ? null : GLYPHS.values().iterator().next();
             View owner = any == null ? null : any.owner.get();
-            ClockStatus.route(owner == null ? null : owner.getContext(), tier, detail, refraction);
+            // The editor's own route is not the lock screen's: only SystemUI reports to the app.
+            if (!editorProcess) ClockStatus.route(owner == null ? null : owner.getContext(), tier, detail, refraction);
         }
 
         /**
@@ -1044,7 +1188,7 @@ public final class ClockHooks {
                 glyph.adopt(key, geometry, "exact");
                 event("CLOCK_GEOMETRY", "exact flatMs=" + flatMs + " queueMs=" + (queued == 0 ? -1 : now - queued)
                         + " cache=" + CACHE.size() + " pending=" + PENDING.size());
-                ClockStatus.geometry(view.getContext(), "exact");
+                if (!editorProcess) ClockStatus.geometry(view.getContext(), "exact");
                 view.invalidate();
             }
         });

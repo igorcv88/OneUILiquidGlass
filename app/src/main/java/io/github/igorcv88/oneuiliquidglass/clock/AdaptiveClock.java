@@ -22,7 +22,7 @@ import java.util.WeakHashMap;
  * rl2.t(type) (803/804/805) draws 804/805 (9_One_Stretch_Clock_H, converter p35). The data of a
  * 0/800/801/802 clock is moved to 804/805 so Samsung computes HEGT with p35; weight, RNDN request and
  * per-slot heights are kept. Then, after ClockNonePaddingTextView.i() builds the slot Typeface, the
- * same variation string is applied to {@link AdaptiveFont} (OULG Adaptive Clock, derived from Inter,
+ * same variation string is applied to {@link AdaptiveFont} (OULG Adaptive Clock, original outlines,
  * OFL), whose HEGT axis reproduces the 804/805 height contract. Manual and automatic expansion,
  * per-digit heights, palette colour and the stretch animator stay native.</p>
  */
@@ -52,7 +52,7 @@ final class AdaptiveClock {
         this.horizontal = horizontal;
         this.vertical = vertical;
         this.category = category;
-        Class<?> data = ClockContract.owned(loader, "com.samsung.android.clockpack.plugins.clock.ClockFontData");
+        Class<?> data = ClockContract.api(loader, "com.samsung.android.clockpack.plugins.clock.ClockFontData");
         Class<?> pair = Class.forName("kotlin.Pair", false, loader);
         Method getData = ClockContract.method(provider, "getClockFontData", data);
         getType = ClockContract.method(data, "getFontType", int.class);
