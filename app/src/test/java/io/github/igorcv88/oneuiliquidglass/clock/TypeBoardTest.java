@@ -30,7 +30,7 @@ import org.robolectric.annotation.GraphicsMode;
 @Config(sdk = 35)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class TypeBoardTest {
-    static final String[] TIMES = {"9:41", "19:04", "13:24", "00:38", "23:39", "12:00"};
+    static final String[] TIMES = {"9:41", "19:04", "14:57", "14:53", "00:38", "23:39", "13:24"};
 
     static Paint paint(String settings, float size) {
         try {
@@ -100,7 +100,7 @@ public class TypeBoardTest {
             c.drawText("0123456789:", x, 620, p);
             x += p.measureText("0123456789:") + 60;
         }
-        GlyphMaterialBoardTest.save("r11-type-figures.png", board);
+        GlyphMaterialBoardTest.save("r12-type-figures.png", board);
         Bitmap pairs = Bitmap.createBitmap(w, 1300, Bitmap.Config.ARGB_8888);
         c = new Canvas(pairs);
         c.drawColor(Color.rgb(24, 26, 34));
@@ -118,7 +118,7 @@ public class TypeBoardTest {
             c.drawText(t, x2, y2, q);
             x2 += q.measureText(t) + 70;
         }
-        GlyphMaterialBoardTest.save("r11-type-times.png", pairs);
+        GlyphMaterialBoardTest.save("r12-type-times.png", pairs);
     }
 
     /** Material on the new figures: backdrop, refraction only, lighting only, full; same inputs. */
@@ -150,7 +150,7 @@ public class TypeBoardTest {
                     GlyphGlass.Profile.of(lighting), GlyphGlass.CLOCK}) {
                 c.drawBitmap(render(profile, wall, local, w, h), w * k++, 0, null);
             }
-            GlyphMaterialBoardTest.save("r11-material-" + names[i] + ".png", strip);
+            GlyphMaterialBoardTest.save("r12-material-" + names[i] + ".png", strip);
         }
     }
 

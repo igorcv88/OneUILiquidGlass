@@ -104,11 +104,13 @@ public class LayeredWallpaperTest {
                 events);
         source.setFallback(new FallbackBackdrop(live, managerType7(), () -> true));
         source.setEnabled(true);
-        // First render at display size learns the engine's surface size (2 px wider): that frame is not
-        // served ("stale"), the next draw renders at surface size.
-        assertNull(source.current());
-        assertTrue(events.reasons.toString(), events.reasons.contains("forView:stale"));
+        // First render at display size learns the engine's surface size (2 px wider): that frame is
+        // never published (its key is no longer the engine's, round 12), the surface-size render is.
+        LockBackdropSource.Frame first = source.current();
+        assertTrue(events.reasons.toString(), events.reasons.contains("publish:superseded")
+                || events.reasons.contains("forView:stale"));
         assertEquals("displayed surface first", LiveWallpaperShot.PURPOSE_SURFACE, broker.purposes.get(0));
+        if (first != null) assertEquals("never the display-sized frame", display[0] + 2, first.width());
         LockBackdropSource.Frame frame = source.current();
         assertNotNull(events.reasons.toString(), frame);
         assertEquals("live:dressroom:surface", frame.route());

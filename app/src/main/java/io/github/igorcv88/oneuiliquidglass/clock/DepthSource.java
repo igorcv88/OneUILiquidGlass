@@ -123,9 +123,11 @@ final class DepthSource {
     }
 
     private static void load(Context context, int width, int height, int rotation) {
-        WallpaperManager manager = WallpaperManager.getInstance(context);
-        String scene = scene(manager);
-        String wallpaper = new ManagerBackdrop(context).wallpaperIdentity();
+        ManagerBackdrop managerSource = new ManagerBackdrop(context);
+        // The scene token is in the identity (rotating collections keep their wallpaper ids).
+        String scene = WallpaperScene.token(context);
+        String wallpaper = managerSource.wallpaperIdentity();
+        boolean rotating = WallpaperScene.rotating(managerSource.type(managerSource.which()));
         String identity = identity(wallpaper, scene, width, height, rotation);
         Mask mask = current;
         if (mask != null && mask.identity().equals(identity)) return;
@@ -141,9 +143,15 @@ final class DepthSource {
         wanted = identity;
         Bundle reply;
         try {
-            reply = context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD, identity, null);
+            reply = rotating ? sceneReply(context, identity, scene, width, height)
+                    : context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD, identity, null);
         } catch (RuntimeException e) {
             reply = DepthProducer.error("binder:" + e.getClass().getSimpleName());
+        }
+        if (!scene.equals(WallpaperScene.token(context))) {
+            // The photo changed while the mask was made: it belongs to the previous scene.
+            report("stale", "sceneChanged");
+            return;
         }
         Mask next = decode(reply, identity, scene, width, height);
         if (next == null) {
@@ -169,6 +177,34 @@ final class DepthSource {
             clearSolverCache();
             ClockHooks.invalidateGlyphs();
         });
+    }
+
+    /**
+     * Rotating collection: the settled capture of the scene on screen (route D rules: shown lock
+     * screen only, wallpaper layers only) is what gets segmented, so mask and texture are one photo.
+     */
+    private static Bundle sceneReply(Context context, String identity, String scene, int width, int height) {
+        android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        CaptureBackdrop capture = CaptureBackdrop.of(context, () -> keyguard != null && keyguard.isKeyguardLocked()
+                && power != null && power.isInteractive());
+        capture.rotating = () -> true;
+        int w = Math.max(1, Math.round(width * DepthProducer.SCALE)), h = Math.max(1, Math.round(height * DepthProducer.SCALE));
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            String route = capture.drawNative(image);
+            if (route == null || route.startsWith("!")) return DepthProducer.error("scene:" + route);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+            Bundle extras = new Bundle();
+            extras.putByteArray("image", out.toByteArray());
+            extras.putInt("displayWidth", width);
+            extras.putInt("displayHeight", height);
+            extras.putString("scene", scene);
+            return context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
+        } finally {
+            image.recycle();
+        }
     }
 
     /** Reply to mask; null when absent, malformed or for another display size. */
@@ -248,38 +284,6 @@ final class DepthSource {
     /** Depth layout for the stretch solver: the whole native region is free (no subject obstacle). */
     static Region depthLayout(Region background) {
         return new Region(background.getBounds());
-    }
-
-    static void installSolverHook() {
-        try {
-            Method method = WallpaperManager.class.getMethod("semGetWallpaperBackgroundRegion",
-                    int.class, int.class, String.class, int.class);
-            XposedBridge.hookMethod(method, new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (Boolean.TRUE.equals(OWN_CALL.get()) || p.hasThrowable()
-                            || !ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)) return;
-                    if (!(p.getResult() instanceof Bundle in)) return;
-                    if (!stretchConsumer(Thread.currentThread().getStackTrace())) return;
-                    String scene = String.valueOf(p.args[2]);
-                    Region background = in.getParcelable("background_region", Region.class);
-                    if (background == null) return;
-                    // Depth and Samsung's adaptive stretch are exclusive layouts: with Depth on, the
-                    // stretch solver sees no subject obstacle at all (it no longer deforms each numeral
-                    // around the subject); the manual expansion, movable area and widget limits stay.
-                    Bundle out = new Bundle(in);
-                    out.putParcelable("background_region", depthLayout(background));
-                    p.setResult(out);
-                    if (!scene.equals(lastSolverLog)) {
-                        lastSolverLog = scene;
-                        ClockHooks.event("CLOCK_DEPTH_SOLVER", "layout=depth subjectAvoidance=off consumer="
-                                + SOLVER_CONSUMER + " scene#" + Integer.toHexString(scene.hashCode())
-                                + " mask=" + (current != null && scene.equals(current.scene())));
-                    }
-                }
-            });
-        } catch (NoSuchMethodException | RuntimeException | LinkageError e) {
-            report("noRegionApi", e.getClass().getSimpleName());
-        }
     }
 
     private static void report(String reason, String detail) {

@@ -431,7 +431,10 @@ final class LockBackdropSource {
             published++;
             lastFailure = "none";
         }
-        boolean current = Objects.equals(key, epoch.key()) && engine.get() == e;
+        // The scene may have changed while this was produced (rotating wallpapers keep their ids):
+        // a result whose key is not the engine's key now is the previous photo, never published.
+        boolean current = Objects.equals(key, epoch.key()) && engine.get() == e && Objects.equals(key, key(e));
+        if (!current && produced.bitmap != null && Objects.equals(key, epoch.key())) pending = true;
         if (!epoch.complete(token, produced.bitmap != null) || !current) {
             if (produced.bitmap != null) produced.bitmap.recycle();
             reject("publish", "superseded", token, produced.route);

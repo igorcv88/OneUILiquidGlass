@@ -46,15 +46,28 @@ public class ClockGateTest {
         assertEquals("visibility", ClockGate.view(text));
         parent[0].removeView(text);
         assertEquals("detached", ClockGate.view(text));
-        assertEquals("doze", ClockGate.owner(true, 0f, false, "LOCK_SCREEN"));
-        assertEquals("dozeAmount", ClockGate.owner(false, .3f, false, "LOCK_SCREEN"));
+        // Round 12: doze and the collapse/expand animation are phases, not rejections.
+        assertNull(ClockGate.owner(true, 0f, false, "LOCK_SCREEN"));
+        assertNull(ClockGate.owner(false, .3f, false, "LOCK_SCREEN"));
         assertEquals("mediaExpanded", ClockGate.owner(false, 0f, true, "LOCK_SCREEN"));
-        assertEquals("category", ClockGate.owner(false, 0f, false, "AOD"));
+        assertEquals("AOD category only while dozing", "category", ClockGate.owner(false, 0f, false, "AOD"));
+        assertNull(ClockGate.owner(true, 1f, false, "AOD"));
+        assertEquals("category", ClockGate.owner(false, 0f, false, "SUB_UI"));
         assertNull(ClockGate.owner(false, 0f, false, "LOCK_SCREEN"));
         assertTrue(ClockGate.transientReason("visibility"));
         assertTrue(ClockGate.transientReason("keyguard"));
         assertFalse(ClockGate.transientReason("category"));
-        assertFalse(ClockGate.transientReason("doze"));
+    }
+
+    @Test public void lifecyclePhasesFollowDozeAndDisplayState() {
+        int on = android.view.Display.STATE_ON, doze = android.view.Display.STATE_DOZE,
+                suspend = android.view.Display.STATE_DOZE_SUSPEND;
+        assertEquals(ClockGate.AWAKE, ClockGate.phase(false, 0f, on));
+        assertEquals("collapsing on screen-off", ClockGate.TRANSITION, ClockGate.phase(false, .4f, on));
+        assertEquals("expanding on wake", ClockGate.TRANSITION, ClockGate.phase(true, .6f, on));
+        assertEquals(ClockGate.AOD, ClockGate.phase(true, 1f, on));
+        assertEquals(ClockGate.AOD, ClockGate.phase(true, 1f, doze));
+        assertEquals("static AOD frame", ClockGate.AOD, ClockGate.phase(false, 0f, suspend));
     }
 
     @Test public void repositionTriggersOnTranslationAndScaleOnly() {

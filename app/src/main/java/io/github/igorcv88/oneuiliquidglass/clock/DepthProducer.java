@@ -35,6 +35,12 @@ public final class DepthProducer {
      * reply is the live provider's own reply (an image file descriptor), passed through.
      */
     static final String METHOD_FRAME = "oulg.clock.wallpaperFrame";
+    /**
+     * Rotating collections (round 12): SystemUI sends the settled capture of the scene on screen
+     * (JPEG, mask resolution, wallpaper layers only) and the subject is segmented from exactly that
+     * image, so texture and mask are the same photo. Nothing of it is stored or logged.
+     */
+    static final String METHOD_IMAGE = "oulg.clock.subjectMaskOf";
     static final String CAPTURE = "com.samsung.android.app.sdk.deepsky.objectcapture.ObjectCaptureProvider";
     /** Mask resolution relative to the display: half, as a compromise of segmentation cost and edge. */
     static final float SCALE = .5f;
@@ -56,6 +62,7 @@ public final class DepthProducer {
                             Context context = ((ContentProvider) p.thisObject).getContext();
                             if (METHOD.equals(p.args[1])) p.setResult(answer(context, dressroom, (String) p.args[2]));
                             else if (METHOD_FRAME.equals(p.args[1])) p.setResult(frame(context, (Bundle) p.args[3]));
+                            else if (METHOD_IMAGE.equals(p.args[1])) p.setResult(ofImage(context, dressroom, (Bundle) p.args[3]));
                         }
                     });
             // DressRoomProvider overrides the 3-argument call(); hook it too in case a caller path
@@ -66,6 +73,7 @@ public final class DepthProducer {
                             Context context = ((ContentProvider) p.thisObject).getContext();
                             if (METHOD.equals(p.args[0])) p.setResult(answer(context, dressroom, (String) p.args[1]));
                             else if (METHOD_FRAME.equals(p.args[0])) p.setResult(frame(context, (Bundle) p.args[2]));
+                            else if (METHOD_IMAGE.equals(p.args[0])) p.setResult(ofImage(context, dressroom, (Bundle) p.args[2]));
                         }
                     });
             Log.i(TAG, "CLOCK_DEPTH_PRODUCER installed");
@@ -134,6 +142,29 @@ public final class DepthProducer {
         }
     }
 
+    private static synchronized Bundle ofImage(Context context, ClassLoader loader, Bundle extras) {
+        if (context == null) return error("noContext");
+        if (!fromSystemUi(context)) return error("caller");
+        if (extras == null) return error("noExtras");
+        byte[] jpeg = extras.getByteArray("image");
+        int dw = extras.getInt("displayWidth"), dh = extras.getInt("displayHeight");
+        if (jpeg == null || jpeg.length > 900_000 || dw <= 0 || dh <= 0) return error("badImage");
+        Bitmap decoded = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (decoded == null) return error("badImage");
+        long token = Binder.clearCallingIdentity();
+        try {
+            Bitmap image = decoded.copy(Bitmap.Config.ARGB_8888, false);
+            decoded.recycle();
+            try {
+                return segmentImage(context, loader, image, new int[] {dw, dh}, "capture:scene");
+            } finally {
+                image.recycle();
+            }
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
     private static Bundle segment(Context context, ClassLoader loader) {
         ManagerBackdrop source = new ManagerBackdrop(context);
         int[] display = source.surfaceSize();
@@ -149,6 +180,18 @@ public final class DepthProducer {
                 if (live == null) return error("wallpaper:" + route);
                 route = live;
             }
+            return segmentImage(context, loader, image, display, route);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
+            return error("capture:" + e.getClass().getSimpleName());
+        } finally {
+            image.recycle();
+        }
+    }
+
+    /** Segments one display-space image (mask resolution) into the reply bundle. */
+    private static Bundle segmentImage(Context context, ClassLoader loader, Bitmap image, int[] display, String route) {
+        int w = image.getWidth(), h = image.getHeight();
+        try {
             List<ObjectCaptureContract.Subject> subjects;
             try {
                 subjects = new ObjectCaptureContract(loader).segment(context.getApplicationContext(), image);
@@ -175,8 +218,6 @@ public final class DepthProducer {
             return b;
         } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
             return error("capture:" + e.getClass().getSimpleName());
-        } finally {
-            image.recycle();
         }
     }
 

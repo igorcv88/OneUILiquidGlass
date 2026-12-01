@@ -62,7 +62,11 @@ public class GlyphGlassRenderTest {
         Bitmap lens = glass(stripes, 0f, GlyphGlass.REFRACTION_GAIN, 0f);
         GlyphGlass.Geometry g = GlyphGlass.rasterize(ring(0));
         float bevel = g.bevel();
-        assertTrue("bevel from the 32 px stroke (0.48 x half width), flat body left: " + bevel, bevel > 5f && bevel < 9f);
+        assertTrue("bevel from the 32 px stroke (0.62 x half width), flat body left: " + bevel, bevel > 7f && bevel < 12f);
+        // The shader widens the bevel when the set amplitude needs it (round 12), up to 95% of the
+        // half stroke: the flat body is what lies beyond that effective bevel.
+        bevel = GlyphGlass.effectiveBevel(g.halfStroke(), GlyphGlass.BEVEL_RATIO, GlyphGlass.BEVEL_MIN, GlyphGlass.BEVEL_MAX,
+                GlyphGlass.REFRACTION_GAIN);
         int edge = 0, body = 0;
         for (int y = (int) (CY - OUTER); y <= CY + OUTER; y++) {
             for (int x = (int) (CX - OUTER); x <= CX + OUTER; x++) {

@@ -23,9 +23,24 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
     }
 
     static final long TIMEOUT_MS = 600;
+    /** Two captures this far apart must agree before a frame is accepted (round 12). */
+    static final long SETTLE_MS = 300;
+    static final int SETTLE_TRIES = 4;
+    /** Mean absolute luminance difference (0..255) on the 24x52 probe below which two captures agree. */
+    static final float SETTLED = 3f;
+
+    interface Sleeper {
+        void sleep(long ms) throws InterruptedException;
+    }
+
     private final Context context;
     private final BooleanSupplier ready;
     private final Capturer capturer;
+    Sleeper sleeper = Thread::sleep;
+    /** Scene token as read by this engine (tests replace it). */
+    java.util.function.Supplier<String> scene;
+    /** Whether the wallpaper is a rotating collection (stability is then mandatory). */
+    BooleanSupplier rotating = () -> false;
     private String idCache;
     private long idAt;
     /** Last capture latency, for the route log. */
@@ -35,6 +50,7 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
         this.context = context;
         this.ready = ready;
         this.capturer = capturer;
+        this.scene = () -> WallpaperScene.token(context);
     }
 
     static CaptureBackdrop of(Context context, BooleanSupplier ready) {
@@ -52,7 +68,7 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
 
     @Override public String wallpaperIdentity() {
         long now = SystemClock.uptimeMillis();
-        if (idCache != null && now - idAt < 1000) return idCache;
+        if (idCache != null && now - idAt < 1000) return idCache + ":" + WallpaperScene.token(context);
         String id;
         try {
             WallpaperManager wm = WallpaperManager.getInstance(context);
@@ -62,7 +78,7 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
         }
         idCache = id;
         idAt = now;
-        return id;
+        return id + ":" + WallpaperScene.token(context);
     }
 
     void forgetIdentity() {
@@ -78,26 +94,106 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
         return real.x > 0 && real.y > 0 ? new int[] {real.x, real.y} : null;
     }
 
+    /**
+     * The first capture after a wake or a scene change may still show the previous photo (the new
+     * one is presented a few frames later): a frame is accepted only when two captures SETTLE_MS
+     * apart agree and the scene token did not change in between. A rotating collection never takes
+     * an unsettled frame; other wallpapers take the last one after SETTLE_TRIES (subtle animation).
+     */
     @Override public String drawNative(Bitmap target) {
         if (!ready.getAsBoolean()) return "!capture:notOnLockScreen";
         int[] size = surfaceSize();
         if (size == null) return "!capture:noDisplay";
+        String sceneBefore = scene.get();
         long t0 = SystemClock.uptimeMillis();
-        LayerCapture.Result r = capturer.capture(android.view.Display.DEFAULT_DISPLAY, new Rect(0, 0, size[0], size[1]),
-                target.getWidth() / (float) size[0]);
-        lastMs = SystemClock.uptimeMillis() - t0;
-        if (r == null || r.bitmap() == null) return "!capture:" + (r == null ? "unknown" : r.error());
-        Bitmap shot = r.bitmap();
-        Bitmap soft = shot.getConfig() == Bitmap.Config.HARDWARE ? shot.copy(Bitmap.Config.ARGB_8888, false) : shot;
+        Bitmap previous = null;
+        float[] previousProbe = null;
         try {
-            if (soft == null) return "!capture:readback";
-            new Canvas(target).drawBitmap(soft, new Rect(0, 0, soft.getWidth(), soft.getHeight()),
-                    new Rect(0, 0, target.getWidth(), target.getHeight()), new Paint(Paint.FILTER_BITMAP_FLAG));
+            for (int i = 0; i < SETTLE_TRIES; i++) {
+                if (i > 0) {
+                    try {
+                        sleeper.sleep(SETTLE_MS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return "!capture:interrupted";
+                    }
+                    if (!ready.getAsBoolean()) return "!capture:notOnLockScreen";
+                }
+                Bitmap soft = shoot(size, target.getWidth() / (float) size[0]);
+                if (soft == null) return "!capture:" + lastError;
+                float[] probe = probe(soft);
+                String sceneNow = scene.get();
+                if (!sceneNow.equals(sceneBefore)) {
+                    // The scene changed during acquisition: start over from this capture.
+                    sceneBefore = sceneNow;
+                    if (previous != null) previous.recycle();
+                    previous = soft;
+                    previousProbe = probe;
+                    continue;
+                }
+                if (previousProbe != null && difference(previousProbe, probe) < SETTLED) {
+                    draw(soft, target);
+                    soft.recycle();
+                    lastMs = SystemClock.uptimeMillis() - t0;
+                    ClockHooks.trace("CLOCK_CAPTURE", "settled tries=" + (i + 1), "scene=" + sceneNow + " ms=" + lastMs);
+                    return "capture:belowSystemUi";
+                }
+                if (previous != null) previous.recycle();
+                previous = soft;
+                previousProbe = probe;
+            }
+            lastMs = SystemClock.uptimeMillis() - t0;
+            if (rotating.getAsBoolean() || previous == null) {
+                ClockHooks.trace("CLOCK_CAPTURE", "unsettled tries=" + SETTLE_TRIES, "scene=" + sceneBefore + " refused");
+                return "!capture:unsettled";
+            }
+            draw(previous, target);
             return "capture:belowSystemUi";
         } finally {
-            if (soft != null && soft != shot) soft.recycle();
-            shot.recycle();
+            if (previous != null && !previous.isRecycled()) previous.recycle();
         }
+    }
+
+    private String lastError = "unknown";
+
+    /** One capture as a software bitmap, or null (lastError set). */
+    private Bitmap shoot(int[] size, float scale) {
+        LayerCapture.Result r = capturer.capture(android.view.Display.DEFAULT_DISPLAY, new Rect(0, 0, size[0], size[1]), scale);
+        if (r == null || r.bitmap() == null) {
+            lastError = r == null ? "unknown" : r.error();
+            return null;
+        }
+        Bitmap shot = r.bitmap();
+        if (shot.getConfig() != Bitmap.Config.HARDWARE) return shot;
+        Bitmap soft = shot.copy(Bitmap.Config.ARGB_8888, false);
+        shot.recycle();
+        if (soft == null) lastError = "readback";
+        return soft;
+    }
+
+    private static void draw(Bitmap soft, Bitmap target) {
+        new Canvas(target).drawBitmap(soft, new Rect(0, 0, soft.getWidth(), soft.getHeight()),
+                new Rect(0, 0, target.getWidth(), target.getHeight()), new Paint(Paint.FILTER_BITMAP_FLAG));
+    }
+
+    /** 24x52 luminance probe. */
+    static float[] probe(Bitmap b) {
+        Bitmap small = Bitmap.createScaledBitmap(b, 24, 52, true);
+        float[] out = new float[24 * 52];
+        int[] px = new int[out.length];
+        small.getPixels(px, 0, 24, 0, 0, 24, 52);
+        if (small != b) small.recycle();
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i];
+            out[i] = .2126f * ((c >> 16) & 255) + .7152f * ((c >> 8) & 255) + .0722f * (c & 255);
+        }
+        return out;
+    }
+
+    static float difference(float[] a, float[] b) {
+        double sum = 0;
+        for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+        return (float) (sum / a.length);
     }
 
     @Override public String copySurface(Bitmap target) {

@@ -18,11 +18,11 @@ public final class ProductFlags {
     public static final String CLOCK_GEOMETRY = "surface.clock.geometry.enabled";
     public static final String CLOCK_FILL = "surface.clock.fill.enabled";
     public static final String CLOCK_DEPTH = "surface.clock.depth.enabled";
-    /** Apple-style date line (font and translucency); effective only with CLOCK_ADAPTIVE. Default on. */
+    /** Independent date-line styling (font and translucency), opt-in: off by default, Samsung's date. */
     public static final String CLOCK_DATE = "surface.clock.date.enabled";
     public static final List<String> OPT_IN =
             Collections.unmodifiableList(Arrays.asList(QUICK_SETTINGS, LIVE_ACTIVITY, NOW_BAR, TOAST,
-                    CLOCK_GLASS, CLOCK_ADAPTIVE, CLOCK_GEOMETRY, CLOCK_FILL, CLOCK_DEPTH));
+                    CLOCK_GLASS, CLOCK_ADAPTIVE, CLOCK_GEOMETRY, CLOCK_FILL, CLOCK_DEPTH, CLOCK_DATE));
     public static final List<String> SURFACES =
             Collections.unmodifiableList(Arrays.asList("headsup", "keyguard", "shade"));
     public static final List<String> FEATURES =
@@ -30,7 +30,7 @@ public final class ProductFlags {
                     Arrays.asList("edge", "tonemap", "glint", "lens", "per_card_blur"));
 
     public static boolean known(String key) {
-        if (OPT_IN.contains(key) || CLOCK_DATE.equals(key)) return true;
+        if (OPT_IN.contains(key)) return true;
         for (String surface : SURFACES) {
             if (key.equals("surface." + surface + ".enabled")) return true;
             for (String feature : FEATURES)

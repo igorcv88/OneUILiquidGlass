@@ -230,5 +230,22 @@ public class ToastHooksTest {
         assertNull(root.getBackground());
         assertTrue(((ViewGroup) root).getChildAt(0).getBackground() instanceof LiveGlassDrawable);
     }
+
+    @Test public void toastToneSwapsTextAndRestoresExactNativeColors() {
+        android.widget.TextView label = new android.widget.TextView(activity);
+        android.content.res.ColorStateList original = android.content.res.ColorStateList.valueOf(0xffeeeeee);
+        label.setTextColor(original);
+        ToastTone.Ink ink = new ToastTone.Ink();
+        assertTrue(ink.nativeLight(label));
+        ink.apply(label, android.graphics.Color.BLACK);
+        assertEquals(android.graphics.Color.BLACK, label.getCurrentTextColor());
+        assertTrue(ink.nativeLight(label));
+        ink.restore();
+        assertEquals(original, label.getTextColors());
+        ink.apply(label, android.graphics.Color.BLACK);
+        label.setTextColor(0xff123456);
+        ink.restore();
+        assertEquals(0xff123456, label.getCurrentTextColor());
+    }
 }
 
