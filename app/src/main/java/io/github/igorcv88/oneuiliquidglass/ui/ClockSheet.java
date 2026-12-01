@@ -37,6 +37,17 @@ final class ClockSheet extends Sheet {
         styleNote.setPadding(t.dp(4), t.dp(10), t.dp(4), 0);
         style.addView(styleNote);
         style.addView(Ui.divider(activity, t, 0));
+        Toggle dateToggle = new Toggle(activity, t);
+        dateToggle.set("1".equals(st.shown(ProductFlags.CLOCK_DATE)), true);
+        dateToggle.listener((x, on) -> {
+            m.flag(ProductFlags.CLOCK_DATE, on);
+            host.feedback(activity.getString(on ? R.string.clock_date_on : R.string.clock_date_off));
+        });
+        LinearLayout date = Ui.listRow(activity, t, Icon.CLOCK, activity.getString(R.string.clock_date),
+                activity.getString(R.string.clock_date_desc), dateToggle);
+        date.setOnClickListener(v -> dateToggle.toggleByUser());
+        style.addView(date);
+        style.addView(Ui.divider(activity, t, 0));
         Toggle depthToggle = new Toggle(activity, t);
         depthToggle.set("1".equals(st.shown(ProductFlags.CLOCK_DEPTH)), true);
         depthToggle.listener((x, on) -> {

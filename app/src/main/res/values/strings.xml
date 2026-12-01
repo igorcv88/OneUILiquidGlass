@@ -592,4 +592,8 @@
     <string name="clock_geometry_exact">exact</string>
     <string name="clock_geometry_provisional">provisional</string>
     <string name="clock_geometry_none">not measured</string>
+    <string name="clock_date">Apple-style date</string>
+    <string name="clock_date_desc">With the Apple style on, the date above the clock uses a semibold text face matching the figures, slightly translucent when glass is on. Off: Samsung\'s date</string>
+    <string name="clock_date_on">Apple-style date on</string>
+    <string name="clock_date_off">Samsung date restored</string>
 </resources>

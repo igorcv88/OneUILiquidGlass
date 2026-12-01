@@ -276,6 +276,7 @@ public final class ClockHooks {
         }
         ClockBackdrop source = backdrop;
         if (source != null) source.configurationChanged();
+        if (!enabled(ProductFlags.CLOCK_ADAPTIVE) || !enabled(ProductFlags.CLOCK_DATE)) MAIN.post(ClockDate::restoreAll);
         invalidateGlyphs();
     }
 
@@ -533,6 +534,8 @@ public final class ClockHooks {
                 }
                 RECOVERY.remove(view);
                 if (preset) adaptive.observe(glyph.owner.get(), view, glyph.context);
+                ClockDate.apply(glyph.owner.get(), preset && enabled(ProductFlags.CLOCK_DATE),
+                        enabled(ProductFlags.CLOCK_GLASS));
                 GlyphFill.Role role = router.role(view, paint);
                 // The OEM shadow pass is native output by contract; only the body pass is requested.
                 boolean requested = mode != 0 && role != GlyphFill.Role.SHADOW;

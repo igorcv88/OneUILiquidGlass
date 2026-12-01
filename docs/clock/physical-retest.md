@@ -51,6 +51,10 @@ OULG Adaptive Clock 2.0 is drawn from original outlines, with no font file read.
 - **Boards.** `renders/round11/r11-type-figures.png` and `r11-type-times.png` (9:41, 19:04, 13:24, 00:38, 23:39, 12:00).
 - **Limits.** These outlines follow the owner's references by eye. They are not Apple measurements, and their aesthetic needs physical approval.
 
+## P1 — date line
+
+With the Apple style on, the date above the clock (`common_date`, plus `common_local_date` for an alternate calendar) now uses the system Roboto variable font at wght 600, a semibold text face. With glass on, its text is also 85% opaque, so it sits with the translucent figures. Size, position, shadow and colour choice stay Samsung's. Samsung's typeface and colour are kept per view and restored exactly when the option or the Apple style is off. The app toggle is "Data no estilo Apple", on by default. The date is not glass: at its size the material would be mostly rim and hurt legibility.
+
 ## P1 — basic controls
 
 Refraction, Blur and Lighting intensity are at the top of the Clock page. Each edits its canonical parameter (AMPLITUDE, BLUR_SIGMA, INTENSITY) as a percentage of its default (100% = default, 0–200% in 5% steps).
