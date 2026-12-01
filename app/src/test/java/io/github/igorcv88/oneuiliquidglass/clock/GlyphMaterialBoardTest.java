@@ -222,9 +222,19 @@ public class GlyphMaterialBoardTest {
         }
         rough /= samples;
         double range = max - min;
-        System.out.printf("rim continuity: mean |2nd diff| %.3f level-px over a %.1f level-px rim swing%n", rough, range);
-        assertTrue("the rim is lit and directional: " + range, range > 12);
-        assertTrue("rim roughness " + rough, rough < .02 * range);
+        double mean = 0;
+        for (double v : l) mean += v / samples;
+        System.out.printf("rim continuity: mean |2nd diff| %.3f level-px over a %.1f level-px rim swing (mean %.1f)%n",
+                rough, range, mean);
+        // Round 15: since round 13 the rim is even on a uniform backdrop by design, so the old bound
+        // (roughness under 2% of the directional swing) measured the remaining modulation against
+        // itself. What remains is an octagonal (45-degree period) modulation of about 7% peak to
+        // peak, present with the bevel relief off too: a pre-existing anisotropy of the distance
+        // field, not fixed here. Absolute guards against regressions, from the measured values
+        // (roughness 1.17-1.27 level-px, swing 43-87 for relief 0-1.3).
+        assertTrue("rim is lit: " + mean, mean > 100);
+        assertTrue("rim roughness " + rough, rough < 1.5);
+        assertTrue("octagonal rim modulation (pre-existing, bounded): " + range / mean, range / mean < .10);
     }
 
     static double luma(Bitmap b, double x, double y) {
