@@ -170,6 +170,7 @@ public class ControlMatrixTest {
                 case ProductFlags.CLOCK_GEOMETRY -> "CLOCK_GEOMETRY";
                 case ProductFlags.CLOCK_FILL -> "CLOCK_FILL";
                 case ProductFlags.CLOCK_DEPTH -> "CLOCK_DEPTH";
+                case ProductFlags.CLOCK_DATE -> "CLOCK_DATE";
                 default -> null;
             };
             if (clockFlag != null) {
@@ -177,6 +178,7 @@ public class ControlMatrixTest {
                 assertTrue(k, (adaptive ? adaptiveClock : clockHooks).contains("ProductFlags." + clockFlag));
                 String reader = adaptive ? "clock/AdaptiveClock" : "clock/ClockHooks";
                 String effect = adaptive ? "fonte nativa na próxima criação do relógio"
+                        : k.equals(ProductFlags.CLOCK_DATE) ? "data volta ao estilo Samsung (fonte e cor originais)"
                         : "relógio volta ao desenho nativo da etapa";
                 b.append("| `").append(k).append("` | ").append(reader).append(" | ")
                         .append(effect).append(" | inativo (opt-in) | ativo | ativo |\n");

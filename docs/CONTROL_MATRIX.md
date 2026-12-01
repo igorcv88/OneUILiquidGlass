@@ -256,6 +256,7 @@ Guardados em `glass` SharedPreferences, entregues ao SystemUI pelo `ConfigProvid
 | `surface.clock.geometry.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
 | `surface.clock.fill.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
 | `surface.clock.depth.enabled` | clock/ClockHooks | relógio volta ao desenho nativo da etapa | inativo (opt-in) | ativo | ativo |
+| `surface.clock.date.enabled` | clock/ClockHooks | data volta ao estilo Samsung (fonte e cor originais) | inativo (opt-in) | ativo | ativo |
 
 ## Funções sem propriedade
 

@@ -666,6 +666,24 @@ public final class ClockHooks {
 
         /** Why the last {@link #glyph} call returned null (main thread only). */
         private String gateReason;
+        private String ownerPhase = ClockGate.AWAKE;
+        private final Map<View, String> phaseState = new WeakHashMap<>();
+
+        /** Phase changes per owner (metadata only, rate-limited by change). */
+        private void phaseTrace(View owner, String phase, boolean isDozing, float amount, int displayState, String category) {
+            String bucket = phase + "|" + isDozing + "|" + Math.round(amount * 4) + "|" + displayState + "|" + category;
+            if (bucket.equals(phaseState.put(owner, bucket))) return;
+            String aodWallpaper = "?";
+            try {
+                aodWallpaper = String.valueOf(android.provider.Settings.System.getInt(owner.getContext().getContentResolver(),
+                        "aod_show_lockscreen_wallpaper", -1));
+            } catch (RuntimeException ignored) {
+                // Setting unreadable: logged as unknown.
+            }
+            trace("CLOCK_PHASE", "owner=" + Integer.toHexString(System.identityHashCode(owner)), "phase=" + phase
+                    + " dozing=" + isDozing + " dozeAmount=" + Math.round(amount * 100) / 100f + " display=" + displayState
+                    + " category=" + category + " aodWallpaperSetting=" + aodWallpaper);
+        }
         private String editorLastReason;
 
         private Glyph glyph(TextView view) throws ReflectiveOperationException {
@@ -679,10 +697,15 @@ public final class ClockHooks {
                     return null;
                 }
                 Object role = category.invoke(ancestor);
-                gateReason = ClockGate.owner(dozing.getBoolean(ancestor), dozeAmount.getFloat(ancestor),
-                        mediaExpanded.getBoolean(ancestor), role instanceof Enum<?> e ? e.name() : null);
+                boolean isDozing = dozing.getBoolean(ancestor);
+                float amount = dozeAmount.getFloat(ancestor);
+                gateReason = ClockGate.owner(isDozing, amount, mediaExpanded.getBoolean(ancestor),
+                        role instanceof Enum<?> e ? e.name() : null);
                 if (gateReason != null) return null;
                 owner = ancestor;
+                ownerPhase = ClockGate.phase(isDozing, amount, view.getDisplay().getState());
+                phaseTrace(ancestor, ownerPhase, isDozing, amount, view.getDisplay().getState(),
+                        role instanceof Enum<?> e2 ? e2.name() : "?");
             }
             if (owner == null) {
                 gateReason = "noOwner";
@@ -716,6 +739,7 @@ public final class ClockHooks {
                 return null;
             }
             state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
+            state.phase = ownerPhase;
             return state;
         }
 
@@ -840,6 +864,8 @@ public final class ClockHooks {
         private Integer depthBegin(TextView view, Canvas canvas) throws ReflectiveOperationException {
             Glyph glyph = glyph(view);
             if (glyph == null) return null;
+            // AOD: the wallpaper (and its subject) is not what the AOD shows; nothing to occlude.
+            if (ClockGate.AOD.equals(glyph.phase)) return null;
             android.view.Display display = view.getDisplay();
             display.getRealSize(depthDisplay);
             DepthSource.Mask mask;
@@ -951,7 +977,8 @@ public final class ClockHooks {
             ClockBackdrop source = backdrop;
             EditorBackdrop scene = editor;
             View sceneOwner = draw.glyph.owner.get();
-            ClockBackdrop.Placed placed = editorProcess
+            // AOD: no acquisition and no wallpaper sample (doze must not capture or render the scene).
+            ClockBackdrop.Placed placed = ClockGate.AOD.equals(draw.glyph.phase) ? null : editorProcess
                     ? (scene == null || sceneOwner == null ? null : scene.forView(view, sceneOwner))
                     : source == null ? null : source.forView(view);
             LockBackdropSource.Frame frame = placed == null ? null : placed.frame();
@@ -1000,7 +1027,11 @@ public final class ClockHooks {
                 return null;
             }
             GlyphGlass.Profile profile = profile();
-            if (frame == null) return continuity(draw, glyph, profile);
+            if (ClockGate.AOD.equals(glyph.phase)) return discreet(draw, glyph, profile, "aod");
+            if (frame == null) {
+                return ClockGate.TRANSITION.equals(glyph.phase) ? discreet(draw, glyph, profile, "transition")
+                        : continuity(draw, glyph, profile);
+            }
             if (pathBlur.installed()) MAIN.post(pathBlur::clear);
             float gain = profile.amplitude();
             float lit = profile.intensity();
@@ -1054,6 +1085,35 @@ public final class ClockHooks {
          * outside the draw; until it is, the slot stays native, so there is never a frame with a
          * light-only glyph over no body.
          */
+        /**
+         * Discreet material for the lock/wake animation without a valid texture, and for the AOD: the
+         * profile's light and translucent body only, no wallpaper sample (no refraction claimed over
+         * pixels that are not there). The paint keeps its native alpha (AOD gray level, burn-in and
+         * transition alpha apply once); the shape follows every native transform (pixel shift
+         * included). One static display list: nothing renders continuously.
+         */
+        private Shader discreet(Draw draw, Glyph glyph, GlyphGlass.Profile profile, String why)
+                throws ReflectiveOperationException {
+            TextView view = draw.view;
+            glyph.frame = null;
+            if (glyph.rimShader == null || glyph.rimGeometry != glyph.geometry || glyph.rimProfile != profile) {
+                glyph.rimShader = GlyphGlass.rimOnly(profile, glyph.geometry);
+                glyph.rimGeometry = glyph.geometry;
+                glyph.rimProfile = profile;
+            }
+            int[] root = new int[2];
+            view.getRootView().getLocationOnScreen(root);
+            displayTransform(view, root[0], root[1], glyph.matrix);
+            glyph.dim = ClockGate.AOD.equals(why) ? ScrimState.Dim.NONE : ScrimState.read(view);
+            GlyphGlass.dim(glyph.rimShader, glyph.dim.color(), glyph.dim.alpha());
+            if (!GlyphGlass.position(glyph.rimShader, glyph.matrix, 0, 0, glyph.matrixValues)) return null;
+            glyph.shader = null;
+            draw.pass.opaque = false;
+            observe(view);
+            draw.log("CLOCK_GLASS_MATERIAL", "material=discreet phase=" + why + " geometry=" + glyph.source);
+            return glyph.rimShader;
+        }
+
         private Shader continuity(Draw draw, Glyph glyph, GlyphGlass.Profile profile) throws ReflectiveOperationException {
             TextView view = draw.view;
             glyph.frame = null;
@@ -1436,6 +1496,8 @@ public final class ClockHooks {
         ScrimState.Dim dim = ScrimState.Dim.NONE;
         GlyphGlass.Geometry rimGeometry;
         GlyphGlass.Profile rimProfile;
+        /** awake | transition | aod (ClockGate.phase), set on every admission. */
+        String phase = ClockGate.AWAKE;
         /** exact | cached | flat: where the current field came from (log only). */
         String source = "none";
         int repositions;
