@@ -44,4 +44,55 @@ public class ClockSettingsTest {
         Config.open(context).edit().putString(ClockSettings.BLUR, "333").commit();
         assertNull(repo.snapshotValues().overrides.get(ClockSettings.BLUR));
     }
+
+    @Test public void physicalParametersAreExactAndCanonical() {
+        assertEquals("5.0", ClockSettings.validate(ClockSettings.AMPLITUDE, "5"));
+        assertEquals("7.3", ClockSettings.validate(ClockSettings.AMPLITUDE, " 7.30 "));
+        assertEquals("0.045", ClockSettings.validate(ClockSettings.FRESNEL, ".045"));
+        assertEquals("236", ClockSettings.validate(ClockSettings.ANGLE, "236"));
+        assertThrows("off the step grid", IllegalArgumentException.class,
+                () -> ClockSettings.validate(ClockSettings.AMPLITUDE, "5.05"));
+        assertThrows("out of range", IllegalArgumentException.class,
+                () -> ClockSettings.validate(ClockSettings.BEVEL_RATIO, "1.2"));
+        assertThrows(IllegalArgumentException.class, () -> ClockSettings.validate(ClockSettings.IOR, "abc"));
+        ClockSettings.Param ratio = ClockSettings.param(ClockSettings.BEVEL_RATIO);
+        assertEquals(.30, ratio.snap(.304), 1e-9);
+        assertEquals(1.0, ratio.snap(9), 1e-9);
+        assertEquals("0.30", ratio.defaultText());
+        for (ClockSettings.Param p : ClockSettings.params()) {
+            assertEquals(p.key(), p.defaultText(), ClockSettings.validate(p.key(), p.defaultText()));
+            assertTrue(p.key(), ClockSettings.GROUPS.contains(p.group()));
+        }
+    }
+
+    @Test public void valuesFallBackToDefaultsAndLegacyLevels() {
+        Map<String, String> stored = new HashMap<>();
+        assertEquals(5.0, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-9);
+        // An older backup with the round-6 levels: scales the default while the parameter is unset.
+        stored.put(ClockSettings.REFRACTION, "150");
+        stored.put(ClockSettings.BLUR, "50");
+        assertEquals(7.5, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-6);
+        assertEquals(1.1, ClockSettings.value(ClockSettings.BLUR_SIGMA, stored::get), 1e-6);
+        stored.put(ClockSettings.AMPLITUDE, "3.2");
+        assertEquals("explicit value wins", 3.2, ClockSettings.value(ClockSettings.AMPLITUDE, stored::get), 1e-9);
+        stored.put(ClockSettings.IOR, "9");
+        assertEquals("corrupt -> default", 1.5, ClockSettings.value(ClockSettings.IOR, stored::get), 1e-9);
+    }
+
+    @Test public void parametersReachTheSnapshotAsOneUndoStep() {
+        Context context = RuntimeEnvironment.getApplication();
+        Config.open(context).edit().clear().commit();
+        ConfigRepository repo = new ConfigRepository(context);
+        repo.clockLevel(ClockSettings.AMPLITUDE, "6.4");
+        Map<String, String> group = new HashMap<>();
+        group.put(ClockSettings.RIM_KEY, "0.25");
+        group.put(ClockSettings.ANGLE, "200");
+        repo.clockValues(group);
+        Map<String, String> published = repo.snapshotValues().overrides;
+        assertEquals("6.4", published.get(ClockSettings.AMPLITUDE));
+        assertEquals("0.25", published.get(ClockSettings.RIM_KEY));
+        assertEquals("200", published.get(ClockSettings.ANGLE));
+        Config.open(context).edit().putString(ClockSettings.RIM_WIDTH, "99").commit();
+        assertNull("corrupt storage never reaches SystemUI", repo.snapshotValues().overrides.get(ClockSettings.RIM_WIDTH));
+    }
 }

@@ -154,6 +154,19 @@ public final class ConfigRepository {
         notifyChanged();
     }
 
+    /** Saves several clock parameters as one undo step (group restore, profile application). */
+    public synchronized void clockValues(Map<String, String> values) {
+        Map<String, String> valid = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : values.entrySet())
+            valid.put(e.getKey(), ClockSettings.validate(e.getKey(), e.getValue()));
+        if (valid.isEmpty()) return;
+        snapshot(Source.EDIT);
+        android.content.SharedPreferences.Editor edit = prefs.edit();
+        for (Map.Entry<String, String> e : valid.entrySet()) edit.putString(e.getKey(), e.getValue());
+        edit.putLong("generation", generation() + 1).putLong("lastChange", System.currentTimeMillis()).apply();
+        notifyChanged();
+    }
+
     /** Pending icon values, including values that reset to the OS/default. */
     public Map<String, String> pendingIcons() {
         Map<String, ?> all = prefs.getAll();

@@ -101,11 +101,11 @@ final class LockBackdropSource {
     private volatile Frame frame;
     private boolean working, pending, enabled;
     private int attempts;
-    /** Owner's blur level (ClockSettings.BLUR) as a factor of the calibrated sigma. */
-    private volatile float blur = 1f;
+    /** Owner's blur sigma (ClockSettings clock.body.blur) in surface pixels. */
+    private volatile float blur = BLUR_SIGMA_PIXELS;
 
-    void setBlur(float factor) {
-        blur = Math.max(0f, Math.min(2f, factor));
+    void setBlur(float sigma) {
+        blur = Math.max(0f, Math.min(12f, sigma));
     }
     private String lastReason;
 
@@ -328,7 +328,7 @@ final class LockBackdropSource {
         }
         int[] pixels = new int[t.x * t.y];
         soft.getPixels(pixels, 0, t.x, 0, 0, t.x, t.y);
-        float sigma = BLUR_SIGMA_PIXELS * blur * TEXTURE_SCALE;
+        float sigma = blur * TEXTURE_SCALE;
         if (sigma > 0f) BackdropBlur.gaussian(pixels, t.x, t.y, sigma);
         soft.setPixels(pixels, 0, t.x, 0, 0, t.x, t.y);
         Bitmap uploaded = null;

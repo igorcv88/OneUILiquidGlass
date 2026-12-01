@@ -67,4 +67,34 @@ public class GlyphOpticsTest {
         assertTrue("left edge normal points +x", ((left >> 8) & 255) > 200);
         assertTrue("right edge normal points -x", ((right >> 8) & 255) < 55);
     }
+
+    @Test public void defaultOwnerProfileIsTheSelectedVariantB() {
+        GlyphGlass.Profile owner = GlyphGlass.Profile.of(java.util.Map.of());
+        GlyphGlass.Profile b = GlyphGlass.VARIANT_B;
+        assertEquals(b.bevelRatio(), owner.bevelRatio(), 1e-6f);
+        assertEquals(b.amplitude(), owner.amplitude(), 1e-6f);
+        assertEquals(b.rimWidth(), owner.rimWidth(), 1e-6f);
+        assertEquals(b.rim(), owner.rim(), 1e-6f);
+        assertEquals(b.cool(), owner.cool(), 1e-6f);
+        assertEquals(b.fresnel(), owner.fresnel(), 1e-6f);
+        assertEquals(b.shade(), owner.shade(), 1e-6f);
+        assertEquals(b.lift(), owner.lift(), 1e-6f);
+        assertEquals(b.blurSigma(), owner.blurSigma(), 1e-6f);
+        assertEquals(b.saturation(), owner.saturation(), 1e-6f);
+        // Light from the upper left (screen space): the angle reproduces the previous fixed vector.
+        double a = Math.toRadians(owner.lightAngle());
+        assertEquals(-.55 / Math.hypot(.55, .83), Math.cos(a), .01);
+        assertEquals(-.83 / Math.hypot(.55, .83), Math.sin(a), .01);
+        // Owner values reach the profile.
+        GlyphGlass.Profile tuned = GlyphGlass.Profile.of(java.util.Map.of("clock.refract.amplitude", 9.0,
+                "clock.bevel.ratio", .5));
+        assertEquals(9f, tuned.amplitude(), 0f);
+        assertEquals(.5f, tuned.bevelRatio(), 0f);
+    }
+
+    @Test public void shapeFollowsTheIndexOfRefraction() {
+        float[] glass = GlyphGlass.shape(1.5f), dense = GlyphGlass.shape(2.2f);
+        assertTrue(dense[0] > glass[0]);
+        assertTrue(glass[1] > 0f && dense[1] > 0f);
+    }
 }

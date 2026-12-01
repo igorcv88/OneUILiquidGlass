@@ -68,6 +68,14 @@ public final class ClockHooks {
     private static final int RECOVERY_LIMIT = 6;
     private static final long RECOVERY_DELAY_MS = 250L;
     private static GlyphGlass.Geometry flat;
+    private static volatile GlyphGlass.Profile profile;
+
+    /** The owner's material, rebuilt only when the configuration changes. */
+    static GlyphGlass.Profile profile() {
+        GlyphGlass.Profile p = profile;
+        if (p == null) profile = p = GlyphGlass.Profile.of(ClockSettings.values(ConfigClient::override));
+        return p;
+    }
     private static boolean depthWasOff = true;
     private static final int VISIBLE_GLYPH_LIMIT = 16;
     private static volatile ClockBackdrop backdrop;
@@ -181,6 +189,9 @@ public final class ClockHooks {
 
     public static void onConfigChanged() {
         if (!installed) return;
+        // Material parameters: rebuilt once per configuration change; glyph shaders follow on redraw.
+        GlyphGlass.Profile next = GlyphGlass.Profile.of(ClockSettings.values(ConfigClient::override));
+        if (!next.equals(profile)) profile = next;
         Binding current = binding;
         if (current != null) {
             current.prime();
@@ -718,10 +729,13 @@ public final class ClockHooks {
                 draw.log("CLOCK_DRAW_REJECTED", "reason=distancePending");
                 return null;
             }
-            float gain = GlyphGlass.REFRACTION_GAIN * ClockSettings.factor(ConfigClient.override(ClockSettings.REFRACTION));
-            float lit = ClockSettings.factor(ConfigClient.override(ClockSettings.LIGHT));
-            if (glyph.shader == null || glyph.frame != frame || glyph.gain != gain || glyph.lit != lit) {
-                glyph.shader = GlyphGlass.create(glyph.geometry, frame.bitmap(), frame.width(), frame.height(), gain, lit);
+            GlyphGlass.Profile profile = profile();
+            float gain = profile.amplitude();
+            float lit = profile.intensity();
+            if (glyph.shader == null || glyph.frame != frame || glyph.profile != profile) {
+                glyph.shader = GlyphGlass.create(profile, glyph.geometry, frame.bitmap(), frame.width(), frame.height(),
+                        gain, lit);
+                glyph.profile = profile;
                 glyph.frame = frame;
                 glyph.gain = gain;
                 glyph.lit = lit;
@@ -960,6 +974,7 @@ public final class ClockHooks {
         RuntimeShader shader;
         LockBackdropSource.Frame frame;
         float gain, lit;
+        GlyphGlass.Profile profile;
         /** exact | cached | flat: where the current field came from (log only). */
         String source = "none";
         int repositions;

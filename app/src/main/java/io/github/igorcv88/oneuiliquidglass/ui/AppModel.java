@@ -333,6 +333,34 @@ public final class AppModel {
         }
     }
 
+    /** One clock material parameter, exact canonical value (ClockSettings); null when invalid. */
+    public String clockValue(String key, String raw) {
+        try {
+            String valid = ClockSettings.validate(key, raw);
+            repo.clockLevel(key, valid);
+            notifyChanged();
+            return valid;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Several clock parameters as one undo step. */
+    public boolean clockValues(java.util.Map<String, String> values) {
+        try {
+            repo.clockValues(values);
+            notifyChanged();
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** Stored clock value, or null when the default applies. */
+    public String clockStored(String key) {
+        return repo.preferences().getString(key, null);
+    }
+
     public void master(boolean on) {
         repo.flag(Config.KEY_ENABLED, on);
         notifyChanged();

@@ -59,10 +59,8 @@ final class ClockSheet extends Sheet {
         });
         glass.addView(Ui.switchRow(activity, t, Icon.LOCK, activity.getString(R.string.home_clock_glass),
                 activity.getString(R.string.home_clock_glass_desc), glassToggle));
-        level(glass, m, ClockSettings.REFRACTION, R.string.clock_glass_refraction);
-        level(glass, m, ClockSettings.BLUR, R.string.clock_glass_blur);
-        level(glass, m, ClockSettings.LIGHT, R.string.clock_glass_light);
         body().addView(glass, Ui.match());
+        material(m, apple);
 
         android.view.View[] advanced = Ui.disclosure(activity, t, Icon.INFO, activity.getString(R.string.clock_advanced),
                 activity.getString(R.string.clock_advanced_desc), false, null);
@@ -75,34 +73,88 @@ final class ClockSheet extends Sheet {
         body().addView(advancedCard, Ui.match(t.dp(16), 0));
     }
 
-    private void level(LinearLayout card, AppModel m, String key, int label) {
-        card.addView(Ui.divider(activity, t, t.dp(16)));
-        int current = ClockSettings.DEFAULT;
-        String saved = m.repo.preferences().getString(key, null);
-        if (saved != null) {
-            try { current = Integer.parseInt(ClockSettings.validate(key, saved)); }
-            catch (IllegalArgumentException ignored) { }
-        }
-        TextView title = Ui.text(activity, t, activity.getString(label), Theme.LABEL, t.ink, true);
-        title.setPadding(t.dp(16), t.dp(12), t.dp(16), 0);
-        card.addView(title);
-        Slider slider = new Slider(activity, t);
-        slider.configure(ClockSettings.MAX / ClockSettings.STEP, ClockSettings.DEFAULT / ClockSettings.STEP, true);
-        slider.set(current / ClockSettings.STEP);
-        String name = activity.getString(label);
-        slider.describe(name, i -> (i * ClockSettings.STEP) + "%");
-        slider.listener(new Slider.Listener() {
-            @Override public void start() {}
-            @Override public void change(int index, boolean fromUser) {}
-            @Override public void stop(int index) {
-                int percent = index * ClockSettings.STEP;
-                if (m.clockLevel(key, percent)) host.feedback(name + " · " + percent + "%");
+    private final java.util.List<ClockParamRow> rows = new java.util.ArrayList<>();
+    private final java.util.Map<String, Double> live = new java.util.LinkedHashMap<>();
+    private ClockPreviewView preview;
+
+    /**
+     * The clock material, parameter by parameter (ClockSettings): a live preview with the lock
+     * screen's own shader, then the four groups with exact values, units, ranges and resets.
+     */
+    private void material(AppModel m, boolean apple) {
+        body().addView(Ui.section(activity, t, activity.getString(R.string.clock_preview)));
+        LinearLayout card = Ui.card(activity, t);
+        card.setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(10));
+        android.graphics.Typeface face = apple ? io.github.igorcv88.oneuiliquidglass.clock.ClockMaterialPreview.adaptiveFace() : null;
+        preview = new ClockPreviewView(activity, face != null ? face : android.graphics.Typeface.DEFAULT_BOLD);
+        card.addView(preview, Ui.match());
+        String[] kinds = io.github.igorcv88.oneuiliquidglass.clock.ClockMaterialPreview.BACKDROPS;
+        Segmented backdrops = new Segmented(activity, t, new String[] {
+                activity.getString(R.string.clock_backdrop_swirl), activity.getString(R.string.clock_backdrop_dark),
+                activity.getString(R.string.clock_backdrop_light), activity.getString(R.string.clock_backdrop_detail)}, 0);
+        backdrops.listener(i -> preview.backdrop(kinds[i]));
+        card.addView(backdrops, Ui.match(t.dp(10), 0));
+        TextView note = Ui.text(activity, t, activity.getString(R.string.clock_preview_note), Theme.CAPTION, t.inkMuted, false);
+        note.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
+        card.addView(note);
+        body().addView(card, Ui.match());
+
+        ClockParamRow.Listener listener = new ClockParamRow.Listener() {
+            @Override public void preview(String key, double value) {
+                live.put(key, value);
+                preview.values(live);
             }
-        });
-        LinearLayout.LayoutParams lp = Ui.match();
-        lp.setMarginStart(t.dp(12));
-        lp.setMarginEnd(t.dp(12));
-        card.addView(slider, lp);
+
+            @Override public String commit(String key, String raw) {
+                String saved = m.clockValue(key, raw);
+                refresh(m);
+                return saved;
+            }
+        };
+        int[] titles = {R.string.clock_group_refraction, R.string.clock_group_bevel, R.string.clock_group_light,
+                R.string.clock_group_body};
+        Icon[] icons = {Icon.LENS, Icon.LAYERS, Icon.PULSE, Icon.CONTRAST};
+        for (int g = 0; g < ClockSettings.GROUPS.size(); g++) {
+            String group = ClockSettings.GROUPS.get(g);
+            java.util.List<String> keys = new java.util.ArrayList<>();
+            for (ClockSettings.Param p : ClockSettings.group(group)) keys.add(p.key());
+            String pref = "group.clock." + group;
+            String title = activity.getString(titles[g]);
+            io.github.igorcv88.oneuiliquidglass.ui.surfaces.GroupSection section =
+                    new io.github.igorcv88.oneuiliquidglass.ui.surfaces.GroupSection(activity, t, icons[g], title, keys,
+                            m.ui.getBoolean(pref, g == 0), now -> m.ui.edit().putBoolean(pref, now).apply(),
+                            (holder, key) -> {
+                                if (holder.getChildCount() > 0) holder.addView(Ui.divider(activity, t, t.dp(20)));
+                                ClockParamRow row = new ClockParamRow(host, ClockSettings.param(key), listener);
+                                rows.add(row);
+                                holder.addView(row, Ui.match());
+                            },
+                            () -> restore(m, keys));
+            body().addView(section.card, Ui.match(t.dp(12), 0));
+        }
+        TextView all = Ui.button(activity, t, activity.getString(R.string.clock_material_restore), Icon.RESET,
+                Ui.ButtonStyle.TEXT, true);
+        java.util.List<String> every = new java.util.ArrayList<>();
+        for (ClockSettings.Param p : ClockSettings.params()) every.add(p.key());
+        all.setOnClickListener(v -> restore(m, every));
+        body().addView(all, Ui.match(t.dp(8), 0));
+        refresh(m);
+    }
+
+    private void restore(AppModel m, java.util.List<String> keys) {
+        java.util.Map<String, String> defaults = new java.util.LinkedHashMap<>();
+        for (String k : keys) defaults.put(k, ClockSettings.param(k).defaultText());
+        if (m.clockValues(defaults)) host.feedback(activity.getString(R.string.preset_restored));
+        refresh(m);
+    }
+
+    /** Rows and preview from the stored values (legacy levels resolved like SystemUI resolves them). */
+    private void refresh(AppModel m) {
+        java.util.Map<String, Double> values = ClockSettings.values(m::clockStored);
+        live.clear();
+        live.putAll(values);
+        for (ClockParamRow row : rows) row.bind(values.get(row.param.key()), m.clockStored(row.param.key()) != null);
+        if (preview != null) preview.values(values);
     }
 
     private void flagRow(LinearLayout container, AppModel m, ControlState st, String key, int label, int description) {

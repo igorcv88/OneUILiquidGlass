@@ -565,4 +565,18 @@
     <string name="clock_summary">%1$s · %2$s</string>
     <string name="clock_glass_on_short">glass on</string>
     <string name="clock_glass_off_short">glass off</string>
+    <string name="clock_param_invalid">Enter a value between %1$s and %2$s</string>
+    <string name="clock_param_range">Range %1$s – %2$s · step %3$s · default %4$s</string>
+    <string name="clock_param_apply">Apply</string>
+    <string name="clock_preview">Preview</string>
+    <string name="clock_preview_note">Drawn with the lock screen\'s own glass shader on a sample background. Updates while you drag.</string>
+    <string name="clock_group_refraction">Refraction</string>
+    <string name="clock_group_bevel">Bevel</string>
+    <string name="clock_group_light">Edge and light</string>
+    <string name="clock_group_body">Body and transmission</string>
+    <string name="clock_backdrop_swirl">Colorful</string>
+    <string name="clock_backdrop_dark">Dark</string>
+    <string name="clock_backdrop_light">Light</string>
+    <string name="clock_backdrop_detail">Detail</string>
+    <string name="clock_material_restore">Restore the whole material</string>
 </resources>
