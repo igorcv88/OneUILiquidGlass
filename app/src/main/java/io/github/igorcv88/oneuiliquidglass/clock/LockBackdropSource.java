@@ -31,10 +31,10 @@ final class LockBackdropSource {
     /** Texture scale relative to the wallpaper surface; the aspect ratio is kept exactly. */
     static final float TEXTURE_SCALE = .5f;
     /**
-     * Gaussian sigma of the transmitted blur, in surface pixels. Clock profile: a discrete blur so
-     * the refraction stays readable through the glyph (was 7 before the seventh round).
+     * Gaussian sigma of the transmitted blur, in surface pixels, from the clock profile: lower than
+     * the notification glass (7 before round 7, 4.5 in round 7).
      */
-    static final float BLUR_SIGMA_PIXELS = 4.5f;
+    static final float BLUR_SIGMA_PIXELS = GlyphGlass.CLOCK.blurSigma();
 
     interface Engine {
         boolean mainLock();
@@ -86,6 +86,16 @@ final class LockBackdropSource {
     private final BackdropEpoch epoch = new BackdropEpoch();
     private WeakReference<Engine> engine = new WeakReference<>(null);
     private final java.util.Map<Engine, Boolean> known = new java.util.WeakHashMap<>();
+    /**
+     * Engine-independent source (WallpaperManager + native projection), selected only while no
+     * registered ImageEngine qualifies; a qualifying ImageEngine always replaces it.
+     */
+    private Engine fallback;
+
+    void setFallback(Engine source) {
+        fallback = source;
+        select();
+    }
     private Observation observation;
     private long generation;
     private volatile Frame frame;
@@ -123,10 +133,11 @@ final class LockBackdropSource {
     /** Keeps the current engine unless another one scores strictly higher. */
     void select() {
         Engine current = engine.get();
-        Engine best = score(current) > 0 ? current : null;
+        Engine best = current != fallback && score(current) > 0 ? current : null;
         for (Engine e : new ArrayList<>(known.keySet())) {
-            if (score(e) > score(best)) best = e;
+            if (e != fallback && score(e) > score(best)) best = e;
         }
+        if (best == null) best = fallback;
         if (best != current) {
             engine = new WeakReference<>(best);
             generation++;
@@ -152,6 +163,17 @@ final class LockBackdropSource {
         }
         generation++;
         frame = null;
+        if (enabled) request();
+    }
+
+    /**
+     * Main thread. The wallpaper changed (any engine, or none): a new generation, so the producer
+     * retries from zero for the new identity; the old frame is no longer served once its identity
+     * differs.
+     */
+    void wallpaperChanged() {
+        generation++;
+        select();
         if (enabled) request();
     }
 

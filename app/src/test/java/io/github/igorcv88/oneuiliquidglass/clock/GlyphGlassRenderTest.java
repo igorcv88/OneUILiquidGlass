@@ -62,7 +62,7 @@ public class GlyphGlassRenderTest {
         Bitmap lens = glass(stripes, 0f, GlyphGlass.REFRACTION_GAIN, 0f);
         GlyphGlass.Geometry g = GlyphGlass.rasterize(ring(0));
         float bevel = g.bevel();
-        assertTrue("bevel follows the 32 px stroke: " + bevel, bevel > 8f && bevel < 16f);
+        assertTrue("narrow bevel from the 32 px stroke: " + bevel, bevel > 3f && bevel < 7f);
         int edge = 0, body = 0;
         for (int y = (int) (CY - OUTER); y <= CY + OUTER; y++) {
             for (int x = (int) (CX - OUTER); x <= CX + OUTER; x++) {

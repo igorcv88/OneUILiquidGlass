@@ -19,8 +19,19 @@ public class GlyphOpticsTest {
             }
             assertEquals("flat body beyond the bevel", 0f, GlyphGlass.shift(bevel, bevel), 0f);
             assertTrue("continuous at the bevel boundary", GlyphGlass.shift(bevel - .01f, bevel) < .05f * bevel);
-            // HEAD shifted at most 0.55 px regardless of stroke; the lens now scales with the bevel.
-            assertTrue("peak " + peak + " for bevel " + bevel, peak > .40f * bevel);
+            // Amplitude is the profile's, independent of the bevel width, except where the fold
+            // guard caps it on a narrow bevel.
+            assertEquals("peak for bevel " + bevel, GlyphGlass.amplitude(GlyphGlass.REFRACTION_GAIN, bevel), peak, .02f);
+        }
+        assertEquals("wide bevels share one amplitude", GlyphGlass.REFRACTION_GAIN,
+                GlyphGlass.amplitude(GlyphGlass.REFRACTION_GAIN, 30f), 0f);
+        for (float bevel = 1f; bevel < 30f; bevel += .5f) {
+            float before = GlyphGlass.shift(0f, bevel);
+            for (float depth = .01f; depth < bevel; depth += .01f) {
+                float now = GlyphGlass.shift(depth, bevel);
+                assertTrue("fold-free at bevel " + bevel, (now - before) / .01f > -.95f);
+                before = now;
+            }
         }
     }
 

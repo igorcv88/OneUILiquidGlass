@@ -137,6 +137,8 @@ final class ClockBackdrop {
             }
         });
         backdrop.setEnabled(glassEnabled());
+        Context system = ManagerBackdrop.systemContext();
+        if (system != null) installManager(system);
 
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         try {
@@ -183,6 +185,33 @@ final class ClockBackdrop {
         }
     }
 
+    private ManagerBackdrop manager;
+
+    /**
+     * Engine-independent route, and a wallpaper-change signal that does not depend on any engine:
+     * WallpaperManager reports new colours for every wallpaper change, so the identity is re-read
+     * and the texture rebuilt without waiting for (or requiring) an engine draw.
+     */
+    private void installManager(Context context) {
+        if (manager != null) return;
+        manager = new ManagerBackdrop(context);
+        if (Looper.myLooper() == Looper.getMainLooper()) backdrop.setFallback(manager);
+        else MAIN.post(() -> backdrop.setFallback(manager));
+        try {
+            WallpaperManager.getInstance(context).addOnColorsChangedListener((colors, which) -> {
+                manager.forgetIdentity();
+                adapters.values().forEach(Adapter::forgetIdentity);
+                ClockHooks.event("CLOCK_BACKDROP_WALLPAPER_CHANGED", "which=" + which);
+                retries.clear();
+                backdrop.wallpaperChanged();
+                ClockHooks.invalidateGlyphs();
+            }, MAIN);
+        } catch (RuntimeException e) {
+            ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=install reason=colorsListener "
+                    + e.getClass().getSimpleName());
+        }
+    }
+
     private XC_MethodHook invalidation(boolean destroyed) {
         return new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -205,7 +234,7 @@ final class ClockBackdrop {
                 requested.width(), requested.height());
     }
 
-    private synchronized Adapter adapter(Object engine) {
+    synchronized Adapter adapter(Object engine) {
         return adapters.computeIfAbsent(engine, Adapter::new);
     }
 
@@ -226,6 +255,7 @@ final class ClockBackdrop {
         // Only called for an admitted glass draw: the flag is on even if a config callback was missed
         // across a SystemUI restart.
         backdrop.setEnabled(true);
+        if (manager == null) installManager(view.getContext().getApplicationContext());
         LockBackdropSource.Frame frame = backdrop.current();
         LockBackdropSource.Engine selected = backdrop.engine();
         android.view.Display display = view.getDisplay();
@@ -271,9 +301,10 @@ final class ClockBackdrop {
     /** Producer state per verdict change: isVisible, mIsEngineAlive, preview, selected vs frame engine. */
     private void state(LockBackdropSource.Engine selected, LockBackdropSource.Frame frame, String reason,
             String geometry) {
-        String state = selected == null ? "engine=none" : "engine=" + Integer.toHexString(System.identityHashCode(
-                ((Adapter) selected).engine)) + " visible=" + selected.visible() + " alive=" + selected.alive()
-                + " preview=" + selected.preview() + " which=" + ((Adapter) selected).flags();
+        String state = selected == null ? "engine=none" : selected instanceof Adapter a
+                ? "engine=" + Integer.toHexString(System.identityHashCode(a.engine)) + " visible=" + selected.visible()
+                + " alive=" + selected.alive() + " preview=" + selected.preview() + " which=" + a.flags()
+                : "engine=manager id=" + selected.wallpaperIdentity();
         state += frame == null ? " frame=none" : " frameEngine=" + Integer.toHexString(System.identityHashCode(
                 frame.engine() instanceof Adapter a ? a.engine : frame.engine())) + " frameGen=" + frame.revision()
                 + " identityMatch=" + (selected != null && java.util.Objects.equals(frame.identity(),
@@ -294,8 +325,7 @@ final class ClockBackdrop {
     /** Route 3 of {@link LockBackdropSource}: WallpaperManager + the observed native projection. */
     @android.annotation.SuppressLint("MissingPermission")
     private String replay(Canvas canvas, LockBackdropSource.Observation seen) {
-        Adapter engine = (Adapter) backdrop.engine();
-        if (engine == null) return "!noEngine";
+        if (!(backdrop.engine() instanceof Adapter engine)) return "!noEngine";
         if (android.os.Build.VERSION.SDK_INT < 34) return "!sdk";
         try {
             Object image = source.get(engine.engine);
@@ -403,6 +433,10 @@ final class ClockBackdrop {
 
         private String idCache;
         private long idAt;
+
+        void forgetIdentity() {
+            idCache = null;
+        }
 
         /** WallpaperManager ids are a binder call: re-read at most once a second. */
         @Override public String wallpaperIdentity() {

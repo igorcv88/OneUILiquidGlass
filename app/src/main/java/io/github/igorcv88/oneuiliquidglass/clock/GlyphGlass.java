@@ -24,12 +24,31 @@ import android.graphics.Shader;
  * luminance so dark and light wallpapers both read.</p>
  */
 final class GlyphGlass {
-    /** Bevel width as a fraction of the half stroke; clamped in local pixels. */
-    static final float BEVEL_RATIO = .72f, BEVEL_MIN = 1.5f, BEVEL_MAX = 30f;
-    /** Gain over the physical Snell shift (ior 1.5) of the bevel. */
-    static final float REFRACTION_GAIN = 2.2f;
+    /**
+     * Material profile. The refraction amplitude (local pixels at the bevel's steepest point) is
+     * independent of the bevel width, and the specular rim has its own width: a wide bevel no longer
+     * implies a tall, tube-like body.
+     */
+    record Profile(String name, float bevelRatio, float bevelMin, float bevelMax, float amplitude, float rimWidth,
+            float rim, float cool, float fresnel, float shade, float saturation, float blurSigma, float lift) {}
+
+    /**
+     * Clock profile, eighth round: a flat slab with a narrow bevel, clean transmission and a thin
+     * rim (variant "B" of docs/clock/renders/round8). Values are calibration results on host
+     * renders, not Apple constants.
+     */
+    static final Profile CLOCK = new Profile("flat-b", .30f, 1.2f, 12f, 5f, 1.6f, .30f, .16f, .045f, .03f,
+            1.04f, 2.2f, .06f);
+    /** Calibration variants rendered against CLOCK on identical backgrounds (round 8 boards). */
+    static final Profile VARIANT_A = new Profile("flat-a", .25f, 1.2f, 10f, 4f, 1.4f, .22f, .12f, .03f, .02f,
+            1.03f, 1.5f, .04f);
+    static final Profile VARIANT_C = new Profile("flat-c", .40f, 1.2f, 14f, 7f, 2.0f, .35f, .20f, .06f, .05f,
+            1.05f, 3.0f, .10f);
+    static final float BEVEL_RATIO = CLOCK.bevelRatio(), BEVEL_MIN = CLOCK.bevelMin(), BEVEL_MAX = CLOCK.bevelMax();
+    /** Refraction amplitude in local pixels (decoupled from the bevel width). */
+    static final float REFRACTION_GAIN = CLOCK.amplitude();
     static final float IOR = 1.5f;
-    static final float DISPERSION = .08f;
+    static final float DISPERSION = .06f;
     private static final String SOURCE = """
             uniform shader backdrop;
             uniform shader contour;
@@ -46,9 +65,15 @@ final class GlyphGlass {
             uniform float bevelMin;
             uniform float bevelMax;
             uniform float gain;
+            uniform float shapeNorm;
+            uniform float foldLimit;
             uniform float ior;
             uniform float dispersion;
             uniform float lit;
+            uniform float rimWidth;
+            uniform float4 weights;   // rim, cool, fresnel, shade
+            uniform float saturation;
+            uniform float lift;
 
             float shiftAt(float depth, float b) {
                 if (depth >= b || b <= 0.0) return 0.0;
@@ -67,14 +92,18 @@ final class GlyphGlass {
             half4 main(float2 p) {
                 float2 uv = (p - origin) * rasterScale;
                 half4 field = contour.eval(uv);
-                float depth = float(field.r) * range / rasterScale;
+                float depth = float(field.r) * float(field.r) * range / rasterScale;  // sqrt-encoded
                 // Local half stroke -> local bevel: narrow strokes get a narrow bevel.
                 float halfWidth = float(thickness.eval(uv).r) * range / rasterScale;
                 float b = clamp(halfWidth * bevelRatio, bevelMin, bevelMax);
                 float2 inward = float2(field.g, field.b) * 2.0 - 1.0;
                 float nl = length(inward);
                 inward = nl > 0.05 ? inward / nl : float2(0.0);
-                float s = shiftAt(depth, b) * gain;
+                // Normalised Snell profile: shape from the bevel, amplitude from the profile.
+                // Fold guard: on a narrow bevel the amplitude is capped so the sample point still moves
+                // monotonically with depth (no mirrored fold on thin strokes).
+                float amp = min(gain, foldLimit * b);
+                float s = shiftAt(depth, b) / max(b * shapeNorm, 0.0001) * amp;
                 half3 c = half3(sampleAt(p + inward * (s * (1.0 - dispersion))).r,
                                 sampleAt(p + inward * s).g,
                                 sampleAt(p + inward * (s * (1.0 + dispersion))).b);
@@ -94,6 +123,9 @@ final class GlyphGlass {
                 outward = ol > 0.0001 ? outward / ol : float2(0.0);
                 float facing = dot(outward, normalize(float2(-0.55, -0.83)));
                 float band = 1.0 - smoothstep(0.0, max(b, 1.0), depth);
+                // Specular rim: its own narrow width, independent of the refracting bevel; a flat top
+                // over the first ~0.6 width so every contour pixel reaches it (crisp, unaliased line).
+                float edge = 1.0 - smoothstep(0.6 * rimWidth, 1.4 * rimWidth, depth);
                 // Local adaptation from a fixed, normal-independent footprint around the pixel: the
                 // backdrop is already blurred, so this is a continuous low-frequency luminance.
                 float r = b + 6.0;
@@ -103,20 +135,30 @@ final class GlyphGlass {
                         + float3(toLinearSrgb(sampleAt(p + float2(-r, -r))))) * 0.25;
                 float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
                 float adapt = mix(1.30, 0.70, clamp(ambient, 0.0, 1.0));
-                float key = smoothstep(-0.25, 1.0, facing);
-                float back = smoothstep(-0.25, 1.0, -facing);
-                float rim = key * key * band * band * 0.50 * adapt;
-                float cool = back * band * band * 0.12 * adapt;
-                float fresnel = band * band * band * 0.08;
-                float shade = back * band * (1.0 - band) * 0.20;
+                float key = smoothstep(-0.35, 1.0, facing);
+                float back = smoothstep(-0.35, 1.0, -facing);
+                float rim = key * key * edge * weights.x * adapt;
+                float cool = back * edge * weights.y * adapt;
+                float fresnel = edge * edge * weights.z;
+                float shade = back * band * (1.0 - band) * weights.w;
 
                 // Clean transmission: no additive veil (blacks stay black), a slight gain and saturation.
                 half l = half(luma);
-                linear = mix(half3(l), linear, half(1.0 + 0.08 * lit));
-                linear = linear * half((1.0 - shade * lit) * (1.0 + 0.05 * lit));
+                linear = mix(half3(l), linear, half(1.0 + (saturation - 1.0) * lit));
+                // Adaptive inner line just inside the rim: on a bright backdrop the glass edge reads by
+                // a faint darker line (legibility on light wallpapers); it fades out on dark ones.
+                float inner = smoothstep(0.8 * rimWidth, 1.6 * rimWidth, depth)
+                        * (1.0 - smoothstep(1.6 * rimWidth, 3.2 * rimWidth, depth));
+                float darken = inner * 0.22 * ambient * ambient;
+                linear = linear * half((1.0 - shade * lit - darken * lit) * (1.0 + 0.03 * lit));
+                // Second specular on the edges facing away from the light (both sides of a glass edge
+                // catch light), neutral white like the key rim.
                 linear += half3((rim + fresnel) * lit) * half3(1.0, 0.995, 0.985)
-                        + half3(cool * lit) * half3(0.92, 0.97, 1.0);
-                return half4(fromLinearSrgb(clamp(linear, 0.0, 1.0)), 1.0);
+                        + half3(cool * lit) * half3(0.97, 0.985, 1.0);
+                // Slight milky lift toward white in display (perceptual) space: the reference glass
+                // reads a little lighter than its backdrop; a black backdrop rises by `lift` only.
+                half3 shown = fromLinearSrgb(clamp(linear, 0.0, 1.0));
+                return half4(mix(shown, half3(1.0), half(lift * lit)), 1.0);
             }
             """;
     static final int MAX_DIMENSION = 256;
@@ -158,7 +200,7 @@ final class GlyphGlass {
         float[] signed = ContourDistance.signed(pixels, w, h);
         float[] field = signed.clone();
         for (int i = 0; i < field.length; i++) field[i] = Math.max(0f, field[i]);
-        float half = ContourDistance.halfStroke(field, w, h) / scale;
+        float half = ContourDistance.halfStroke(field, w, h) / scale;  // local px
         float[] local = ContourDistance.thickness(field, w, h);
         int[] thick = ContourDistance.encodeLighting(signed, local, w, h);
         Bitmap thickness = Bitmap.createBitmap(thick, w, h, Bitmap.Config.ARGB_8888);
@@ -170,11 +212,16 @@ final class GlyphGlass {
         return create(geometry, wallpaper, width, height, REFRACTION_GAIN, 1f);
     }
 
+    static RuntimeShader create(Geometry geometry, Bitmap wallpaper, int width, int height, float gain, float lit) {
+        return create(CLOCK, geometry, wallpaper, width, height, gain, lit);
+    }
+
     /**
      * {@code gain} 0 removes refraction; {@code lit} 0 removes every styling term, leaving the
      * transmitted backdrop exactly (used to verify the projection pixel by pixel).
      */
-    static RuntimeShader create(Geometry geometry, Bitmap wallpaper, int width, int height, float gain, float lit) {
+    static RuntimeShader create(Profile profile, Geometry geometry, Bitmap wallpaper, int width, int height,
+            float gain, float lit) {
         RuntimeShader shader = new RuntimeShader(SOURCE);
         BitmapShader contour = new BitmapShader(geometry.distance(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         contour.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
@@ -190,10 +237,16 @@ final class GlyphGlass {
         shader.setFloatUniform("range", ContourDistance.RANGE);
         shader.setFloatUniform("wallpaperScale", wallpaper.getWidth() / (float) width,
                 wallpaper.getHeight() / (float) height);
-        shader.setFloatUniform("bevelRatio", BEVEL_RATIO);
-        shader.setFloatUniform("bevelMin", BEVEL_MIN);
-        shader.setFloatUniform("bevelMax", BEVEL_MAX);
+        shader.setFloatUniform("bevelRatio", profile.bevelRatio());
+        shader.setFloatUniform("bevelMin", profile.bevelMin());
+        shader.setFloatUniform("bevelMax", profile.bevelMax());
         shader.setFloatUniform("gain", gain);
+        shader.setFloatUniform("shapeNorm", SHAPE_NORM);
+        shader.setFloatUniform("foldLimit", FOLD_LIMIT);
+        shader.setFloatUniform("rimWidth", profile.rimWidth());
+        shader.setFloatUniform("weights", profile.rim(), profile.cool(), profile.fresnel(), profile.shade());
+        shader.setFloatUniform("saturation", profile.saturation());
+        shader.setFloatUniform("lift", profile.lift());
         shader.setFloatUniform("ior", IOR);
         shader.setFloatUniform("dispersion", DISPERSION);
         shader.setFloatUniform("lit", lit);
@@ -220,14 +273,47 @@ final class GlyphGlass {
         return true;
     }
 
-    /** Host model of the shader's displacement, in local pixels (for field tests). */
-    static float shift(float depth, float bevel) {
-        if (depth >= bevel || bevel <= 0f) return 0f;
-        double u = 1.0 - depth / bevel;
+    /** Snell shift of a quarter-circle bevel of width 1 (shape only). */
+    static double unitShift(double depth) {
+        if (depth >= 1.0) return 0.0;
+        double u = 1.0 - depth;
         double s = Math.sqrt(Math.max(1.0 - u * u, .0004));
         double t1 = Math.atan(u / s);
         double t2 = Math.asin(Math.max(-1, Math.min(1, Math.sin(t1) / IOR)));
-        return (float) (bevel * s * Math.tan(t1 - t2) * REFRACTION_GAIN);
+        return s * Math.tan(t1 - t2);
+    }
+
+    /** Peak of {@link #unitShift}: the shader divides by it, so {@code gain} is the peak displacement. */
+    static final float SHAPE_NORM;
+    /**
+     * Largest amplitude per bevel pixel that keeps d(shift)/d(depth) above -0.9: beyond it the
+     * displaced sample would fold back on itself.
+     */
+    static final float FOLD_LIMIT;
+
+    static {
+        double peak = 0, slope = 0;
+        int n = 4000;
+        for (int i = 0; i <= n; i++) {
+            peak = Math.max(peak, unitShift(i / (double) n));
+            if (i > 0) slope = Math.max(slope, (unitShift((i - 1) / (double) n) - unitShift(i / (double) n)) * n);
+        }
+        SHAPE_NORM = (float) peak;
+        FOLD_LIMIT = (float) (.9 * peak / slope);
+    }
+
+    static float amplitude(float gain, float bevel) {
+        return Math.min(gain, FOLD_LIMIT * bevel);
+    }
+
+    /** Host model of the shader's displacement, in local pixels (for field tests). */
+    static float shift(float depth, float bevel) {
+        return shift(depth, bevel, REFRACTION_GAIN);
+    }
+
+    static float shift(float depth, float bevel, float gain) {
+        if (depth >= bevel || bevel <= 0f) return 0f;
+        return (float) (unitShift(depth / bevel) / SHAPE_NORM * amplitude(gain, bevel));
     }
 
     private GlyphGlass() {}

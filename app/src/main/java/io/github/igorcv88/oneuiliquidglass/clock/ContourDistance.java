@@ -182,10 +182,23 @@ final class ContourDistance {
         float[] normal = normals(signed, width, height, REFRACTION_SIGMA);
         int[] out = new int[signed.length];
         for (int i = 0; i < signed.length; i++) {
-            int value = Math.round(Math.max(0f, Math.min(signed[i], RANGE)) * 255f / RANGE);
-            out[i] = 0xff000000 | value << 16 | pack(normal, i);
+            out[i] = 0xff000000 | encodeDepth(signed[i]) << 16 | pack(normal, i);
         }
         return out;
+    }
+
+    /**
+     * Depth is stored as sqrt(d / RANGE): 8 bits then resolve ~0.04 raster px at the contour, where
+     * the thin specular rim and the bevel live, instead of a uniform 0.125 px step that showed as
+     * angular banding on a 2 px rim. The shader decodes with a square.
+     */
+    static int encodeDepth(float d) {
+        return Math.round((float) Math.sqrt(Math.max(0f, Math.min(d, RANGE)) / RANGE) * 255f);
+    }
+
+    static float decodeDepth(int value) {
+        float v = value / 255f;
+        return v * v * RANGE;
     }
 
     /** Local half stroke (R, masked-smoothed) and low-pass lighting normal (G/B); {@code d} is signed. */

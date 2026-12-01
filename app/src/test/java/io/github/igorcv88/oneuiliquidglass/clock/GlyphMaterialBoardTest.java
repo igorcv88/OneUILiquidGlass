@@ -103,6 +103,51 @@ public class GlyphMaterialBoardTest {
         return Bitmap.createScaledBitmap(crop, w * 2, h * 2, false);
     }
 
+    /** Wallpaper as the producer serves it: blurred with the profile's sigma (surface pixels). */
+    static Bitmap served(Pattern p, float sigma) {
+        Bitmap b = wallpaper(p);
+        int[] px = new int[W * H];
+        b.getPixels(px, 0, W, 0, 0, W, H);
+        if (sigma > 0f) BackdropBlur.gaussian(px, W, H, sigma);
+        b.setPixels(px, 0, W, 0, 0, W, H);
+        return b;
+    }
+
+    static Bitmap glass(GlyphGlass.Profile profile, Pattern p, Path local, float ox, float oy) {
+        Bitmap backdrop = served(p, profile.blurSigma());
+        Bitmap shown = wallpaper(p);
+        GlyphGlass.Geometry geometry = GlyphGlass.rasterize(local);
+        RuntimeShader shader = GlyphGlass.create(profile, geometry, backdrop, W, H, profile.amplitude(), 1f);
+        Matrix toScreen = new Matrix();
+        toScreen.setTranslate(ox, oy);
+        assertTrue(GlyphGlass.position(shader, toScreen, new float[9]));
+        return HardwareRender.render(W, H, c -> {
+            c.drawBitmap(shown, 0, 0, null);
+            c.translate(ox, oy);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setShader(shader);
+            c.drawPath(local, paint);
+        });
+    }
+
+    /** Variant boards: A (flatter), B (shipped CLOCK), C (stronger), same inputs. */
+    @Test public void profileVariants() throws Exception {
+        Path digits = digits("19:04", 260);
+        Pattern swirl = (x, y) -> {
+            double v = Math.sin(x * .02 + Math.sin(y * .013) * 2.2) + .6 * Math.cos(y * .017 - x * .006);
+            int r = (int) (110 + 100 * Math.sin(v * 1.6 + 2.2)), g = (int) (90 + 70 * Math.sin(v * 1.1 + .4)),
+                    b = (int) (170 + 80 * Math.cos(v * 1.3));
+            return Color.rgb(clamp(r), clamp(g), clamp(b));
+        };
+        for (GlyphGlass.Profile profile : new GlyphGlass.Profile[] {GlyphGlass.VARIANT_A, GlyphGlass.CLOCK,
+                GlyphGlass.VARIANT_C}) {
+            save("variant-" + profile.name() + "-swirl.png", glass(profile, swirl, digits, 40, 70));
+            save("variant-" + profile.name() + "-light.png", glass(profile, LIGHT, digits, 40, 70));
+            save("variant-" + profile.name() + "-dark.png", glass(profile, DARK, digits, 40, 70));
+            save("variant-" + profile.name() + "-detail.png", glass(profile, DETAIL, digits, 40, 70));
+        }
+    }
+
     @Test public void boards() throws Exception {
         Path eight = digits("08", 330);
         Bitmap lighting = glass(wallpaper(UNIFORM), eight, 60, 40, 1f, 0f, 1f);
@@ -130,30 +175,38 @@ public class GlyphMaterialBoardTest {
      * a circle just inside the outer contour must vary smoothly with the angle (no facets).
      */
     @Test public void rimLuminanceIsContinuousAlongTheContour() {
-        float cx = 320, cy = 210, outer = 150, inner = 60;
+        // Rendered at 4x (glyph-local 1 px = 4 display px) so the ~1.6 px rim is resolved: what is
+        // measured is the field and lighting, not pixel-grid sampling of a thin line.
+        float zoom = 4f, outer = 50, inner = 20, cx = 320, cy = 210;
         Path ring = new Path();
         ring.setFillType(Path.FillType.EVEN_ODD);
         ring.addCircle(outer, outer, outer, Path.Direction.CW);
         ring.addCircle(outer, outer, inner, Path.Direction.CW);
-        Bitmap out = glass(wallpaper(UNIFORM), ring, cx - outer, cy - outer, 1f, 0f, 1f);
+        Bitmap out = glass(wallpaper(UNIFORM), ring, cx - outer * zoom, cy - outer * zoom, zoom, 0f, 1f);
+        try { save("ring-lighting.png", zoom(out, 100, 0, 220, 160)); } catch (Exception ignored) { }
         int samples = 720;
         double[] l = new double[samples];
+        double r = outer * zoom;
         for (int i = 0; i < samples; i++) {
             double a = 2 * Math.PI * i / samples;
-            l[i] = luma(out, cx + (outer - 2.5) * Math.cos(a), cy + (outer - 2.5) * Math.sin(a));
+            // Rim energy at this angle: luminance integrated across the rim (0.5..4 local px inside).
+            double energy = 0;
+            for (double d = .5 * zoom; d <= 4 * zoom; d += .5) {
+                energy += .5 / zoom * luma(out, cx + (r - d) * Math.cos(a), cy + (r - d) * Math.sin(a));
+            }
+            l[i] = energy;
         }
-        double rough = 0, range = 0, min = 1e9, max = -1e9;
+        double rough = 0, min = 1e9, max = -1e9;
         for (int i = 0; i < samples; i++) {
-            double d2 = l[(i + 1) % samples] - 2 * l[i] + l[(i + samples - 1) % samples];
-            rough += Math.abs(d2);
+            rough += Math.abs(l[(i + 1) % samples] - 2 * l[i] + l[(i + samples - 1) % samples]);
             min = Math.min(min, l[i]);
             max = Math.max(max, l[i]);
         }
         rough /= samples;
-        range = max - min;
-        System.out.printf("rim continuity: mean |2nd diff| %.3f levels over a %.1f-level rim swing%n", rough, range);
-        assertTrue("the rim is lit and directional: " + range, range > 20);
-        assertTrue("rim roughness " + rough, rough < 1.2);
+        double range = max - min;
+        System.out.printf("rim continuity: mean |2nd diff| %.3f level-px over a %.1f level-px rim swing%n", rough, range);
+        assertTrue("the rim is lit and directional: " + range, range > 12);
+        assertTrue("rim roughness " + rough, rough < .02 * range);
     }
 
     static double luma(Bitmap b, double x, double y) {
