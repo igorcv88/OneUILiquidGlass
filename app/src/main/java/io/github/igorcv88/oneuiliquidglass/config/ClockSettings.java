@@ -65,18 +65,18 @@ public final class ClockSettings {
         p(BEVEL_MIN, GROUP_BEVEL, "Bisel mínimo", "Largura mínima do bisel em traços finos.", "px", .5, 10, .1, 1.2);
         p(BEVEL_MAX, GROUP_BEVEL, "Bisel máximo", "Largura máxima do bisel em traços largos (relógio expandido).", "px", 2, 40, .5, 12);
         p(INTENSITY, GROUP_LIGHT, "Intensidade da iluminação", "Ganho de todos os termos de luz (borda, Fresnel, linha interna, sombra e véu). Zero mostra só o fundo transmitido.", "×", 0, 2, .01, 1);
-        p(ANGLE, GROUP_LIGHT, "Direção da luz", "Ângulo da luz no plano da tela, em graus (0 = da direita, 90 = de baixo, 180 = da esquerda, 270 = de cima). O padrão vem do alto à esquerda.", "°", 0, 359, 1, 236);
+        p(ANGLE, GROUP_LIGHT, "Direção da luz", "Direção de desempate da luz, em graus (0 = da direita, 90 = de baixo, 180 = da esquerda, 270 = de cima). A direção efetiva vem do gradiente de luminância do papel de parede; este ângulo só pesa quando o fundo tem um lado claramente mais claro.", "°", 0, 359, 1, 236);
         p(RIM_WIDTH, GROUP_LIGHT, "Largura do reflexo de borda", "Largura da linha especular no contorno, independente do bisel.", "px", .5, 6, .1, 1.6);
-        p(RIM_KEY, GROUP_LIGHT, "Reflexo do lado iluminado", "Brilho da borda voltada para a luz.", "", 0, 1, .01, 0.65);
-        p(RIM_BACK, GROUP_LIGHT, "Reflexo do lado oposto", "Brilho da borda do lado contrário à luz (o vidro reflete dos dois lados).", "", 0, 1, .01, 0.32);
-        p(FRESNEL, GROUP_LIGHT, "Fresnel", "Clareamento uniforme no contorno, sem direção.", "", 0, .3, .005, 0.1);
+        p(RIM_KEY, GROUP_LIGHT, "Reflexo do lado iluminado", "Brilho da borda voltada para o lado mais claro do papel de parede (em fundo uniforme, o reflexo é a média dos dois lados, igual em todo o contorno).", "", 0, 1, .01, 0.42);
+        p(RIM_BACK, GROUP_LIGHT, "Reflexo do lado oposto", "Brilho da borda do lado contrário (o vidro reflete dos dois lados).", "", 0, 1, .01, 0.38);
+        p(FRESNEL, GROUP_LIGHT, "Fresnel", "Clareamento uniforme no contorno, sem direção.", "", 0, .3, .005, 0.14);
         p(INNER, GROUP_LIGHT, "Linha interna em fundo claro", "Linha escura logo dentro do reflexo, proporcional ao brilho do fundo: separa o número de papéis de parede claros.", "", 0, .6, .01, 0.32);
         p(ADAPT, GROUP_LIGHT, "Adaptação ao fundo", "Quanto o reflexo se adapta à luminância local do papel de parede (mais forte no escuro, mais fraco no claro).", "", 0, .6, .01, 0.4);
         p(SHADE, GROUP_BODY, "Sombra de espessura", "Escurecimento suave no lado oposto à luz, dentro do bisel. Valores altos dão volume (efeito inflado).", "", 0, .4, .01, 0.05);
-        p(LIFT, GROUP_BODY, "Véu leitoso", "Clareamento do corpo em direção ao branco, em espaço perceptual. Fundos pretos sobem exatamente este valor.", "", 0, .4, .01, 0.22);
-        p(SATURATION, GROUP_BODY, "Saturação transmitida", "Saturação do fundo visto através do número.", "×", .5, 2, .01, 1.25);
-        p(SHEEN, GROUP_BODY, "Brilho do corpo", "Reflexo suave distribuído pelo corpo do número, mais forte do lado voltado para a luz (gradiente, não só a borda). Zero deixa o corpo só com a transmissão.", "", 0, .4, .01, 0.22);
-        p(BLUR_SIGMA, GROUP_BODY, "Desfoque do fundo", "Desfoque gaussiano do papel de parede transmitido (sigma em pixels da superfície). Zero deixa o fundo nítido.", "px", 0, 12, .1, 5);
+        p(LIFT, GROUP_BODY, "Véu leitoso", "Clareamento do corpo em direção ao branco, em espaço perceptual. Fundos pretos sobem exatamente este valor.", "", 0, .4, .01, 0.04);
+        p(SATURATION, GROUP_BODY, "Saturação transmitida", "Saturação do fundo visto através do número.", "×", .5, 2, .01, 1.15);
+        p(SHEEN, GROUP_BODY, "Brilho do corpo", "Reflexo suave distribuído pelo corpo do número, mais forte do lado voltado para a luz (gradiente, não só a borda). Zero deixa o corpo só com a transmissão.", "", 0, .4, .01, 0);
+        p(BLUR_SIGMA, GROUP_BODY, "Desfoque do fundo", "Desfoque gaussiano do papel de parede transmitido (sigma em pixels da superfície). Zero deixa o fundo nítido.", "px", 0, 12, .1, 3);
     }
 
     private static void p(String key, String group, String title, String help, String unit, double min, double max,

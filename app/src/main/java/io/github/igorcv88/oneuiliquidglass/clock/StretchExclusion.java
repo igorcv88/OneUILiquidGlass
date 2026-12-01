@@ -64,6 +64,8 @@ final class StretchExclusion {
                     } catch (ReflectiveOperationException | RuntimeException ignored) {
                         // Heights unreadable: logged as such.
                     }
+                    if (!p.hasThrowable() && out != null)
+                        ClockHooks.DEPTH_POLICY.solved(DepthPolicy.token(p.args[0]), (String) p.getObjectExtra("mode"));
                     ClockHooks.trace("CLOCK_DEPTH_SOLVER", "layout=" + p.getObjectExtra("mode"),
                             ("depth".equals(p.getObjectExtra("mode")) ? "subjectAvoidance=off" : "subjectAvoidance=samsung")
                                     + " scene#" + Integer.toHexString(String.valueOf(p.args[0]).hashCode())

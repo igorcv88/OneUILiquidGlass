@@ -209,6 +209,7 @@ final class ClockBackdrop {
                 && power != null && power.isInteractive());
         capture.rotating = () -> {
             int type = manager.type(manager.which());
+            WallpaperScene.lockType(type);
             return WallpaperScene.rotating(type);
         };
         fallback = new FallbackBackdrop(live, manager, capture, () -> {

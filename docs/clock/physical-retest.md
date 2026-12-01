@@ -1,3 +1,49 @@
+# DZIF clock retest — thirteenth round (fixes after the round-13 physical log)
+
+Physical evidence (`eda724b`, APK `0.1.131-pr217+geda724bf6a`, 01/12/2026 18:37–18:44, Termux collector v3): failed. This round follows the consolidated handoff (owner's private package); host tests are not physical validation.
+
+## P0-A — Depth on every photo of a rotating collection
+
+Evidence: one `CLOCK_DEPTH_SOLVER layout=depth` line, for scene `a79e9f36` (the photo shown when the edit was saved), and none for the three other scenes, although each got its own `objectCapture+capture:scene` mask. The solver's scene argument and `WallpaperScene.token` share one namespace (`s` + hash of the scene id: `sa79e9f36` ↔ `scene#a79e9f36`).
+
+Cause, as far as the code shows (not yet physically confirmed): Samsung solves and persists stretch heights per scene. The module re-measured only on a Depth toggle (`invalidateGlyphs` → `StretchExclusion.remeasure`), i.e. only the scene on screen at that moment; mask publication cleared the region cache and redrew, but never asked the solver again. The other scenes kept heights measured without the policy. A contributing cause: the editor process could not read the configuration (next section), so its own measurement ran with every flag off.
+
+Fix:
+- `DepthPolicy`: the solver hook records which layout (`depth`/`samsung`) each scene was measured with. On a scene change (`WallpaperScene.token`) and on every mask commit, a scene whose layout differs from the requested one is measured again by Samsung's own manager (bounded: two attempts per scene and layout). Depth on: no scene keeps subject avoidance, whether its mask is ready, pending, failed or too large to occlude (`drawnWhole`). Depth off: a scene measured with Depth gets Samsung's heights back the first time it is shown. Wake-epoch tokens (`w…`, no scene id) stay on the toggle path.
+- `CLOCK_DEPTH_POLICY scene=… requested=… measured=… action=remeasure|none why=scene|mask mask=ready|pending|failed:<reason>` per change; `CLOCK_DEPTH_LEGIBILITY` is now logged once per mask (scene) with `scene=` and `layout=`, not only when the decision flips.
+
+## P0-E — editor configuration
+
+`ConfigProvider.authorize()` admitted only SystemUI and the app UID. Dressroom has its own UID, so `ConfigClient.startReadOnly` there failed and `ClockHooks.enabled()` returned false for everything: no glass in the preview (no DRAW/SHADER/COMMIT from PID 1521) and the editor's solver hook in `samsung` mode. The failure was logged under the `Probe` tag, outside the `OULG_CLOCK` collection.
+
+Fix: a system-image `com.samsung.android.app.dressroom` (package, UID and `FLAG_SYSTEM` verified) may query the snapshot URI only, and receives only the clock's keys (`schemaVersion`, `generation`, `enabled`, `surface.clock.*` flags, `clock.*` parameters). Calls, files and every other key remain SystemUI/app-only; nothing is writable. The editor logs `CLOCK_EDITOR_CONFIG revision=… glass=… depth=…` on each received snapshot, or `readFailed=<type>`.
+
+Limitation: the round-13 log has no `CLOCK_DEPTH_SOLVER` line from the Dressroom process at all, so the editor's stretch measurement does not go through `aod.fa6` there. Its solver (`ClockStretchData` path) was not traced: no decompiled Dressroom is available to this session. Effect: the editor preview may still adapt per digit with Depth on; the lock screen no longer depends on it (P0-A).
+
+## P0-B — wake latency
+
+Type 7 (`LayeredWallpaperService`) has no scene id, so the token was a wake epoch that advanced on every screen-on (w18…w30): texture and mask identities changed at each wake, and the glass waited for a new settled capture (native→D median 953 ms, 404–4120 ms in the log). Now the epoch advances on every wake only for a rotating (type 3) or unknown type; a known non-rotating wallpaper keeps its epoch for `STATIC_REFRESH_MS` (3 min), which bounds staleness if a layered wallpaper changes its own pixels. Wallpaper ids remain in every identity. New `CLOCK_WAKE_LATENCY firstGlassDrawMs=… epochAdvanced=… proxy=draw`: screen-on to the first draw recorded with a glass route (a proxy; not the presented frame).
+
+## P0-C / P0-D — field resolution and material
+
+- `GlyphGlass.MAX_DIMENSION` 256 → 448 (≈0.8 MB per glyph for the two rasters, off the main thread). The flat-geometry log now reads `ampPx=0/<amp>(flat)`: the old `0.7(foldCap)` was the minimum bevel's cap on a glyph with no field, not a refraction limit.
+- Rim light follows the wallpaper: direction from the local luminance gradient (the same four samples as the adaptation); its strength relative to the local level decides how directional the rim is. On a uniform sky the rim is one even, thin line (key/back averaged); the profile angle only breaks ties.
+- Defaults: `body.lift` 0.22 → 0.04, `body.sheen` 0.22 → 0, `rim.key` 0.65 → 0.42, `rim.back` 0.32 → 0.38, `rim.fresnel` 0.10 → 0.14, `body.saturation` 1.25 → 1.15, `body.blur` 5 → 3 px (sharper content to refract). Stored user values are kept: an owner who saved the round-12 values keeps them until reset.
+- Not measured on the device GPU. Ablation boards and measured displacement per setting are pending (host Robolectric rendering was unavailable in this session; see the PR).
+
+## P1 — date
+
+~60 000 `CLOCK_DATE applied … face=false` in seven minutes: Samsung's date view keeps a face derived from the one set, the identity check failed after every set, so the face was set (and the view invalidated) on every draw — a redraw loop while the date option was on. `ClockDate.style` now remembers the face the view kept and the colour shown after its own set, and writes again only when Samsung changes them.
+
+## Not addressed this round
+
+- P0-F (collapse/expand, AOD) and P0-G (own font: figure 2, width at maximum resize): no change. Comparing the font and the shader at the same time was avoided on purpose (handoff §4); the material is to be judged first with Samsung's font.
+- P2 (landscape depth): not started.
+
+## Physical validation
+
+`tools/clock-diag/collect_r14_termux.sh` (Termux, root via su, no ADB, no wake lock): three steps — glass and font; Depth and editor; collection A/B/C/D saved with A only, two laps, then AOD. Expected lines: `CLOCK_EDITOR_CONFIG … depth=true glass=true` in the Dressroom process; for each new scene `CLOCK_DEPTH_POLICY … action=remeasure` followed by `CLOCK_DEPTH_SOLVER layout=depth … scene#<same hash>`; on the second lap `action=none`; `CLOCK_WAKE_LATENCY` per wake.
+
 # DZIF clock retest — twelfth round
 
 Eleventh-round evidence (`ac971f6`):

@@ -58,7 +58,7 @@ final class DepthSource {
     private static volatile Mask current;
     /** Identity the latest request was made for; a result for any other identity is stale. */
     private static volatile String wanted;
-    private static String failedIdentity;
+    private static volatile String failedIdentity;
     private static int failures;
     private static long failedAt, checkedAt;
     private static boolean running;
@@ -117,6 +117,19 @@ final class DepthSource {
 
     private static volatile String lastFailure = "none";
 
+    /**
+     * Mask state of one scene for the policy log: ready (published for this scene), failed (the
+     * producer's last reason: noSubject, error) or pending. Depth on never means stretch in any of
+     * them; only occlusion depends on it.
+     */
+    static String state(String token) {
+        Mask m = current;
+        if (m != null && m.scene().equals(token)) return "mask=ready";
+        String failed = failedIdentity;
+        if (failed != null && token != null && failed.contains("|" + token + "|")) return "mask=failed:" + lastFailure;
+        return "mask=pending";
+    }
+
     /** Whether a finished result may be published: it must answer the latest request. */
     static boolean publishable(String resultIdentity, String latest) {
         return resultIdentity != null && resultIdentity.equals(latest);
@@ -127,7 +140,9 @@ final class DepthSource {
         // The scene token is in the identity (rotating collections keep their wallpaper ids).
         String scene = WallpaperScene.token(context);
         String wallpaper = managerSource.wallpaperIdentity();
-        boolean rotating = WallpaperScene.rotating(managerSource.type(managerSource.which()));
+        int type = managerSource.type(managerSource.which());
+        WallpaperScene.lockType(type);
+        boolean rotating = WallpaperScene.rotating(type);
         String identity = identity(wallpaper, scene, width, height, rotation);
         Mask mask = current;
         if (mask != null && mask.identity().equals(identity)) return;
@@ -176,6 +191,8 @@ final class DepthSource {
             current = next;
             clearSolverCache();
             ClockHooks.invalidateGlyphs();
+            // Mask committed: the scene's layout is checked again (no new save, owner or toggle).
+            ClockHooks.depthScene(next.scene(), "mask");
         });
     }
 

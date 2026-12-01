@@ -190,14 +190,28 @@ final class GlyphGlass {
                 // Local adaptation from a fixed, normal-independent display footprint: the backdrop is
                 // already blurred, so this is a continuous low-frequency luminance.
                 float r = b + 6.0;
-                float3 around = (float3(toLinearSrgb(sampleScreen(P + float2(r, r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(r, -r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, -r))))) * 0.25;
-                float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
+                float3 lum = float3(0.2126, 0.7152, 0.0722);
+                float lpp = dot(float3(toLinearSrgb(sampleScreen(P + float2(r, r)))), lum);
+                float lmp = dot(float3(toLinearSrgb(sampleScreen(P + float2(-r, r)))), lum);
+                float lpm = dot(float3(toLinearSrgb(sampleScreen(P + float2(r, -r)))), lum);
+                float lmm = dot(float3(toLinearSrgb(sampleScreen(P + float2(-r, -r)))), lum);
+                float ambient = (lpp + lmp + lpm + lmm) * 0.25;
                 float adapt = mix(1.0 + adaptRange, 1.0 - adaptRange, clamp(ambient, 0.0, 1.0));
-                float rim = key * key * edge * weights.x * adapt;
-                float cool = back * edge * weights.y * adapt;
+                // Round 13: the light comes from the wallpaper, not from a fixed corner. The local
+                // luminance gradient (same four samples) gives the direction of the brighter side;
+                // its strength, relative to the local level, decides how directional the rim is. On
+                // a uniform sky the gradient vanishes and the rim is one thin, even line all around
+                // (key and back averaged); the profile angle only breaks ties on strong gradients.
+                float2 grad = float2((lpp + lpm) - (lmp + lmm), (lpp + lmp) - (lpm + lmm)) * 0.5;
+                float gl = length(grad);
+                float directional = smoothstep(0.04, 0.25, gl / max(ambient, 0.05));
+                float2 towardLight = gl > 0.00001 ? grad / gl : lightDir;
+                float facingW = dot(outward, normalize(mix(lightDir * 0.25, towardLight, 0.8)));
+                float keyW = smoothstep(-0.35, 1.0, facingW);
+                float backW = smoothstep(-0.35, 1.0, -facingW);
+                float even = 0.5 * (weights.x + weights.y) * edge;
+                float rim = mix(even * 0.75, keyW * keyW * edge * weights.x, directional) * adapt;
+                float cool = mix(even * 0.25, backW * edge * weights.y, directional) * adapt;
                 float fresnel = edge * edge * weights.z;
                 float shade = back * band * (1.0 - band) * weights.w;
 
@@ -234,7 +248,13 @@ final class GlyphGlass {
                 return half4(mix(shown, half3(dim.rgb), half(dim.a)), 1.0);
             }
             """;
-    static final int MAX_DIMENSION = 256;
+    /**
+     * Longest side of a glyph's distance raster, in texels. Round 13: 256 left a tall HEGT figure
+     * (~1000 display px) at a quarter scale, a few texels of half-stroke and a stepped rim/bevel on
+     * narrow strokes. 448 keeps a tall figure above ~0.45 texel per display pixel (bilinear field,
+     * sub-pixel contour) for ~0.8 MB per glyph (two ARGB rasters), computed off the main thread.
+     */
+    static final int MAX_DIMENSION = 448;
 
     record Geometry(Bitmap distance, Bitmap thickness, float left, float top, float scale, float halfStroke) {
         /** Bevel in local (glyph) pixels. */

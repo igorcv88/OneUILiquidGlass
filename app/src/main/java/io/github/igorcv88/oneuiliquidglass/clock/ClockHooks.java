@@ -275,11 +275,53 @@ public final class ClockHooks {
         }
     }
 
+    /** Depth layout per scene (round 13): which layout each scene's stretch heights were solved with. */
+    static final DepthPolicy DEPTH_POLICY = new DepthPolicy();
+
+    /** The lock wallpaper's scene changed (any thread): its stretch layout follows the Depth policy. */
+    static void sceneChanged(String token) {
+        if (editorProcess || !installed) return;
+        MAIN.post(() -> depthScene(token, "scene"));
+    }
+
+    /**
+     * Main thread. Depth is the collection's preference, not the saved scene's: a scene shown with a
+     * layout other than the requested one (measured before, by Samsung or by the editor on defaults)
+     * is measured again by Samsung's own manager, once per scene and layout (bounded retries).
+     */
+    static void depthScene(String token, String why) {
+        if (editorProcess || !installed) return;
+        // Before the first snapshot every flag reads off: nothing is re-measured on defaults.
+        if (ConfigClient.revision() == 0) return;
+        boolean depth = enabled(ProductFlags.CLOCK_DEPTH);
+        String before = DEPTH_POLICY.measured(token);
+        boolean measure = DEPTH_POLICY.needsMeasure(token, depth,
+                ConfigClient.override(ProductFlags.CLOCK_DEPTH) != null);
+        String line = "requested=" + DepthPolicy.mode(depth) + " measured=" + before + " action="
+                + (measure ? "remeasure" : "none") + " " + DepthSource.state(token);
+        // One line per change of scene state (not per config/mask callback).
+        if (measure || !(token + line).equals(lastPolicyLine)) {
+            lastPolicyLine = token + line;
+            trace("CLOCK_DEPTH_POLICY", "scene=" + token, line + " why=" + why);
+        }
+        if (measure) StretchExclusion.remeasure(why + ":" + token);
+    }
+
+    private static String lastPolicyLine;
+
     static boolean enabled(String flag) {
         return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(flag);
     }
 
     public static void onConfigChanged() {
+        if (editorProcess) {
+            // Round 13: proof that the editor reads the user's flags (it ran on defaults before).
+            trace("CLOCK_EDITOR_CONFIG", "revision=" + ConfigClient.revision(),
+                    "enabled=" + "1".equals(ConfigClient.override("enabled"))
+                            + " glass=" + enabled(ProductFlags.CLOCK_GLASS)
+                            + " depth=" + enabled(ProductFlags.CLOCK_DEPTH)
+                            + " fill=" + enabled(ProductFlags.CLOCK_FILL));
+        }
         if (!installed) return;
         // Material parameters: rebuilt once per configuration change; glyph shaders follow on redraw.
         java.util.Map<String, Double> values = ClockSettings.values(ConfigClient::override);
@@ -323,6 +365,10 @@ public final class ClockHooks {
             StretchExclusion.remeasure(clearDepth ? "depthOff" : "depthOn");
             // Switched on again: the mask producer starts over (failures and backoff forgotten).
             if (!clearDepth) DepthSource.wallpaperChanged();
+        } else if (!editorProcess) {
+            // Same preference: the scene on screen still follows it (first snapshot after a start).
+            String scene = WallpaperScene.last();
+            if (scene != null) depthScene(scene, "config");
         }
         GLYPHS.forEach((view, state) -> {
             if (clearGlass) {
@@ -339,7 +385,7 @@ public final class ClockHooks {
         SEEN.keySet().forEach(View::invalidate);
     }
 
-    static void event(String name, String detail) {
+    public static void event(String name, String detail) {
         long now = SystemClock.uptimeMillis();
         synchronized (LAST_EVENTS) {
             Long last = LAST_EVENTS.get(name);
@@ -772,6 +818,7 @@ public final class ClockHooks {
         /** Per clock owner: the decision key (mask, every slot's text, transform and face) and result. */
         private final Map<View, String> ownerKey = new WeakHashMap<>();
         private final Map<View, Boolean> ownerResult = new WeakHashMap<>();
+        private final Map<View, String> ownerMaskLogged = new WeakHashMap<>();
 
         /** Every visible digit/colon slot of an owner, in layout order. */
         private List<TextView> ownerSlots(View owner) {
@@ -840,11 +887,15 @@ public final class ClockHooks {
             boolean occlude = DepthMask.groupOccludes(hidden, painted);
             Boolean before = ownerResult.put(owner, occlude);
             ownerKey.put(owner, k);
-            if (before == null || before != occlude) {
+            // Logged on a new decision and once per mask (scene), so every scene of a rotating
+            // collection shows its own decision even when it equals the previous scene's.
+            boolean newMask = !mask.identity().equals(ownerMaskLogged.put(owner, mask.identity()));
+            if (before == null || before != occlude || newMask) {
                 float fraction = painted == 0 ? 0f : hidden / (float) painted;
                 trace("CLOCK_DEPTH_LEGIBILITY", "owner=" + Integer.toHexString(System.identityHashCode(owner)),
                         "clock hidden=" + Math.round(fraction * 100) + "% slots=" + slots.size() + "/" + slots.size()
-                                + (occlude ? " occluded" : " drawnWhole"));
+                                + (occlude ? " occluded" : " drawnWhole") + " scene=" + mask.scene()
+                                + " layout=" + DEPTH_POLICY.measured(mask.scene()));
                 // Every slot follows the same decision in the same frame.
                 for (TextView v : slots) v.invalidate();
             }
@@ -1068,6 +1119,13 @@ public final class ClockHooks {
 
         /** Logs the route actually used, once per change: A/D refract, B does not, native is Samsung's. */
         private void route(String tier, String detail, boolean refraction) {
+            // Wake latency proxy (round 13): screen-on to the first draw recorded with a glass route.
+            // Not the presented frame; one line per wake.
+            if (!editorProcess && !"native".equals(tier)) {
+                long waited = WallpaperScene.wakeLatency();
+                if (waited >= 0) trace("CLOCK_WAKE_LATENCY", "tier=" + tier, "firstGlassDrawMs=" + waited
+                        + " route=" + detail + " epochAdvanced=" + WallpaperScene.lastWakeAdvanced() + " proxy=draw");
+            }
             String next = tier + ":" + detail;
             if (next.equals(route)) return;
             route = next;
@@ -1237,6 +1295,9 @@ public final class ClockHooks {
      * current scale, the profile's bevel clamp, and min(amplitude, foldLimit x bevel).
      */
     static String effective(Glyph glyph, GlyphGlass.Profile profile) {
+        // Flat geometry has no contour field yet: no bevel, no displacement (round 13: the log read
+        // ampPx=0.7(foldCap) there, which is the minimum bevel's cap, not a refraction limit).
+        if (glyph.geometry == null || glyph.geometry.halfStroke() <= 0f) return " bevelPx=0 ampPx=0/" + profile.amplitude() + "(flat)";
         float[] m = glyph.matrixValues;
         float scale = (float) Math.sqrt(Math.abs(m[0] * m[4] - m[1] * m[3]));
         float half = glyph.geometry.halfStroke() * (scale > 0 ? scale : 1f);
