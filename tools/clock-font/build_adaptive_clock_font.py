@@ -43,6 +43,7 @@ STROKE = {100: 24, 700: 70, 900: 96}
 DEFAULT_WEIGHT = 700
 DOT = 1.55                   # colon dot diameter, x stroke
 DOTS = {1: (0.27, 0.73), 1000: (0.41, 0.59)}   # dot centres, fractions of the figure box
+SOFT_CAPS = True             # round ("soft") open terminals, see the round-12 comparison
 ARC_SEGMENTS = 3             # quadratic segments per fillet (any sweep up to 180 degrees)
 GLYPHS = [".notdef", "space", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
           "nine", "colon"]
@@ -162,8 +163,29 @@ def stroke(points, radii, s, closed=False):
         return [offset(els, h, True), offset(els, -h, True)]
     a = offset(els, h, False)
     b = offset(els, -h, False)
-    # Butt caps: left side forward, then the right side backwards.
-    return [a + reverse_open(b)]
+    if not SOFT_CAPS:
+        # Butt caps: left side forward, then the right side backwards.
+        return [a + reverse_open(b)]
+    # Soft (round) terminals: a half circle of the stroke's half width at each open end, same point
+    # structure in every master.
+    first, last = els[0], els[-1]
+    end_dir = norm(sub(last[2], last[1]))
+    start_dir = norm(sub(first[2], first[1]))
+    return [a + cap(last[2], end_dir, h) + reverse_open(b)[1:] + cap(first[1], (-start_dir[0], -start_dir[1]), h)[:-1]]
+
+
+def cap(centre, direction, r):
+    """Half circle from the left side point to the right side point, bulging along direction."""
+    n = left(direction)
+    a0 = math.atan2(n[1], n[0])
+    out = []
+    step = -math.pi / ARC_SEGMENTS
+    for s in range(1, ARC_SEGMENTS + 1):
+        am, a1 = a0 + step * (s - 0.5), a0 + step * s
+        rc = r / math.cos(step / 2)
+        out.append(("q", (centre[0] + rc * math.cos(am), centre[1] + rc * math.sin(am)),
+                    (centre[0] + r * math.cos(a1), centre[1] + r * math.sin(a1))))
+    return out
 
 
 def reverse_open(seq):
@@ -233,13 +255,21 @@ def one(b):
                     (xr, TOP), (xr, b.bottom)])
 
 
+def term(b, f):
+    """Terminal stub length: proportional to the figure height (long, flat-cut stubs of the
+    reference), never shorter than the fillet it ends."""
+    return max(b.R * 1.05, f * (b.yt - b.yb))
+
+
 def two(b):
-    R, L, Rx = b.R, b.L, b.Rx
-    yd = b.y(0.50)
-    pts = [(L, b.yt - R * 1.25), (L, b.yt), (Rx, b.yt), (Rx, yd), (L + b.h * 0.4, b.yb)]
-    a = stroke(pts, [0, R, R, R * 1.2, 0], b.s)
-    bar = polygon([(L - b.h, b.bottom), (L - b.h, b.bottom + b.s), (Rx + b.h, b.bottom + b.s),
-                   (Rx + b.h, b.bottom)])
+    # Arch, straight right side, a smooth reverse curve (two fillets, no angular diagonal) into a
+    # straight left side, then the base bar.
+    R, L, Rx, h = b.R, b.L, b.Rx, b.h
+    y1, y2 = b.y(0.47), b.y(0.28)
+    pts = [(L, b.yt - term(b, .30)), (L, b.yt), (Rx, b.yt), (Rx, y1), (L, y2), (L, b.bottom + h)]
+    a = stroke(pts, [0, R, R, R, R, 0], b.s)
+    bar = polygon([(L - h, b.bottom), (L - h, b.bottom + b.s), (Rx + h, b.bottom + b.s),
+                   (Rx + h, b.bottom)])
     return a + bar
 
 
@@ -248,8 +278,8 @@ def three(b):
     ym = b.y(0.54)
     rm = R * 0.62
     xm = b.cx - WIDTH * 0.06
-    upper = stroke([(L, b.yt - R * 1.15), (L, b.yt), (Rx, b.yt), (Rx, ym), (xm, ym)], [0, R, R, rm, 0], s)
-    lower = stroke([(xm, ym), (Rx, ym), (Rx, b.yb), (L, b.yb), (L, b.yb + R * 1.15)], [0, rm, R, R, 0], s)
+    upper = stroke([(L, b.yt - term(b, .28)), (L, b.yt), (Rx, b.yt), (Rx, ym), (xm, ym)], [0, R, R, rm, 0], s)
+    lower = stroke([(xm, ym), (Rx, ym), (Rx, b.yb), (L, b.yb), (L, b.yb + term(b, .26))], [0, rm, R, R, 0], s)
     return upper + lower
 
 
@@ -259,31 +289,36 @@ def four(b):
     yc = b.y(0.28)
     stem = polygon([(xs - h, b.bottom), (xs - h, TOP), (xs + h, TOP), (xs + h, b.bottom)])
     # Open top: the diagonal stops a gap short of the stem; its top cut is horizontal at the top.
-    gap = s * 0.9
+    gap = s * 0.55
     xt = xs - h - gap - s * 0.5
     diag = stroke([(xt, b.yt), (L, yc), (Rx + h, yc)], [0, 0, 0], s)
     return stem + diag
 
 
 def five(b):
+    # Flat top bar and stem down to mid-height; the bowl leaves the stem in a rounded shoulder (an
+    # arch, not a square corner), straight right side, round bottom, long flat-cut terminal.
     R, L, Rx, s, h = b.R, b.L, b.Rx, b.s, b.h
-    yj = b.y(0.56)
+    yj = b.y(0.44)
+    ya = yj + R * 1.15
     top = stroke([(Rx + h, b.yt), (L, b.yt), (L, yj)], [0, 0, 0], s)
-    bowl = stroke([(L - h, yj), (Rx, yj), (Rx, b.yb), (L, b.yb), (L, b.yb + R * 1.1)], [0, R * 0.85, R, R, 0], s)
+    bowl = stroke([(L, yj), (L, ya), (Rx, ya), (Rx, b.yb), (L, b.yb), (L, b.yb + term(b, .26))],
+                  [0, R, R, R, R, 0], s)
     return top + bowl
 
 
-def six(b, tail=1.2):
+def six(b, tail=.28):
     R, L, Rx = b.R, b.L, b.Rx
     yl = b.y(0.55)
-    hook = stroke([(Rx, b.yt - R * tail), (Rx, b.yt), (L, b.yt), (L, b.yb + R)], [0, R, R, 0], b.s)
+    hook = stroke([(Rx, b.yt - term(b, tail)), (Rx, b.yt), (L, b.yt), (L, b.yb + R)], [0, R, R, 0], b.s)
     return hook + b.loop(b.yb, yl)
 
 
 def seven(b):
     s, h, L, Rx = b.s, b.h, b.L, b.Rx
     xe = b.cx - WIDTH * 0.12
-    return stroke([(L - h, b.yt), (Rx, b.yt), (xe, b.bottom + h * 0.35)], [0, 0, 0], s)
+    # A round terminal sits on the baseline: its centre is half a stroke above it.
+    return stroke([(L - h, b.yt), (Rx, b.yt), (xe, b.bottom + (h if SOFT_CAPS else h * 0.35))], [0, 0, 0], s)
 
 
 def eight(b):
@@ -293,7 +328,7 @@ def eight(b):
 
 def nine(b):
     # A 6 turned half a turn, with a longer tail.
-    contours = six(b, tail=1.7)
+    contours = six(b, tail=.30)
     flip = lambda p: (WIDTH - p[0], (TOP + b.bottom) - p[1])
     return [[(it[0],) + tuple(flip(q) for q in it[1:]) for it in c] for c in contours]
 

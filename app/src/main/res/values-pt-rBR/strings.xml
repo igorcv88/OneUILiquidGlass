@@ -593,7 +593,7 @@
     <string name="clock_geometry_provisional">provisória</string>
     <string name="clock_geometry_none">não medida</string>
     <string name="clock_date">Data no estilo Apple</string>
-    <string name="clock_date_desc">Com o estilo Apple ativo, a data acima do relógio usa uma fonte de texto seminegrito compatível com os números, levemente translúcida quando o vidro está ativo. Desligado: data da Samsung</string>
+    <string name="clock_date_desc">Independente do estilo do relógio e desligada por padrão: a data acima do relógio usa uma fonte de texto seminegrito, levemente translúcida quando o vidro está ativo. Desligada: data da Samsung</string>
     <string name="clock_date_on">Data no estilo Apple ativada</string>
     <string name="clock_date_off">Data da Samsung restaurada</string>
 </resources>

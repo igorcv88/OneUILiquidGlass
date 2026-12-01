@@ -38,8 +38,8 @@ public class ClockDateTest {
         assertEquals(Color.BLACK, date.getCurrentTextColor());
     }
 
-    @Test public void dateFlagIsKnownAndOnByDefault() {
+    @Test public void dateFlagIsKnownAndOffByDefault() {
         assertTrue(ProductFlags.known(ProductFlags.CLOCK_DATE));
-        assertTrue(ProductFlags.defaultEnabled(ProductFlags.CLOCK_DATE));
+        assertFalse("Samsung's date unless the owner opts in", ProductFlags.defaultEnabled(ProductFlags.CLOCK_DATE));
     }
 }
