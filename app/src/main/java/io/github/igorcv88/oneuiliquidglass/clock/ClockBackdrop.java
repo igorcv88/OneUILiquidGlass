@@ -207,6 +207,10 @@ final class ClockBackdrop {
         // then the wallpaper, not an app.
         CaptureBackdrop capture = CaptureBackdrop.of(context, () -> keyguard != null && keyguard.isKeyguardLocked()
                 && power != null && power.isInteractive());
+        capture.rotating = () -> {
+            int type = manager.type(manager.which());
+            return WallpaperScene.rotating(type);
+        };
         fallback = new FallbackBackdrop(live, manager, capture, () -> {
             long now = SystemClock.uptimeMillis();
             if (checkedAt[0] == 0 || now - checkedAt[0] > 1000) {
@@ -470,7 +474,14 @@ final class ClockBackdrop {
         /** WallpaperManager ids are a binder call: re-read at most once a second. */
         @Override public String wallpaperIdentity() {
             long now = SystemClock.uptimeMillis();
-            if (idCache != null && now - idAt < 1000) return idCache;
+            Context sceneContext;
+            try {
+                sceneContext = (Context) appContext.invoke(engine);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                sceneContext = null;
+            }
+            String scene = sceneContext == null ? "s?" : WallpaperScene.token(sceneContext);
+            if (idCache != null && now - idAt < 1000) return idCache + ":" + scene;
             String id;
             try {
                 Context context = (Context) appContext.invoke(engine);
@@ -482,7 +493,7 @@ final class ClockBackdrop {
             }
             idCache = id;
             idAt = now;
-            return id;
+            return id + ":" + scene;
         }
 
         @Override public int[] surfaceSize() {

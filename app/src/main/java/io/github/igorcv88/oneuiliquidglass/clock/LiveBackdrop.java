@@ -77,7 +77,7 @@ final class LiveBackdrop implements LockBackdropSource.Engine {
 
     @Override public String wallpaperIdentity() {
         long now = SystemClock.uptimeMillis();
-        if (idCache != null && now - idAt < 1000) return idCache;
+        if (idCache != null && now - idAt < 1000) return idCache + ":" + WallpaperScene.token(context);
         String id;
         try {
             WallpaperManager wm = WallpaperManager.getInstance(context);
@@ -88,7 +88,7 @@ final class LiveBackdrop implements LockBackdropSource.Engine {
         if (idCache != null && !idCache.equals(id)) lastSize = null;
         idCache = id;
         idAt = now;
-        return id;
+        return id + ":" + WallpaperScene.token(context);
     }
 
     void forgetIdentity() {

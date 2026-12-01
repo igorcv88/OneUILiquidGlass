@@ -65,6 +65,7 @@ public class BackdropRoutesTest {
         Capturer capturer = new Capturer();
         boolean[] ready = {true};
         CaptureBackdrop capture = new CaptureBackdrop(context(), () -> ready[0], capturer);
+        capture.sleeper = ms -> { };
         LockBackdropSourceTest.FakeEngine live = failing("live:5:5", "live:dressroom:surface:noFrame");
         LockBackdropSourceTest.FakeEngine manager = failing("mgr:5:5:t7", "manager:animatedType7");
         FallbackBackdrop fallback = new FallbackBackdrop(live, manager, capture, () -> true);
@@ -83,7 +84,7 @@ public class BackdropRoutesTest {
         assertArrayEquals("display space: no surface offset", new float[] {0f, 0f}, fallback.wallpaperOffsets(), 0f);
         // Reused while the identity holds: no capture per frame.
         for (int i = 0; i < 5; i++) assertSame(frame, source.current());
-        assertEquals(1, capturer.calls);
+        assertEquals("one settled acquisition: two agreeing captures", 2, capturer.calls);
         // A direct source recovers (e.g. the live provider answers): it takes over on the next generation.
         live.nativeResult = "live:direct:surface";
         source.wallpaperChanged();
@@ -97,6 +98,7 @@ public class BackdropRoutesTest {
         Capturer capturer = new Capturer();
         boolean[] ready = {false};
         CaptureBackdrop capture = new CaptureBackdrop(context(), () -> ready[0], capturer);
+        capture.sleeper = ms -> { };
         Bitmap target = Bitmap.createBitmap(20, 40, Bitmap.Config.ARGB_8888);
         assertEquals("!capture:notOnLockScreen", capture.drawNative(target));
         assertEquals("nothing captured off the lock screen", 0, capturer.calls);
@@ -110,6 +112,7 @@ public class BackdropRoutesTest {
     @Test public void captureIsAlignedWithTheDisplayInTheFullComposition() {
         Capturer capturer = new Capturer();
         CaptureBackdrop capture = new CaptureBackdrop(context(), () -> true, capturer);
+        capture.sleeper = ms -> { };
         LockBackdropSource source = new LockBackdropSource(DIRECT, DIRECT, null, new LockBackdropSourceTest.Events());
         source.setFallback(new FallbackBackdrop(failing("l", "live:x"), failing("m", "manager:x"), capture, () -> false));
         source.setEnabled(true);
@@ -151,7 +154,8 @@ public class BackdropRoutesTest {
         });
         int centre = out.getPixel(60, 60), edge = out.getPixel(60 - 49, 60);
         // Body: only the profile's milky lift as a faint white veil, never an opaque fill.
-        assertTrue("translucent body " + Integer.toHexString(centre), Color.alpha(centre) < 40);
+        // Round 12 default lift 0.22 (calibrated visible body): still a translucent veil.
+        assertTrue("translucent body " + Integer.toHexString(centre), Color.alpha(centre) < 64);
         assertTrue("lit rim " + Integer.toHexString(edge), Color.alpha(edge) > Color.alpha(centre) + 30);
         // Light 0: nothing at all (the Samsung body alone).
         GlyphGlass.Profile dark = GlyphGlass.Profile.of(java.util.Map.of("clock.light.intensity", 0.0));

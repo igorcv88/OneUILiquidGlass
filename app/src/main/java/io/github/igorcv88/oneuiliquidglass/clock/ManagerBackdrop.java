@@ -96,7 +96,7 @@ final class ManagerBackdrop implements LockBackdropSource.Engine {
     /** Lock and system wallpaper ids plus type: changes with every wallpaper change. Cached 1 s. */
     @Override public String wallpaperIdentity() {
         long now = SystemClock.uptimeMillis();
-        if (idCache != null && now - idAt < 1000) return idCache;
+        if (idCache != null && now - idAt < 1000) return idCache + ":" + WallpaperScene.token(context);
         String id;
         try {
             WallpaperManager wm = manager();
@@ -107,7 +107,7 @@ final class ManagerBackdrop implements LockBackdropSource.Engine {
         }
         idCache = id;
         idAt = now;
-        return id;
+        return id + ":" + WallpaperScene.token(context);
     }
 
     void forgetIdentity() {
@@ -137,6 +137,10 @@ final class ManagerBackdrop implements LockBackdropSource.Engine {
         }
         int type = type(which);
         if (!stillType(type)) return "!manager:animatedType" + type;
+        // A rotating collection keeps its ids while the photo changes; the stored image (cropped or
+        // file) cannot be proven to be the photo on screen now, so this route declines and the
+        // capture route (what SurfaceFlinger shows) serves it.
+        if (WallpaperScene.rotating(type)) return "!manager:rotatingUnproven";
         Image image;
         try {
             image = load(which, surface[0], surface[1]);

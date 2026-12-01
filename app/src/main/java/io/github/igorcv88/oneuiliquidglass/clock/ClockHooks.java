@@ -852,6 +852,9 @@ public final class ClockHooks {
             }
             glyph.depthLocal = null;
             if (mask == null || mask.width() != depthDisplay.x || mask.height() != depthDisplay.y) return null;
+            // Texture and mask change as one unit: a mask of another scene (rotating wallpaper) is
+            // never clipped, even before the producer has replaced it.
+            if (!editorProcess && !mask.scene().equals(WallpaperScene.token(view.getContext()))) return null;
             view.getRootView().getLocationOnScreen(depthRoot);
             depthMatrix.reset();
             view.transformMatrixToGlobal(depthMatrix);
