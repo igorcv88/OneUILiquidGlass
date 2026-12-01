@@ -49,10 +49,11 @@ public class ProjectionContractTest {
         RectF glyph = new RectF(0, 0, 200, 400);
         // A window/root offset applied twice pushes the glyph below the photo: the shader would clamp
         // to the bottom row (the mountains' colour over every digit).
-        GlyphGlass.Projection p = GlyphGlass.project(at(300, 3000, 1f), glyph, 0, 0, DW, DH, TW, TH);
+        // Box 3100..3500 on a 3120 display: texture rows 1550..1750 of 1560, 95% clamped.
+        GlyphGlass.Projection p = GlyphGlass.project(at(300, 3100, 1f), glyph, 0, 0, DW, DH, TW, TH);
         assertFalse(p.describe(), p.ok());
         assertEquals("outside", p.verdict());
-        assertTrue(p.outside() > .7f);
+        assertEquals(.95f, p.outside(), .01f);
         // Wrong surface origin (stale offsets) of a full display: the same.
         assertFalse(GlyphGlass.project(at(300, 600, 1f), glyph, -1440, 0, DW, DH, TW, TH).ok());
     }
