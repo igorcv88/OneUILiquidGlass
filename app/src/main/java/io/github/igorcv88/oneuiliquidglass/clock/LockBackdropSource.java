@@ -30,8 +30,11 @@ import java.util.concurrent.Executor;
 final class LockBackdropSource {
     /** Texture scale relative to the wallpaper surface; the aspect ratio is kept exactly. */
     static final float TEXTURE_SCALE = .5f;
-    /** Gaussian sigma of the transmitted blur, in surface pixels. */
-    static final float BLUR_SIGMA_PIXELS = 7f;
+    /**
+     * Gaussian sigma of the transmitted blur, in surface pixels. Clock profile: a discrete blur so
+     * the refraction stays readable through the glyph (was 7 before the seventh round).
+     */
+    static final float BLUR_SIGMA_PIXELS = 4.5f;
 
     interface Engine {
         boolean mainLock();

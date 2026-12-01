@@ -82,21 +82,33 @@ final class GlyphGlass {
                 half3 linear = toLinearSrgb(c);
                 float luma = dot(float3(linear), float3(0.2126, 0.7152, 0.0722));
 
+                // Lighting uses its own low-pass normal (thickness.gb), so stroke-level curvature
+                // shades the rim while raster noise in the refraction normal does not.
+                half4 local = thickness.eval(uv);
+                float2 smooth = float2(local.g, local.b) * 2.0 - 1.0;
+                float sl = length(smooth);
+                smooth = sl > 0.05 ? smooth / sl : inward;
                 // Screen-space outward normal; light from the upper left in display space.
-                float2 outward = -(axisX * inward.x + axisY * inward.y);
+                float2 outward = -(axisX * smooth.x + axisY * smooth.y);
                 float ol = length(outward);
                 outward = ol > 0.0001 ? outward / ol : float2(0.0);
                 float facing = dot(outward, normalize(float2(-0.55, -0.83)));
-                float band = clamp(1.0 - depth / max(b, 1.0), 0.0, 1.0);
-                // Local adaptation: the rim reads against the luminance just outside the glyph.
-                float2 outside = p - inward * (b * 0.6 + 2.0);
-                float3 around = float3(toLinearSrgb(sampleAt(outside)));
+                float band = 1.0 - smoothstep(0.0, max(b, 1.0), depth);
+                // Local adaptation from a fixed, normal-independent footprint around the pixel: the
+                // backdrop is already blurred, so this is a continuous low-frequency luminance.
+                float r = b + 6.0;
+                float3 around = (float3(toLinearSrgb(sampleAt(p + float2(r, r))))
+                        + float3(toLinearSrgb(sampleAt(p + float2(-r, r))))
+                        + float3(toLinearSrgb(sampleAt(p + float2(r, -r))))
+                        + float3(toLinearSrgb(sampleAt(p + float2(-r, -r))))) * 0.25;
                 float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
                 float adapt = mix(1.30, 0.70, clamp(ambient, 0.0, 1.0));
-                float rim = pow(max(facing, 0.0), 2.2) * band * band * 0.50 * adapt;
-                float cool = pow(max(-facing, 0.0), 1.6) * band * band * 0.12 * adapt;
+                float key = smoothstep(-0.25, 1.0, facing);
+                float back = smoothstep(-0.25, 1.0, -facing);
+                float rim = key * key * band * band * 0.50 * adapt;
+                float cool = back * band * band * 0.12 * adapt;
                 float fresnel = band * band * band * 0.08;
-                float shade = pow(max(-facing, 0.0), 1.2) * band * (1.0 - band) * 0.20;
+                float shade = back * band * (1.0 - band) * 0.20;
 
                 // Clean transmission: no additive veil (blacks stay black), a slight gain and saturation.
                 half l = half(luma);
@@ -116,6 +128,17 @@ final class GlyphGlass {
         }
     }
 
+    /**
+     * Glass with no contour: every pixel is deeper than any bevel, so there is no displacement and
+     * no rim. Drawn while a new glyph's field is computed, so a changed digit stays glass (flat)
+     * instead of switching to the solid native material; no other glyph's field is reused.
+     */
+    static Geometry flat() {
+        Bitmap distance = Bitmap.createBitmap(new int[] {0xffff8080}, 1, 1, Bitmap.Config.ARGB_8888);
+        Bitmap thickness = Bitmap.createBitmap(new int[] {0xff008080}, 1, 1, Bitmap.Config.ARGB_8888);
+        return new Geometry(distance, thickness, 0f, 0f, 1f, 0f);
+    }
+
     static Geometry rasterize(Path outline) {
         RectF box = new RectF();
         outline.computeBounds(box, true);
@@ -132,17 +155,14 @@ final class GlyphGlass {
         canvas.drawPath(outline, new Paint(Paint.ANTI_ALIAS_FLAG));
         int[] pixels = new int[w * h];
         image.getPixels(pixels, 0, w, 0, 0, w, h);
-        float[] field = ContourDistance.field(pixels, w, h);
+        float[] signed = ContourDistance.signed(pixels, w, h);
+        float[] field = signed.clone();
+        for (int i = 0; i < field.length; i++) field[i] = Math.max(0f, field[i]);
         float half = ContourDistance.halfStroke(field, w, h) / scale;
         float[] local = ContourDistance.thickness(field, w, h);
-        int[] thick = new int[w * h];
-        for (int i = 0; i < thick.length; i++) {
-            int v = Math.round(Math.min(local[i], ContourDistance.RANGE) * 255f / ContourDistance.RANGE);
-            thick[i] = 0xff000000 | v << 16;
-        }
+        int[] thick = ContourDistance.encodeLighting(signed, local, w, h);
         Bitmap thickness = Bitmap.createBitmap(thick, w, h, Bitmap.Config.ARGB_8888);
-        ContourDistance.encode(pixels, w, h);
-        image.setPixels(pixels, 0, w, 0, 0, w, h);
+        image.setPixels(ContourDistance.encode(signed, w, h), 0, w, 0, 0, w, h);
         return new Geometry(image, thickness, left, top, scale, half);
     }
 
