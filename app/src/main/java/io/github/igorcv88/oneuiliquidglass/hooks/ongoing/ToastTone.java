@@ -15,6 +15,7 @@ import io.github.igorcv88.oneuiliquidglass.glass.LiveGlassDrawable;
 import io.github.igorcv88.oneuiliquidglass.glass.Material;
 import io.github.igorcv88.oneuiliquidglass.glass.ShadeTone;
 import io.github.igorcv88.oneuiliquidglass.glass.Tuning;
+import io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast;
 
 /** A tone lease scoped to one classified SystemUI text toast. Never touches app icons or duration. */
 final class ToastTone {
@@ -78,13 +79,23 @@ final class ToastTone {
             Material m = ShadeTone.materialForInk((float) luma, scene, false, nativeLight);
             scene = m.light;
             int veil = m.swap ? m.veil : ShadeTone.overNative(m.veil, drawable.currentTint());
+            // Text contrast alone does not separate a white pane from a white backdrop.
+            // A dark-ink toast needs a small neutral density difference and a dark edge
+            // component which cannot be cancelled by the additive white glass light.
+            boolean darkInk = m.swap ? m.light : !nativeLight;
+            int base = veil != 0 ? veil : drawable.currentTint();
+            int separation = ToastSurfaceContrast.bodyVeil((float) luma, darkInk);
+            if (separation != 0) veil = ShadeTone.overNative(separation, base);
             drawable.setContrastVeil(veil);
+            int rimAlpha = ToastSurfaceContrast.rimAlpha((float) luma, darkInk);
+            drawable.setToastSeparation(rimAlpha);
             Tuning t = Tuning.get();
             drawable.setContrastEdge(m.light, t.lightEdge, m.light ? t.lightOutline : 0f);
             if (m.swap) ink.apply(content, m.light ? Color.BLACK : Color.WHITE);
             else ink.restore();
             Probe.log("TOAST_CONTRAST", "luma=" + String.format(java.util.Locale.ROOT, "%.2f", luma)
-                    + " light=" + m.light + " swap=" + m.swap);
+                    + " light=" + m.light + " swap=" + m.swap
+                    + " bodyVeil=" + Integer.toHexString(veil) + " rimAlpha=" + rimAlpha);
         });
         main.postDelayed(tick, SAMPLE_MS);
     }
@@ -97,6 +108,7 @@ final class ToastTone {
         if (drawable != null) {
             drawable.setContrastVeil(0);
             drawable.setContrastEdge(false, 0f, 0f);
+            drawable.setToastSeparation(0);
         }
         drawable = null;
         host.clear();

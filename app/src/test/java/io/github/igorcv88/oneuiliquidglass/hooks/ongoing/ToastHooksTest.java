@@ -247,5 +247,22 @@ public class ToastHooksTest {
         ink.restore();
         assertEquals(0xff123456, label.getCurrentTextColor());
     }
+
+    @Test public void brightBackdropNeedsSurfaceSeparationEvenWithNativeDarkInk() {
+        int veil = io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.bodyVeil(1f, true);
+        assertEquals(0x1a000000, veil);
+        int tint = io.github.igorcv88.oneuiliquidglass.glass.ShadeTone.overNative(veil, 0x40ffffff);
+        int overWhite = io.github.igorcv88.oneuiliquidglass.glass.ShadeTone.overNative(tint, 0xffffffff);
+        assertEquals(0xffe5e5e5, overWhite);
+        assertEquals(42, io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.rimAlpha(1f, true));
+        for (float luma : new float[]{0f, .5f, .72f}) {
+            assertEquals(0, io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.bodyVeil(luma, true));
+            assertEquals(0, io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.rimAlpha(luma, true));
+        }
+        assertEquals(0, io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.bodyVeil(1f, false));
+        assertEquals(0, io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.rimAlpha(Float.NaN, true));
+        int mid = io.github.igorcv88.oneuiliquidglass.glass.ToastSurfaceContrast.rimAlpha(.86f, true);
+        assertTrue(mid > 0 && mid < 42);
+    }
 }
 

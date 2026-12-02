@@ -1,3 +1,15 @@
+# Round 15c — exact distance to the vector outline (rim thickness and pixelated bevel)
+
+Owner's photos after `6ba96c9` (bevel on: pixelated bevel; bevel off: a rim whose thickness rose and fell abruptly) point at the field, not at the bevel model: the same field feeds the rim (thickness), the bevel (depth), the refraction direction and the relief (normals). The field was an anti-aliased Euclidean distance transform of the rasterized coverage (Gustavson's area-to-edge model), whose edge estimate errs by a fraction of a pixel depending on edge angle and sub-pixel position.
+
+`VectorDistance`: the outline is flattened (`Path.approximate`, 0.05 raster px) and every pixel within 48 raster px of the contour takes its exact distance to the nearest segment; coverage decides only the sign; the transform remains the far field and the fallback. Host measurements:
+- Field error within 6 px of a circle's edge: 0.287 px → 0.100 px (the rest is the 8-bit encoding).
+- Rim brightness along a ring (4x supersampled, uniform backdrop): octagonal 45° modulation ~7% and roughness 1.19 → one smooth period of 2.8% (the relief) and roughness 0.78. The continuity test now bounds roughness < 1.0 and modulation < 4.5%.
+- Boards: `renders/round15/r15-thick-ab.png` (thick stroke, half 35 px; left transform, right vector) and `r15-bevel-zoom-edt-vs-vector.png` (4x crop of the bevel on a light backdrop: rippled bands vs continuous ones).
+- Raster cost, tall figure, host JVM: 18 ms → 29 ms, on the field worker.
+
+Not addressed: the field is still encoded in 8 bits up to 32 raster px; a half-stroke above ~33 px puts the end of the bevel at that limit. Device validation pending.
+
 # Round 15b — wrong backdrop content kept for minutes; relief toned down
 
 Owner's photo after `37f10a5`: the glass showed grey/white where trees are behind the digits, with chrome-like bands; it persisted across wakes until the lock-screen editor was opened. Log (`OULG_CLOCK`, 20:37–20:40):

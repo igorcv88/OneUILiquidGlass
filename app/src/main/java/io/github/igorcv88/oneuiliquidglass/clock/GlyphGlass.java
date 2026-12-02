@@ -301,6 +301,10 @@ final class GlyphGlass {
         int[] pixels = new int[w * h];
         image.getPixels(pixels, 0, w, 0, 0, w, h);
         float[] signed = ContourDistance.signed(pixels, w, h);
+        // Round 15: exact distance to the vector outline near the contour (the anti-aliased
+        // transform stays as the far field and the fallback).
+        float[] segments = VectorDistance.segments(outline, scale, left, top);
+        if (segments != null && VectorDistance.enabled) VectorDistance.refine(signed, w, h, segments);
         float[] field = signed.clone();
         for (int i = 0; i < field.length; i++) field[i] = Math.max(0f, field[i]);
         float half = ContourDistance.halfStroke(field, w, h) / scale;  // local px
