@@ -325,7 +325,7 @@ final class NowBarHooks {
         }
         ImageView icon = c.icon.target();
         if (icon == null || !LiveChipHooks.within(icon, card)) icon = findIcon(card);
-        c.icon.sync(icon, shown, packageName);
+        c.icon.syncRetainingTone(icon, shown, packageName);
         // The expanded header and its secondary/info glyphs share one luma decision.
         ImageView expandedIcon = expandedRoot == null ? null : expandedHeaderIcon(expandedRoot);
         Drawable expandedBefore = expandedIcon == null ? null : expandedIcon.getDrawable();

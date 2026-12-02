@@ -59,6 +59,14 @@ final class LockBackdropSource {
         String stateKey();
         /** Native draw into {@code target}; returns the route used, or a "!reason" on failure. */
         String drawNative(Bitmap target);
+
+        /**
+         * A capture for the wake content check (round 15): the source already in use only, without
+         * changing which source is chosen (it runs beside production). Default: none.
+         */
+        default String checkNative(Bitmap target) {
+            return "!check:unsupported";
+        }
         /** Copies the wallpaper surface buffer, scaled, into {@code target}; null or "!reason". */
         String copySurface(Bitmap target);
     }
@@ -78,9 +86,24 @@ final class LockBackdropSource {
     interface Listener {
         void backdropChanged(Frame frame);
         void backdropRejected(String stage, String reason, long revision, String route);
+
+        /** A scene's earlier texture is served again (same identity) while a fresh one is made. */
+        default void backdropReused(Frame frame) {}
+
+        /** Content check of the texture in use: {@code diff} -1 when no check could be made. */
+        default void backdropVerified(Frame frame, String why, float diff, boolean replaced) {}
     }
 
     private final Executor worker, main;
+    /**
+     * Wake content checks run here, never on the production worker: a scene change during a check
+     * must not wait behind it (the texture for the new scene is produced at once).
+     */
+    private Executor verifier;
+
+    void verifier(Executor executor) {
+        verifier = executor;
+    }
     private final Replay replay;
     private final Listener listener;
     private final BackdropEpoch epoch = new BackdropEpoch();
@@ -105,7 +128,32 @@ final class LockBackdropSource {
     private volatile float blur = BLUR_SIGMA_PIXELS;
 
     void setBlur(float sigma) {
-        blur = Math.max(0f, Math.min(12f, sigma));
+        float next = Math.max(0f, Math.min(12f, sigma));
+        if (next != blur) recent.clear();
+        blur = next;
+    }
+
+    /**
+     * Round 14 (P0-B/C): textures already produced for the scenes of a rotating collection. A
+     * collection keeps one scene id per photo (the same token comes back on the next lap), but only
+     * the current scene had a texture, so every wake re-ran the settled capture and the clock went
+     * native, then rim-only, then glass (~1-1.5 s). Keyed by the full identity (wallpaper ids, scene
+     * token, native state), surface size, engine and blur: another photo, crop or state never
+     * matches. Cleared on a real wallpaper change, engine loss, blur change and switch-off.
+     */
+    static final int RECENT_SCENES = 3;
+    private final java.util.LinkedHashMap<String, Frame> recent = new java.util.LinkedHashMap<>(8, .75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Frame> eldest) {
+            return size() > RECENT_SCENES;
+        }
+    };
+
+    private String recentKey(Engine e, String identity, int width, int height) {
+        return System.identityHashCode(e) + "|" + identity + "|" + width + "x" + height + "|" + blur;
+    }
+
+    int recentScenes() {
+        return recent.size();
     }
     private String lastReason;
 
@@ -156,6 +204,7 @@ final class LockBackdropSource {
     /** Main thread. Destroy, which/surface/dim change: drop the texture, rebuild on demand. */
     void invalidate(Engine source, boolean destroyed) {
         if (destroyed) known.remove(source);
+        recent.values().removeIf(f -> f.engine == source);
         if (engine.get() != source) return;
         if (destroyed) {
             engine = new WeakReference<>(null);
@@ -172,6 +221,7 @@ final class LockBackdropSource {
      * differs.
      */
     void wallpaperChanged() {
+        recent.clear();
         generation++;
         select();
         if (enabled) request();
@@ -186,6 +236,7 @@ final class LockBackdropSource {
         exhaustedAt = 0;
         if (!on) {
             frame = null;
+            recent.clear();
             epoch.update(null);
         }
     }
@@ -205,8 +256,17 @@ final class LockBackdropSource {
         // same wallpaper identity and surface size. A different identity is never served.
         f = frame;
         int[] size = e.surfaceSize();
+        String id = identity(e);
         if (f != null && size != null && f.width == size[0] && f.height == size[1]
-                && Objects.equals(f.identity, identity(e))) return f;
+                && Objects.equals(f.identity, id)) return f;
+        // The same scene shown again: its own texture, while a fresh one is produced.
+        Frame kept = size == null ? null : recent.get(recentKey(e, id, size[0], size[1]));
+        if (kept != null && kept.engine == e && Objects.equals(kept.identity, id)) {
+            frame = kept;
+            reused++;
+            listener.backdropReused(kept);
+            return kept;
+        }
         reject("forView", working ? "rendering" : attempts >= MAX_ATTEMPTS ? "producerFailed" : "stale");
         return null;
     }
@@ -275,6 +335,7 @@ final class LockBackdropSource {
     private long exhaustedAt, startedAt;
     private String lastFailure = "none";
     private long published;
+    private long reused;
     /** Test hook: the clock used for backoff and stuck detection. */
     java.util.function.LongSupplier clock = android.os.SystemClock::uptimeMillis;
 
@@ -292,6 +353,7 @@ final class LockBackdropSource {
         return "engine=" + (e == null ? "none" : e.getClass().getSimpleName()) + " enabled=" + enabled
                 + " working=" + working + " attempts=" + attempts + "/" + MAX_ATTEMPTS + " cycles=" + cycles
                 + " ready=" + epoch.ready() + " rev=" + epoch.revision() + " published=" + published
+                + " reused=" + reused + " recent=" + recent.size()
                 + " lastFailure=" + lastFailure;
     }
 
@@ -360,10 +422,120 @@ final class LockBackdropSource {
         }
     }
 
-    private record Produced(Bitmap bitmap, String route, String reason) {}
+    private record Produced(Bitmap bitmap, String route, String reason, float[] signature) {
+        Produced(Bitmap bitmap, String route, String reason) {
+            this(bitmap, route, reason, null);
+        }
+    }
+
+    /**
+     * Round 15 (owner's photo after 37f10a5): the glass showed another image than the wallpaper behind
+     * it, for minutes, until the editor was opened. The projection was right (sample box on the
+     * clock, out=0%); the texture (one generation, the same scene identity at every wake) held wrong
+     * content: a capture made while the wallpaper looked different (blurred, dimmed, mid-transition)
+     * that passed the settle test because it was still. Identity alone never invalidated it. Now the
+     * capture route's content is checked on every wake, in the background, with the old texture
+     * kept on screen: a low-resolution luminance signature of a fresh capture against the one in
+     * use; a texture that differs is replaced.
+     */
+    static final int SIG_W = 12, SIG_H = 26;
+    static final float VERIFY_DIFF = .06f;
+    private final java.util.Map<Bitmap, float[]> signatures = new java.util.WeakHashMap<>();
+    private boolean verifying;
+
+    /** Mean linear-ish luma (0..1) per cell of a SIG_W x SIG_H grid. */
+    static float[] signature(int[] px, int w, int h) {
+        float[] sum = new float[SIG_W * SIG_H];
+        int[] count = new int[SIG_W * SIG_H];
+        for (int y = 0; y < h; y++) {
+            int cy = Math.min(SIG_H - 1, y * SIG_H / h);
+            for (int x = 0; x < w; x++) {
+                int c = px[y * w + x], cx = Math.min(SIG_W - 1, x * SIG_W / w), i = cy * SIG_W + cx;
+                sum[i] += (.2126f * ((c >> 16) & 255) + .7152f * ((c >> 8) & 255) + .0722f * (c & 255)) / 255f;
+                count[i]++;
+            }
+        }
+        for (int i = 0; i < sum.length; i++) sum[i] = count[i] == 0 ? 0 : sum[i] / count[i];
+        return sum;
+    }
+
+    /** Mean absolute difference of two signatures. */
+    static float difference(float[] a, float[] b) {
+        if (a == null || b == null || a.length != b.length) return Float.NaN;
+        float d = 0;
+        for (int i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]);
+        return d / a.length;
+    }
+
+    /**
+     * Main thread. Re-captures the current scene in the background and replaces the texture in use
+     * only when its content differs. Capture route only (engine routes draw the wallpaper itself);
+     * never while a production runs; the result is dropped if the scene or key changed meanwhile.
+     */
+    void verify(String why) {
+        if (!enabled || working || verifying) return;
+        Engine e = engine.get();
+        Frame f = frame;
+        if (e == null || f == null || f.engine != e || f.route == null || !f.route.startsWith("capture")) return;
+        Object key = key(e);
+        if (key == null || !Objects.equals(key, epoch.key()) || !epoch.ready()) return;
+        float[] before = signatures.get(f.bitmap);
+        int[] size = e.surfaceSize();
+        if (before == null || size == null) return;
+        Observation seen = observation;
+        long token = epoch.revision();
+        verifying = true;
+        try {
+            (verifier != null ? verifier : worker).execute(() -> {
+                Produced p;
+                try {
+                    p = produce(e, size[0], size[1], seen, true);
+                } catch (Throwable t) {
+                    p = new Produced(null, null, "exception:" + t.getClass().getSimpleName());
+                }
+                Produced done = p;
+                main.execute(() -> verified(e, key, token, f, size, done, before, why));
+            });
+        } catch (RuntimeException rejected) {
+            verifying = false;
+        }
+    }
+
+    private void verified(Engine e, Object key, long token, Frame f, int[] size, Produced done, float[] before,
+            String why) {
+        verifying = false;
+        boolean still = frame == f && engine.get() == e && token == epoch.revision() && Objects.equals(key, epoch.key())
+                && Objects.equals(key, key(e)) && Objects.equals(f.identity, identity(e));
+        if (done.bitmap == null || done.signature == null || !still || done.route == null
+                || !done.route.startsWith("capture")) {
+            if (done.bitmap != null) done.bitmap.recycle();
+            listener.backdropVerified(f, why + (still ? ":" + (done.reason == null ? "noCapture" : done.reason) : ":superseded"),
+                    -1f, false);
+            return;
+        }
+        float diff = difference(before, done.signature);
+        if (!(diff > VERIFY_DIFF)) {
+            done.bitmap.recycle();
+            listener.backdropVerified(f, why, diff, false);
+            return;
+        }
+        Frame next = new Frame(done.bitmap, size[0], size[1], token, done.route, e, identity(e));
+        signatures.put(done.bitmap, done.signature);
+        // The previous texture may still be referenced by a recorded display list: never recycled.
+        frame = next;
+        recent.put(recentKey(e, next.identity, size[0], size[1]), next);
+        published++;
+        listener.backdropVerified(next, why, diff, true);
+        listener.backdropChanged(next);
+    }
 
     /** Worker thread. */
     Produced produce(Engine e, int width, int height, Observation seen) {
+        return produce(e, width, height, seen, false);
+    }
+
+    /** {@code check}: the wake content check, through {@link Engine#checkNative} only. */
+    Produced produce(Engine e, int width, int height, Observation seen, boolean check) {
         android.graphics.Point t = NativeProjection.size(width, height, TEXTURE_SCALE);
         List<String> failures = new ArrayList<>(3);
         Bitmap soft;
@@ -373,8 +545,8 @@ final class LockBackdropSource {
         } catch (RuntimeException | OutOfMemoryError oom) {
             return new Produced(null, null, "allocation");
         }
-        route = attempt(e.drawNative(soft), soft, failures);
-        if (route == null) {
+        route = attempt(check ? e.checkNative(soft) : e.drawNative(soft), soft, failures);
+        if (route == null && !check) {
             soft.eraseColor(0);
             route = attempt(e.copySurface(soft), soft, failures);
         }
@@ -389,6 +561,7 @@ final class LockBackdropSource {
         }
         int[] pixels = new int[t.x * t.y];
         soft.getPixels(pixels, 0, t.x, 0, 0, t.x, t.y);
+        float[] signature = signature(pixels, t.x, t.y);
         float sigma = blur * TEXTURE_SCALE;
         if (sigma > 0f) BackdropBlur.gaussian(pixels, t.x, t.y, sigma);
         soft.setPixels(pixels, 0, t.x, 0, 0, t.x, t.y);
@@ -399,7 +572,7 @@ final class LockBackdropSource {
             // Host JVM or a missing GPU: the software texture is still a valid shader input.
         }
         if (uploaded != null) soft.recycle();
-        return new Produced(uploaded != null ? uploaded : soft, route, null);
+        return new Produced(uploaded != null ? uploaded : soft, route, null, signature);
     }
 
     private static String fail(List<String> failures, String reason) {
@@ -445,6 +618,8 @@ final class LockBackdropSource {
                     identity(e));
             // The previous texture may still be referenced by a recorded display list: never recycle it.
             frame = published;
+            if (produced.signature != null) signatures.put(produced.bitmap, produced.signature);
+            recent.put(recentKey(e, published.identity, size[0], size[1]), published);
             lastReason = null;
             listener.backdropChanged(published);
         }

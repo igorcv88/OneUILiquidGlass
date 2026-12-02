@@ -136,7 +136,13 @@ public final class ConfigClient {
                         } catch (RuntimeException e) {
                             // Keep the snapshot; the first few failures should be diagnosable
                             // instead of silently looking like a delayed/impossible live setting.
-                            if (failedReads++ < 3) Probe.error("CONFIG_READ_FAILED", e);
+                            if (failedReads++ < 3) {
+                                Probe.error("CONFIG_READ_FAILED", e);
+                                // The editor's clock runs on defaults (all off) until a read works:
+                                // say so in the clock's own log, metadata only.
+                                if (readOnly) ClockHooks.event("CLOCK_EDITOR_CONFIG",
+                                        "readFailed=" + e.getClass().getSimpleName());
+                            }
                         }
                         worker.removeCallbacks(this);
                         worker.postDelayed(this, 10000);

@@ -59,8 +59,22 @@ final class GeometryJobs {
     private final LongSupplier clock;
     private final Listener listener;
 
+    /**
+     * Whether a contour is still shown flat by some slot (read on the worker, so thread-safe). Round
+     * 14: drag/resize and minute changes queued up to 80 jobs; contours no longer on screen were
+     * rastered before the ones shown, so the current slots stayed flat for seconds (2266 ms).
+     */
+    private final java.util.function.Predicate<Contour> wanted;
+    static final String STALE = "stale";
+
     GeometryJobs(Lanes lanes, Consumer<Runnable> main, Function<Path, GlyphGlass.Geometry> raster, LongSupplier clock,
             Listener listener) {
+        this(lanes, main, raster, clock, listener, k -> true);
+    }
+
+    GeometryJobs(Lanes lanes, Consumer<Runnable> main, Function<Path, GlyphGlass.Geometry> raster, LongSupplier clock,
+            Listener listener, java.util.function.Predicate<Contour> wanted) {
+        this.wanted = wanted;
         this.lanes = lanes;
         this.main = main;
         this.raster = raster;
@@ -98,6 +112,10 @@ final class GeometryJobs {
                 GlyphGlass.Geometry result = null;
                 String reason = null;
                 try {
+                    if (visible && !wanted.test(key)) {
+                        main.accept(() -> complete(key, null, STALE, attempt));
+                        return;
+                    }
                     Path p = path.get();
                     if (p == null || p.isEmpty()) reason = "emptyPath";
                     else {
@@ -130,6 +148,9 @@ final class GeometryJobs {
         if (geometry != null) {
             states.remove(key);
             listener.delivered(key, geometry, s.queuedAt, attempt, s.visible);
+        } else if (STALE.equals(reason)) {
+            // No slot shows it any more: not a failure, no backoff; asked again if shown again.
+            states.remove(key);
         } else {
             fail(key, s, reason, attempt);
         }
@@ -168,9 +189,10 @@ final class GeometryJobs {
             return true;
         }
 
+        /** Newest visible request first (the contour on screen now), then prewarm in order. */
         synchronized Runnable next() throws InterruptedException {
             while (visible.isEmpty() && prewarm.isEmpty()) wait();
-            return !visible.isEmpty() ? visible.poll() : prewarm.poll();
+            return !visible.isEmpty() ? visible.pollLast() : prewarm.poll();
         }
 
         synchronized int queued() {

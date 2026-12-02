@@ -61,12 +61,69 @@ final class WallpaperScene {
         if (!cached.equals(lastLogged)) {
             lastLogged = cached;
             ClockHooks.trace("CLOCK_SCENE", "token=" + cached, "source=" + (scene != null ? "sceneId" : "wakeEpoch"));
+            ClockHooks.sceneChanged(cached);
         }
         return cached;
     }
 
+    /** Last token handed out (logged), or null before the first draw. */
+    static synchronized String last() {
+        return lastLogged;
+    }
+
     static synchronized void forget() {
         cached = null;
+    }
+
+    /**
+     * Round 13 (P0-B): the epoch advanced on every screen-on, so a static wallpaper with no scene id
+     * (type 7 LayeredWallpaperService showed tokens w18…w30) lost its texture and mask at every wake
+     * and the glass came back only after a new settled capture (median ~950 ms from native to route D
+     * in the log). Now only a rotating type (or an unknown one) advances on every wake; a known
+     * non-rotating wallpaper keeps its epoch across quick wakes and refreshes it after
+     * {@link #STATIC_REFRESH_MS}, which bounds how long a layered wallpaper that changed its own
+     * pixels can keep an older capture. A new wallpaper changes the ids, which are in every identity.
+     */
+    static final long STATIC_REFRESH_MS = 3 * 60_000L;
+    static final int TYPE_UNKNOWN = Integer.MIN_VALUE;
+    private static volatile int lockType = TYPE_UNKNOWN;
+    private static volatile long epochAt;
+
+    static boolean advanceEpoch(int type, long sinceLastAdvance) {
+        return type == TYPE_UNKNOWN || rotating(type) || sinceLastAdvance >= STATIC_REFRESH_MS;
+    }
+
+    /** The lock wallpaper's type, as last read by a backdrop or mask producer. */
+    static void lockType(int type) {
+        lockType = type < 0 ? TYPE_UNKNOWN : type;
+    }
+
+    private static volatile long wakeAt = -1;
+    private static volatile boolean advanced;
+
+    /** Milliseconds since the last screen-on, once per wake (then -1). */
+    static synchronized long wakeLatency() {
+        if (wakeAt < 0) return -1;
+        long waited = SystemClock.uptimeMillis() - wakeAt;
+        wakeAt = -1;
+        return waited;
+    }
+
+    private static long stageWake = -1;
+    private static final java.util.Set<String> STAGES = new java.util.HashSet<>();
+
+    /**
+     * Milliseconds from the last screen-on to the first time this stage is reached, once per wake
+     * (then -1). Stages are distinct: a glass route drawn ({@link #wakeLatency}) is not refraction
+     * with an exact field ({@code "refraction"}).
+     */
+    static synchronized long wakeStage(String stage) {
+        if (stageWake < 0 || !STAGES.add(stage)) return -1;
+        return SystemClock.uptimeMillis() - stageWake;
+    }
+
+    static boolean lastWakeAdvanced() {
+        return advanced;
     }
 
     static int wakeEpoch() {
@@ -82,7 +139,20 @@ final class WallpaperScene {
             filter.addAction(Intent.ACTION_USER_PRESENT);
             app.registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context c, Intent intent) {
-                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) wakeEpoch++;
+                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                        long now = SystemClock.uptimeMillis();
+                        advanced = advanceEpoch(lockType, now - epochAt);
+                        if (advanced) {
+                            wakeEpoch++;
+                            epochAt = now;
+                        }
+                        wakeAt = now;
+                        ClockHooks.woke();
+                        synchronized (WallpaperScene.class) {
+                            stageWake = now;
+                            STAGES.clear();
+                        }
+                    }
                     forget();
                 }
             }, filter, Context.RECEIVER_NOT_EXPORTED);

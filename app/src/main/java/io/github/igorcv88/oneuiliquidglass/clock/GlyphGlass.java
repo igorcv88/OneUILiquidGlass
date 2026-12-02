@@ -172,7 +172,7 @@ final class GlyphGlass {
                     // Route B: Samsung's path blur is the body; only the light of the profile is
                     // drawn, premultiplied (no refraction, no fill, no backdrop sample).
                     float light = (key * key * edge * weights.x + back * edge * weights.y + edge * edge * weights.z) * lit;
-                    float shadeA = back * band * (1.0 - band) * weights.w * lit;
+                    float shadeA = back * band * (1.0 - band) * 0.04 * weights.w * lit;
                     float a = clamp(light + shadeA + lift * lit, 0.0, 1.0) * (1.0 - dim.a);
                     return half4(half3(clamp(light + lift * lit, 0.0, 1.0) * (1.0 - dim.a)), half(a));
                 }
@@ -190,16 +190,40 @@ final class GlyphGlass {
                 // Local adaptation from a fixed, normal-independent display footprint: the backdrop is
                 // already blurred, so this is a continuous low-frequency luminance.
                 float r = b + 6.0;
-                float3 around = (float3(toLinearSrgb(sampleScreen(P + float2(r, r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(r, -r))))
-                        + float3(toLinearSrgb(sampleScreen(P + float2(-r, -r))))) * 0.25;
-                float ambient = dot(around, float3(0.2126, 0.7152, 0.0722));
+                float3 lum = float3(0.2126, 0.7152, 0.0722);
+                float lpp = dot(float3(toLinearSrgb(sampleScreen(P + float2(r, r)))), lum);
+                float lmp = dot(float3(toLinearSrgb(sampleScreen(P + float2(-r, r)))), lum);
+                float lpm = dot(float3(toLinearSrgb(sampleScreen(P + float2(r, -r)))), lum);
+                float lmm = dot(float3(toLinearSrgb(sampleScreen(P + float2(-r, -r)))), lum);
+                float ambient = (lpp + lmp + lpm + lmm) * 0.25;
                 float adapt = mix(1.0 + adaptRange, 1.0 - adaptRange, clamp(ambient, 0.0, 1.0));
-                float rim = key * key * edge * weights.x * adapt;
-                float cool = back * edge * weights.y * adapt;
+                // Round 13: the light comes from the wallpaper, not from a fixed corner. The local
+                // luminance gradient (same four samples) gives the direction of the brighter side;
+                // its strength, relative to the local level, decides how directional the rim is. On
+                // a uniform sky the gradient vanishes and the rim is one thin, even line all around
+                // (key and back averaged); the profile angle only breaks ties on strong gradients.
+                float2 grad = float2((lpp + lpm) - (lmp + lmm), (lpp + lmp) - (lpm + lmm)) * 0.5;
+                float gl = length(grad);
+                float directional = smoothstep(0.04, 0.25, gl / max(ambient, 0.05));
+                float2 towardLight = gl > 0.00001 ? grad / gl : lightDir;
+                float facingW = dot(outward, normalize(mix(lightDir * 0.25, towardLight, 0.8)));
+                float keyW = smoothstep(-0.35, 1.0, facingW);
+                float backW = smoothstep(-0.35, 1.0, -facingW);
+                float even = 0.5 * (weights.x + weights.y) * edge;
+                float rim = mix(even * 0.75, keyW * keyW * edge * weights.x, directional) * adapt;
+                float cool = mix(even * 0.25, backW * edge * weights.y, directional) * adapt;
                 float fresnel = edge * edge * weights.z;
-                float shade = back * band * (1.0 - band) * weights.w;
+                // Bevel relief (round 15): across the whole bevel, brighter on the side facing the
+                // light and darker on the other, so the stroke reads as a rounded glass volume and not
+                // as a transparent body inside a line (round-14 photo). The light is the wallpaper's
+                // local gradient where there is one; on a uniform backdrop the profile angle, weaker.
+                float2 reliefDir = normalize(lightDir * (1.0 - directional) + towardLight * directional + float2(0.00001));
+                float facingR = dot(outward, reliefDir);
+                float reliefPeak = clamp(band * (1.0 - band) * 4.0, 0.0, 1.0) * step(depth, b);
+                float relief = weights.w * (0.6 + 0.4 * directional) * reliefPeak * facingR;
+                // The far side darkens at half the rate the lit side brightens: full-strength
+                // darkening turned mid-grey strokes into chrome bands (owner's photo, round 15).
+                relief = relief < 0.0 ? relief * 0.5 : relief;
 
                 // Clean transmission: no additive veil (blacks stay black), a slight gain and saturation.
                 half l = half(luma);
@@ -209,7 +233,7 @@ final class GlyphGlass {
                 float inner = smoothstep(0.8 * rimWidth, 1.6 * rimWidth, depth)
                         * (1.0 - smoothstep(1.6 * rimWidth, 3.2 * rimWidth, depth));
                 float darken = inner * innerLine * ambient * ambient;
-                linear = linear * half((1.0 - shade * lit - darken * lit) * (1.0 + 0.03 * lit));
+                linear = linear * half(max(0.0, 1.0 + relief * lit - darken * lit) * (1.0 + 0.03 * lit));
                 // Second specular on the edges facing away from the light (both sides of a glass edge
                 // catch light), neutral white like the key rim.
                 linear += half3((rim + fresnel) * lit) * half3(1.0, 0.995, 0.985)
@@ -234,7 +258,13 @@ final class GlyphGlass {
                 return half4(mix(shown, half3(dim.rgb), half(dim.a)), 1.0);
             }
             """;
-    static final int MAX_DIMENSION = 256;
+    /**
+     * Longest side of a glyph's distance raster, in texels. Round 13: 256 left a tall HEGT figure
+     * (~1000 display px) at a quarter scale, a few texels of half-stroke and a stepped rim/bevel on
+     * narrow strokes. 448 keeps a tall figure above ~0.45 texel per display pixel (bilinear field,
+     * sub-pixel contour) for ~0.8 MB per glyph (two ARGB rasters), computed off the main thread.
+     */
+    static final int MAX_DIMENSION = 448;
 
     record Geometry(Bitmap distance, Bitmap thickness, float left, float top, float scale, float halfStroke) {
         /** Bevel in local (glyph) pixels. */
@@ -374,6 +404,51 @@ final class GlyphGlass {
         shader.setFloatUniform("axisX", values[0], values[3]);
         shader.setFloatUniform("axisY", values[1], values[4]);
         return true;
+    }
+
+    /**
+     * Where a glyph samples the backdrop (round 14, P0-A). The texture is sampled with CLAMP: a
+     * glyph whose samples fall outside the texture shows the colour of the texture's edge row or
+     * column over its whole body (one small region of the photo spread over the clock), and a
+     * collapsed transform shows one texel. Both are projection errors, not glass.
+     *
+     * @param local glyph-local box that is drawn (canvas coordinates of the draw)
+     * @return the sampled box in texture pixels, the fraction of it outside the texture, and a
+     *     verdict: {@code ok}, {@code degenerate} (box under one texel or non-finite) or
+     *     {@code outside} (more than {@link #MAX_OUTSIDE} of the box clamps)
+     */
+    static Projection project(Matrix localToScreen, RectF local, int surfaceLeft, int surfaceTop, int frameWidth,
+            int frameHeight, int textureWidth, int textureHeight) {
+        RectF screen = new RectF(local);
+        localToScreen.mapRect(screen);
+        float sx = frameWidth > 0 ? textureWidth / (float) frameWidth : 0f;
+        float sy = frameHeight > 0 ? textureHeight / (float) frameHeight : 0f;
+        RectF texture = new RectF((screen.left - surfaceLeft) * sx, (screen.top - surfaceTop) * sy,
+                (screen.right - surfaceLeft) * sx, (screen.bottom - surfaceTop) * sy);
+        float area = texture.width() * texture.height();
+        if (!(Float.isFinite(area)) || texture.width() < 1f || texture.height() < 1f) {
+            return new Projection(texture, 1f, "degenerate");
+        }
+        RectF inside = new RectF(texture);
+        float outside = inside.intersect(0, 0, textureWidth, textureHeight)
+                ? 1f - inside.width() * inside.height() / area : 1f;
+        return new Projection(texture, outside, outside > MAX_OUTSIDE ? "outside" : "ok");
+    }
+
+    /** Above this clamped fraction a glyph would mostly show the texture's edge: not refracted. */
+    static final float MAX_OUTSIDE = .35f;
+
+    record Projection(RectF texture, float outside, String verdict) {
+        boolean ok() {
+            return "ok".equals(verdict);
+        }
+
+        /** Metadata only: the sampled box in texture pixels and the clamped share. */
+        String describe() {
+            return "sample=[" + Math.round(texture.left) + "," + Math.round(texture.top) + "]["
+                    + Math.round(texture.right) + "," + Math.round(texture.bottom) + "] out="
+                    + Math.round(outside * 100) + "% projection=" + verdict;
+        }
     }
 
     /** Snell shift of a quarter-circle bevel of width 1 (shape only). */

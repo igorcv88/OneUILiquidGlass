@@ -295,4 +295,50 @@ public class NowBarIconLeaseTest {
         assertSame(replacement, icon.getDrawable());
         assertSame(newer, icon.getImageTintList());
     }
+
+    @Test public void compactTimerRebindKeepsCommittedInkBeforeNextCapture() {
+        ImageView icon = new ImageView(activity);
+        String pkg = activity.getPackageName();
+        NowBarIconLease lease = new NowBarIconLease();
+        icon.setImageResource(R.drawable.oulg_launcher);
+        lease.syncRetainingTone(icon, true, pkg);
+        lease.applyTone(true);
+        Drawable lastNative = null;
+        for (int tick = 0; tick < 12; tick++) {
+            icon.setImageResource(R.drawable.oulg_launcher);
+            lastNative = icon.getDrawable();
+            lease.syncRetainingTone(icon, true, pkg);
+            assertNotSame(lastNative, icon.getDrawable());
+            assertEquals(Boolean.TRUE, lease.sampledBackdrop());
+            assertEquals(android.graphics.Color.BLACK, lease.shown());
+            assertEquals(android.graphics.Color.BLACK,
+                ((org.robolectric.shadows.ShadowPorterDuffColorFilter)
+                    org.robolectric.shadow.api.Shadow.extract(icon.getDrawable().getColorFilter())).getColor());
+        }
+        lease.applyTone(false);
+        assertEquals(android.graphics.Color.WHITE, lease.shown());
+        lease.restore();
+        assertSame(lastNative, icon.getDrawable());
+        assertNull(lease.sampledBackdrop());
+    }
+
+    @Test public void compactToneDoesNotCrossPackageHostOrGateChanges() {
+        ImageView a = new ImageView(activity), b = new ImageView(activity);
+        NowBarIconLease lease = new NowBarIconLease();
+        a.setImageResource(R.drawable.oulg_launcher);
+        lease.syncRetainingTone(a, true, "com.example.first");
+        lease.applyTone(true);
+        a.setImageResource(R.drawable.oulg_launcher);
+        lease.syncRetainingTone(a, true, "com.example.second");
+        assertNull(lease.sampledBackdrop());
+        assertEquals(android.graphics.Color.WHITE, lease.shown());
+        lease.applyTone(true);
+        b.setImageResource(R.drawable.oulg_launcher);
+        lease.syncRetainingTone(b, true, "com.example.second");
+        assertNull(lease.sampledBackdrop());
+        lease.applyTone(true);
+        lease.syncRetainingTone(b, false, "com.example.second");
+        lease.syncRetainingTone(b, true, "com.example.second");
+        assertNull(lease.sampledBackdrop());
+    }
 }

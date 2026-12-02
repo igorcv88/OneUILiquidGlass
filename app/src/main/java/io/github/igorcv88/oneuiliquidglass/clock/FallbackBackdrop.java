@@ -103,6 +103,14 @@ final class FallbackBackdrop implements LockBackdropSource.Engine {
         return "!" + String.join(",", failures);
     }
 
+    /** Wake check: the chosen capture source only, at the size in use; {@code chosen} is not changed. */
+    @Override public String checkNative(Bitmap target) {
+        LockBackdropSource.Engine source = chosen;
+        if (!(source instanceof CaptureBackdrop) || wrongSize(source, target)) return "!check:notCapture";
+        target.eraseColor(0);
+        return source.drawNative(target);
+    }
+
     static boolean wrongSize(LockBackdropSource.Engine source, Bitmap target) {
         int[] size = source.surfaceSize();
         if (size == null) return false;

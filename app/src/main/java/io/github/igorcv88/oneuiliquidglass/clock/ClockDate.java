@@ -26,6 +26,10 @@ final class ClockDate {
         Typeface typeface;
         int color;
         int applied;
+        /** What the view kept after our setTypeface (Samsung's view may wrap or derive the face). */
+        Typeface styledFace;
+        boolean glass;
+        boolean fresh = true;
     }
 
     private static final Map<TextView, Saved> SAVED = new WeakHashMap<>();
@@ -97,6 +101,13 @@ final class ClockDate {
         return (color & 0x00ffffff) | (a << 24);
     }
 
+    /**
+     * Round 13: the physical log had ~60 000 {@code CLOCK_DATE applied ... face=false} lines in seven
+     * minutes. Samsung's date view keeps a face derived from ours, so the identity check failed after
+     * every set, the face was set again on every draw and each set invalidated the view: a redraw
+     * loop. Now the face the view kept and the colour it shows after our set are remembered; the
+     * style is written again only when Samsung changed them (or the glass state changed).
+     */
     static void style(TextView v, boolean glass) {
         Saved s = SAVED.get(v);
         int current = v.getCurrentTextColor();
@@ -110,26 +121,32 @@ final class ClockDate {
             s.color = current; // Samsung changed the colour (palette, adaptive colour): keep its choice.
         }
         boolean changed = false;
-        if (v.getTypeface() != face()) {
-            Typeface native_ = v.getTypeface();
-            if (native_ != face()) s.typeface = native_;
+        Typeface now = v.getTypeface();
+        if (now != face() && (s.styledFace == null || now != s.styledFace)) {
+            s.typeface = now;
             v.setTypeface(face());
+            s.styledFace = v.getTypeface();
             changed = true;
         }
-        int want = alphaColor(s.color, glass);
-        if (current != want) {
-            v.setTextColor(want);
-            changed = true;
+        if (s.fresh || current != s.applied || s.glass != glass) {
+            int want = alphaColor(s.color, glass);
+            if (current != want) {
+                v.setTextColor(want);
+                changed = true;
+            }
+            s.applied = v.getCurrentTextColor();
+            s.glass = glass;
+            s.fresh = false;
         }
-        s.applied = want;
         if (changed) ClockHooks.trace("CLOCK_DATE", "applied", "wght=" + WEIGHT + " alpha="
-                + (v.getCurrentTextColor() >>> 24) + " face=" + (v.getTypeface() == face()));
+                + (v.getCurrentTextColor() >>> 24) + " face=" + (v.getTypeface() == face())
+                + " kept=" + (v.getTypeface() == s.styledFace));
     }
 
     static void restore(TextView v) {
         Saved s = SAVED.remove(v);
         if (s == null) return;
-        if (v.getTypeface() == face()) v.setTypeface(s.typeface);
+        if (v.getTypeface() == face() || v.getTypeface() == s.styledFace) v.setTypeface(s.typeface);
         if (v.getCurrentTextColor() == s.applied) v.setTextColor(s.color);
         ClockHooks.trace("CLOCK_DATE", "restored", "samsungFace=" + (v.getTypeface() == s.typeface));
     }

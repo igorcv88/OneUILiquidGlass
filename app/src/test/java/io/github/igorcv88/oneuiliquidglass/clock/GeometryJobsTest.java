@@ -171,4 +171,53 @@ public class GeometryJobsTest {
         assertEquals("visible first", "visible", order.get(0));
         assertEquals(GeometryJobs.PREWARM_LIMIT + 1, order.size());
     }
+
+    /** Round 14: a contour no slot shows any more is not rastered, and is not a failure. */
+    @Test public void staleVisibleJobsAreSkippedWithoutBackoff() {
+        Manual lanes = new Manual();
+        Record rec = new Record();
+        java.util.Set<Contour> wanted = new java.util.HashSet<>();
+        AtomicInteger rasters = new AtomicInteger();
+        GeometryJobs jobs = new GeometryJobs(lanes, Runnable::run, p -> {
+            rasters.incrementAndGet();
+            return GlyphGlass.rasterize(p);
+        }, () -> 0L, rec, wanted::contains);
+        Path old = square(0), now = square(30);
+        Contour ko = Contour.of(old), kn = Contour.of(now);
+        wanted.add(ko);
+        assertTrue(jobs.request(ko, () -> old, true));
+        // The slot moved on (resize step / minute change) before the worker reached the job.
+        wanted.remove(ko);
+        wanted.add(kn);
+        assertTrue(jobs.request(kn, () -> now, true));
+        lanes.runAll();
+        assertEquals("only the shown contour is rastered", 1, rasters.get());
+        assertEquals(List.of("ok#1"), rec.events);
+        assertFalse(jobs.pending(ko));
+        assertEquals("stale is not a failure", 0, jobs.failures(ko));
+        // Shown again later: asked at once, no backoff.
+        wanted.add(ko);
+        assertTrue(jobs.request(ko, () -> old, true));
+    }
+
+    @Test public void newestVisibleRequestRunsFirst() throws Exception {
+        GeometryJobs.Worker worker = new GeometryJobs.Worker("test-lifo");
+        CountDownLatch gate = new CountDownLatch(1);
+        List<String> order = java.util.Collections.synchronizedList(new ArrayList<>());
+        worker.execute(true, () -> {
+            try {
+                gate.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+        });
+        Thread.sleep(50);
+        for (int i = 0; i < 5; i++) {
+            int n = i;
+            worker.execute(true, () -> order.add("v" + n));
+        }
+        gate.countDown();
+        long until = System.currentTimeMillis() + 5000;
+        while (order.size() < 5 && System.currentTimeMillis() < until) Thread.sleep(10);
+        assertEquals("the contour on screen now goes first", "v4", order.get(0));
+    }
 }

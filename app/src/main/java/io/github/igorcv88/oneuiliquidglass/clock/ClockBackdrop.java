@@ -50,6 +50,13 @@ final class ClockBackdrop {
     /** WallpaperManager semantic flags: FLAG_LOCK and the main-display mode bit. */
     static final int LOCK = 2, MAIN_DISPLAY = 4;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** Background content checks of the texture in use (round 15), separate from production. */
+    private static final ExecutorService VERIFIER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "oulg-clock-verify");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "oulg-clock-backdrop");
         t.setDaemon(true);
@@ -135,7 +142,22 @@ final class ClockBackdrop {
                 ClockHooks.event("CLOCK_BACKDROP_REJECTED", "stage=" + stage + " reason=" + reason
                         + " gen=" + revision + (route == null ? "" : " route=" + route));
             }
+
+            @Override public void backdropVerified(LockBackdropSource.Frame frame, String why, float diff, boolean replaced) {
+                ClockHooks.trace("CLOCK_BACKDROP_VERIFY", "gen=" + frame.revision(), "why=" + why + " route="
+                        + frame.route() + " scene=" + sceneOf(frame.identity()) + " diff="
+                        + (diff < 0 ? "none" : String.valueOf(Math.round(diff * 1000) / 1000f))
+                        + (replaced ? " replaced" : " kept"));
+            }
+
+            @Override public void backdropReused(LockBackdropSource.Frame frame) {
+                // Main thread, inside a draw: the slots of this frame take it; others follow.
+                ClockHooks.trace("CLOCK_BACKDROP_REUSED", "gen=" + frame.revision(), "route=" + frame.route()
+                        + " scene=" + sceneOf(frame.identity()));
+                MAIN.post(ClockHooks::invalidateGlyphs);
+            }
         });
+        backdrop.verifier(VERIFIER);
         backdrop.setEnabled(glassEnabled());
         Context system = ManagerBackdrop.systemContext();
         if (system != null) installManager(system);
@@ -194,6 +216,18 @@ final class ClockBackdrop {
      */
     private FallbackBackdrop fallback;
 
+    /** Main thread: content check of the texture in use (round 15), see LockBackdropSource.verify. */
+    void verify(String why) {
+        if (backdrop != null) backdrop.verify(why);
+    }
+
+    /** The scene token inside a frame identity ("...:s1a2b3c|state"), for logs. */
+    static String sceneOf(String identity) {
+        if (identity == null) return "-";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(":([sw][0-9a-f?]+)\\|").matcher(identity);
+        return m.find() ? m.group(1) : "-";
+    }
+
     private void installManager(Context context) {
         if (manager != null) return;
         manager = new ManagerBackdrop(context);
@@ -209,6 +243,7 @@ final class ClockBackdrop {
                 && power != null && power.isInteractive());
         capture.rotating = () -> {
             int type = manager.type(manager.which());
+            WallpaperScene.lockType(type);
             return WallpaperScene.rotating(type);
         };
         fallback = new FallbackBackdrop(live, manager, capture, () -> {
