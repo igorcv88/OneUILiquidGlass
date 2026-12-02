@@ -186,6 +186,9 @@ public class GlyphMaterialBoardTest {
         dense.put("clock.rim.width", 1.6 * zoom);
         dense.put("clock.bevel.min", 1.2 * zoom);
         dense.put("clock.bevel.max", 12.0 * zoom);
+        // The field's continuity, without the bevel relief: the relief's own directional swing is
+        // largest at the edge since round 15d and is not a facet.
+        dense.put("clock.body.shade", 0.0);
         GlyphGlass.Profile profile = GlyphGlass.Profile.of(dense);
         Bitmap backdrop = wallpaper(UNIFORM);
         RuntimeShader shader = GlyphGlass.create(profile, GlyphGlass.rasterize(ring), backdrop, W, H, 0f, 1f);
@@ -228,10 +231,26 @@ public class GlyphMaterialBoardTest {
                 rough, range, mean);
         // Round 15: the anti-aliased distance transform left an octagonal (45-degree) modulation of
         // ~7% (roughness 1.19); with the exact vector distance near the contour (VectorDistance) it
-        // measured 2.8% (one smooth period, the bevel relief) and roughness 0.78. Absolute bounds.
+        // measured 2.8% with the relief (one smooth period) and roughness 0.78; measured here with
+        // the relief off. Absolute bounds.
+        // Facets are what remains after the smooth directional term (first harmonic of the angle):
+        // the transform's octagonal facets were an 8th harmonic of ~3.5% amplitude.
+        double a1 = 0, b1 = 0;
+        for (int i = 0; i < samples; i++) {
+            double a = 2 * Math.PI * i / samples;
+            a1 += 2.0 / samples * (l[i] - mean) * Math.cos(a);
+            b1 += 2.0 / samples * (l[i] - mean) * Math.sin(a);
+        }
+        double residual = 0;
+        for (int i = 0; i < samples; i++) {
+            double a = 2 * Math.PI * i / samples;
+            residual = Math.max(residual, Math.abs(l[i] - mean - a1 * Math.cos(a) - b1 * Math.sin(a)));
+        }
+        System.out.printf("rim facets: residual %.2f%% of the mean after a %.2f%% directional term%n",
+                100 * residual / mean, 100 * Math.hypot(a1, b1) / mean);
         assertTrue("rim is lit: " + mean, mean > 100);
         assertTrue("rim roughness " + rough, rough < 1.0);
-        assertTrue("rim modulation along the contour: " + range / mean, range / mean < .045);
+        assertTrue("rim facets (residual after the directional term): " + residual / mean, residual / mean < .015);
     }
 
     static double luma(Bitmap b, double x, double y) {

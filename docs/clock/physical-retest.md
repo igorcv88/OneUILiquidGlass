@@ -1,3 +1,15 @@
+# Round 15d — bevel profile: a rounded cross-section instead of an edge spike and a mid-bevel band
+
+Owner's photo after `bc90f02` (outline improved): right after the outer contour an abrupt concave band that reads as a reflection, another one against the inner contour, a shadow band on the lower left; lighting abrupt and artificial. Reproduced on a Samsung-like thick "0" (half stroke 35 px): two bands per stroke with a crease in the middle on a light backdrop, narrow swirls of compressed backdrop along the edges on a textured one (`renders/round15/r15d-zero-profile.png`, left).
+
+Cause in the shader: refraction used a Snell profile across the bevel, its displacement concentrated next to the edge; the relief was a bump `band·(1−band)` peaking in the middle of the bevel, computed from each contour, so the bumps from both contours met in the middle of the stroke.
+
+Change (`renders/round15/r15d-zero-profile.png`, right):
+- Displacement `amp·(1−d/b)²` over the bevel: zero with zero slope at its end, so the two sides of a stroke meet without a crease; across a stroke the backdrop is magnified smoothly (a cylindrical lens). Fold guard: amp ≤ 0.45·b (slope 0.9 at the edge).
+- Relief proportional to the slope `(1−d/b)`: largest at the edge, crossing the middle linearly (a lit cylinder), no mid-bevel band.
+- Default amplitude 8 → 6 px: with the new guard a medium stroke reaches its capacity at ~7.5 px, and 200% must still show more than 100%.
+- Rim continuity test: facets are now measured as the residual after the smooth directional term (first harmonic): old field 3.01% (fails), vector field 0.76% (passes, bound 1.5%). A smooth directional term of ~2.7% remains with the relief off; its source is not identified yet (pre-existing, not a facet).
+
 # Round 15c — exact distance to the vector outline (rim thickness and pixelated bevel)
 
 Owner's photos after `6ba96c9` (bevel on: pixelated bevel; bevel off: a rim whose thickness rose and fell abruptly) point at the field, not at the bevel model: the same field feeds the rim (thickness), the bevel (depth), the refraction direction and the relief (normals). The field was an anti-aliased Euclidean distance transform of the rasterized coverage (Gustavson's area-to-edge model), whose edge estimate errs by a fraction of a pixel depending on edge angle and sub-pixel position.

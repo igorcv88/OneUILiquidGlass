@@ -176,11 +176,14 @@ final class GlyphGlass {
                     float a = clamp(light + shadeA + lift * lit, 0.0, 1.0) * (1.0 - dim.a);
                     return half4(half3(clamp(light + lift * lit, 0.0, 1.0) * (1.0 - dim.a)), half(a));
                 }
-                // Normalised Snell profile: shape from the bevel, amplitude from the profile, both in
-                // display pixels. Fold guard: on a narrow bevel the amplitude is capped so the sample
-                // point still moves monotonically with depth (no mirrored fold on thin strokes).
+                // Round 15d: a rounded cross-section over the bevel (parabolic height), not a Snell
+                // spike at the edge. The displacement (1 - u)^2 goes to zero at the end of the bevel
+                // with zero slope, so the two sides of a stroke meet without a crease and the stroke
+                // magnifies its backdrop like a cylindrical lens. Fold guard: the sample point moves
+                // monotonically while amp < b / 2 (2 amp / b is the slope at the edge).
+                float uB = clamp(depth / max(b, 0.0001), 0.0, 1.0);
                 float amp = min(gain, foldLimit * b);
-                float s = shiftAt(depth, b) / max(b * shapeNorm, 0.0001) * amp;
+                float s = amp * (1.0 - uB) * (1.0 - uB);
                 half3 c = half3(sampleScreen(P + inwardD * (s * (1.0 - dispersion))).r,
                                 sampleScreen(P + inwardD * s).g,
                                 sampleScreen(P + inwardD * (s * (1.0 + dispersion))).b);
@@ -219,7 +222,10 @@ final class GlyphGlass {
                 // local gradient where there is one; on a uniform backdrop the profile angle, weaker.
                 float2 reliefDir = normalize(lightDir * (1.0 - directional) + towardLight * directional + float2(0.00001));
                 float facingR = dot(outward, reliefDir);
-                float reliefPeak = clamp(band * (1.0 - band) * 4.0, 0.0, 1.0) * step(depth, b);
+                // Slope of the rounded section: largest at the edge, zero at the end of the bevel, so
+                // the shading crosses the middle of the stroke linearly (a lit cylinder), with no
+                // band in the middle of the bevel (round-15 photo: two bright/dark bands per stroke).
+                float reliefPeak = (1.0 - clamp(depth / max(b, 0.0001), 0.0, 1.0));
                 float relief = weights.w * (0.6 + 0.4 * directional) * reliefPeak * facingR;
                 // The far side darkens at half the rate the lit side brightens: full-strength
                 // darkening turned mid-grey strokes into chrome bands (owner's photo, round 15).
@@ -350,7 +356,7 @@ final class GlyphGlass {
         shader.setFloatUniform("gain", gain);
         float[] shape = shape(profile.ior());
         shader.setFloatUniform("shapeNorm", shape[0]);
-        shader.setFloatUniform("foldLimit", shape[1]);
+        shader.setFloatUniform("foldLimit", FOLD_LIMIT);
         double angle = Math.toRadians(profile.lightAngle());
         shader.setFloatUniform("lightDir", (float) Math.cos(angle), (float) Math.sin(angle));
         shader.setFloatUniform("adaptRange", profile.adapt());
@@ -487,10 +493,10 @@ final class GlyphGlass {
     /** Peak of {@link #unitShift}: the shader divides by it, so {@code gain} is the peak displacement. */
     static final float SHAPE_NORM = shape(IOR)[0];
     /**
-     * Largest amplitude per bevel pixel that keeps d(shift)/d(depth) above -0.9: beyond it the
-     * displaced sample would fold back on itself.
+     * Largest amplitude per bevel pixel of the round-15d lens profile (shift = amp (1 - d/b)^2,
+     * slope 2 amp / b at the edge): 0.45 keeps that slope at 0.9, below the fold (1).
      */
-    static final float FOLD_LIMIT = shape(IOR)[1];
+    static final float FOLD_LIMIT = .45f;
 
     /** Host model of the shader's bevel (display px) for a half-stroke, profile and gain. */
     static float effectiveBevel(float halfDisplay, float ratio, float min, float max, float gain) {
@@ -509,7 +515,8 @@ final class GlyphGlass {
 
     static float shift(float depth, float bevel, float gain) {
         if (depth >= bevel || bevel <= 0f) return 0f;
-        return (float) (unitShift(depth / bevel) / SHAPE_NORM * amplitude(gain, bevel));
+        float u = 1f - depth / bevel;
+        return u * u * amplitude(gain, bevel);
     }
 
     private GlyphGlass() {}

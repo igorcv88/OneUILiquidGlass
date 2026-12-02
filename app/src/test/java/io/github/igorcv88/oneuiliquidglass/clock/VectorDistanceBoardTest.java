@@ -135,4 +135,24 @@ public class VectorDistanceBoardTest {
         System.out.printf("raster ms per tall glyph (host JVM): transform %d, with vector %d%n", ms[0], ms[1]);
         assertTrue("bounded extra cost", ms[1] < ms[0] * 3 + 60);
     }
+
+    /** A Samsung-like "0": rounded ring, 70 px stroke (half 35), as in the owner's photo. */
+    static Path thickZero() {
+        Path zero = new Path();
+        zero.setFillType(Path.FillType.EVEN_ODD);
+        zero.addRoundRect(new android.graphics.RectF(0, 0, 230, 380), 115, 115, Path.Direction.CW);
+        zero.addRoundRect(new android.graphics.RectF(70, 70, 160, 310), 45, 45, Path.Direction.CW);
+        return zero;
+    }
+
+    /** Round 15d: cross-section of a thick "0" (owner's photo), current profile, 1:1 and 3x. */
+    @Test public void zeroProfileBoard() throws Exception {
+        Path zero = thickZero();
+        Bitmap[] walls = {GlyphMaterialBoardTest.served(GlyphMaterialBoardTest.LIGHT, 6f),
+                GlyphMaterialBoardTest.served(GlyphMaterialBoardTest.COMPLEX, 6f)};
+        Bitmap board = Bitmap.createBitmap(640 * 2, 420, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(board);
+        for (int k = 0; k < 2; k++) canvas.drawBitmap(render(GlyphGlass.CLOCK, walls[k], zero, 20, 20), k * 640, 0, null);
+        GlyphMaterialBoardTest.save("r15d-zero.png", board);
+    }
 }

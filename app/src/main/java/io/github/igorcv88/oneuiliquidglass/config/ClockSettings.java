@@ -58,7 +58,7 @@ public final class ClockSettings {
     private static final Map<String, Param> PARAMS = new LinkedHashMap<>();
 
     static {
-        p(AMPLITUDE, GROUP_REFRACTION, "Deslocamento da refração", "Quanto o fundo se desloca na borda dos números, no ponto mais inclinado do bisel. Independente da largura do bisel, mas nunca passa de 0,62 × a largura do bisel (acima disso a imagem dobraria): para mais deslocamento, aumente também a largura do bisel e o bisel máximo.", "px", 0, 20, .1, 8);
+        p(AMPLITUDE, GROUP_REFRACTION, "Deslocamento da refração", "Quanto o fundo se desloca na borda dos números, no ponto mais inclinado do bisel. Independente da largura do bisel, mas nunca passa de 0,45 × a largura do bisel (acima disso a imagem dobraria): para mais deslocamento, aumente também a largura do bisel e o bisel máximo.", "px", 0, 20, .1, 6);
         p(IOR, GROUP_REFRACTION, "Índice de refração", "Forma da curva de deslocamento ao longo do bisel (1,5 = vidro). Valores altos concentram a refração perto da borda.", "", 1.05, 2.4, .01, 1.5);
         p(DISPERSION, GROUP_REFRACTION, "Dispersão RGB", "Diferença de deslocamento entre vermelho e azul na borda (franja colorida).", "", 0, .3, .01, .06);
         p(BEVEL_RATIO, GROUP_BEVEL, "Largura do bisel", "Faixa da borda que refrata, como fração da meia espessura local do traço. Valores baixos dão uma placa plana; altos, um tubo.", "×", .05, 1, .01, 0.95);
