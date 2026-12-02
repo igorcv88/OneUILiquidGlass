@@ -127,6 +127,16 @@ final class NowBarIconLease implements LiveSurfaceHooks.CardInk {
     }
 
     private void sync(ImageView target, boolean glass, String packageName, boolean sample, boolean retainTone) {
+        sync(target, glass, packageName, sample, retainTone, null);
+    }
+
+    /** Group owns contrast: use its committed ink before publishing a replacement glyph. */
+    void syncGroupTone(ImageView target, boolean glass, String packageName, boolean light) {
+        sync(target, glass, packageName, false, true, light);
+    }
+
+    private void sync(ImageView target, boolean glass, String packageName, boolean sample,
+                      boolean retainTone, Boolean groupLight) {
         if (!glass || target == null) { restore(); return; }
         if (image.get() == target && target.getDrawable() == applied.get() && applied.get() != null
                 && java.util.Objects.equals(activePackage, packageName)) {
@@ -136,7 +146,8 @@ final class NowBarIconLease implements LiveSurfaceHooks.CardInk {
             }
             transparentDisc(target);
             transparentIconBackground(target);
-            if (sample) contrast(target);
+            if (groupLight != null) applyTone(groupLight);
+            else if (sample) contrast(target);
             return;
         }
         // The contrast describes this screen location, not the drawable instance. On a
@@ -144,8 +155,9 @@ final class NowBarIconLease implements LiveSurfaceHooks.CardInk {
         boolean keepTone = retainTone && image.get() == target && original != null
                 && applied.get() != null && java.util.Objects.equals(activePackage, packageName)
                 && lightBackdrop != null;
-        Boolean previousBackdrop = keepTone ? lightBackdrop : null;
-        int previousInk = keepTone ? ink : Color.WHITE;
+        Boolean previousBackdrop = groupLight != null ? groupLight : keepTone ? lightBackdrop : null;
+        int previousInk = groupLight != null ? (groupLight ? Color.BLACK : Color.WHITE)
+                : keepTone ? ink : Color.WHITE;
         long previousNextSample = keepTone ? nextSample : 0;
         restore();
         Drawable nativeIcon = target.getDrawable();
