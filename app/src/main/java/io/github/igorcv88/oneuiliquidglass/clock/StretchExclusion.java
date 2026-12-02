@@ -40,7 +40,7 @@ final class StretchExclusion {
     private static boolean installed;
 
     static synchronized void install(ClassLoader aod) {
-        if (installed) return;
+        if (installed || ClockHooks.editorProcess) return;
         installed = true;
         try {
             Class<?> solver = ClockContract.owned(aod, "aod.fa6");
@@ -50,7 +50,9 @@ final class StretchExclusion {
             heights = ClockContract.field(result, "g", List.class);
             XposedBridge.hookMethod(solve, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
-                    boolean depth = ClockHooks.enabled(io.github.igorcv88.oneuiliquidglass.config.ProductFlags.CLOCK_DEPTH);
+                    boolean depth = useDepth(ClockHooks.editorProcess,
+                            ClockHooks.lockscreenActive(ManagerBackdrop.systemContext()),
+                            ClockHooks.enabled(io.github.igorcv88.oneuiliquidglass.config.ProductFlags.CLOCK_DEPTH));
                     Region region = (Region) p.args[1];
                     p.setObjectExtra("mode", depth ? "depth" : "samsung");
                     if (depth && region != null) p.args[1] = DepthSource.depthLayout(region);
@@ -104,7 +106,7 @@ final class StretchExclusion {
 
     /** Main thread: forget measured scenes and let Samsung's manager measure again, now. */
     static void remeasure(String why) {
-        if (trigger == null) return;
+        if (trigger == null || ClockHooks.editorProcess || !ClockHooks.lockscreenActive(ManagerBackdrop.systemContext())) return;
         Object[] managers;
         synchronized (MANAGERS) {
             managers = MANAGERS.toArray();
@@ -121,6 +123,10 @@ final class StretchExclusion {
             }
         }
         ClockHooks.trace("CLOCK_DEPTH_SOLVER", "remeasure", "reason=" + why + " managers=" + done + "/" + managers.length);
+    }
+
+    static boolean useDepth(boolean editor, boolean locked, boolean requested) {
+        return !editor && locked && requested;
     }
 
     private StretchExclusion() {}

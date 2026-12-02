@@ -58,6 +58,9 @@ final class DepthSource {
     private static volatile Mask current;
     /** Identity the latest request was made for; a result for any other identity is stale. */
     private static volatile String wanted;
+    private static volatile long generation, wallpaperRevision;
+    private static volatile long editorBusyAt;
+    private static String placementKey;
     private static volatile String failedIdentity;
     private static int failures;
     private static long failedAt, checkedAt;
@@ -71,6 +74,12 @@ final class DepthSource {
 
     /** Main thread: a wallpaper change re-checks at once and forgets a failure. */
     static void wallpaperChanged() {
+        generation++;
+        wallpaperRevision++;
+        current = null;
+        wanted = null;
+        placementKey = null;
+        editorBusyAt = 0;
         forgetRecent();
         checkedAt = 0;
         failedIdentity = null;
@@ -79,19 +88,39 @@ final class DepthSource {
     }
 
     /** Main thread. Throttled identity check; segmentation only runs for a new identity. */
-    static void refresh(Context context, int width, int height, int rotation) {
+    static void refresh(Context context, int width, int height, int rotation, ClockBackdrop.Placed placed) {
+        if (!ClockHooks.lockscreenActive(context)) return;
+        String key = placementKey(placed);
+        if (!java.util.Objects.equals(key, placementKey)) {
+            placementKey = key;
+            generation++;
+            current = null;
+            wanted = null;
+            checkedAt = 0;
+            failedIdentity = null;
+            failures = 0;
+        }
         long now = SystemClock.uptimeMillis();
+        if (editorBusyAt != 0 && now - editorBusyAt < 3000L) return;
         if (now - checkedAt < CHECK_MS || running) return;
         checkedAt = now;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         running = true;
+        long request = generation, edit = wallpaperRevision;
         WORKER.execute(() -> {
             try {
-                load(app, width, height, rotation);
+                load(app, width, height, rotation, placed, key, request, edit);
             } finally {
                 MAIN.post(() -> running = false);
             }
         });
+    }
+
+    static String placementKey(ClockBackdrop.Placed placed) {
+        if (placed == null) return "native";
+        LockBackdropSource.Frame f = placed.frame();
+        return f.identity() + "@" + f.revision() + ":" + placed.surfaceLeft() + "," + placed.surfaceTop()
+                + ":" + f.width() + "x" + f.height();
     }
 
     static String identity(String wallpaper, String scene, int width, int height, int rotation) {
@@ -161,7 +190,9 @@ final class DepthSource {
         return resultIdentity != null && resultIdentity.equals(latest);
     }
 
-    private static void load(Context context, int width, int height, int rotation) {
+    private static void load(Context context, int width, int height, int rotation,
+                             ClockBackdrop.Placed placed, String placement, long request, long edit) {
+        if (request != generation || !ClockHooks.lockscreenActive(context)) return;
         ManagerBackdrop managerSource = new ManagerBackdrop(context);
         // The scene token is in the identity (rotating collections keep their wallpaper ids).
         String scene = WallpaperScene.token(context);
@@ -169,7 +200,8 @@ final class DepthSource {
         int type = managerSource.type(managerSource.which());
         WallpaperScene.lockType(type);
         boolean rotating = WallpaperScene.rotating(type);
-        String identity = identity(wallpaper, scene, width, height, rotation);
+        String identity = identity(wallpaper, scene, width, height, rotation) + "|edit" + edit + "|" + placement;
+        if (request != generation) return;
         Mask mask = current;
         if (mask != null && mask.identity().equals(identity)) return;
         // Round 14: the scene shown again (rotating collection, next lap): its own mask, at once.
@@ -177,6 +209,8 @@ final class DepthSource {
         Mask kept = recent(identity);
         if (kept != null) {
             MAIN.post(() -> {
+                if (request != generation || !ClockHooks.lockscreenActive(context)
+                        || !scene.equals(WallpaperScene.token(context))) return;
                 if (current != null && current.identity().equals(identity)) return;
                 current = kept;
                 ClockHooks.event("CLOCK_DEPTH_MASK", "reused scene#" + Integer.toHexString(kept.scene().hashCode()));
@@ -188,7 +222,7 @@ final class DepthSource {
         }
         if (mask != null) MAIN.post(() -> {
             // Another wallpaper/scene/display: the old mask never applies to it.
-            if (current != null && !current.identity().equals(identity)) {
+            if (request == generation && current != null && !current.identity().equals(identity)) {
                 current = null;
                 ClockHooks.invalidateGlyphs();
             }
@@ -198,12 +232,13 @@ final class DepthSource {
         wanted = identity;
         Bundle reply;
         try {
-            reply = rotating ? sceneReply(context, identity, scene, width, height)
+            reply = placed != null ? placedReply(context, identity, scene, width, height, placed)
+                    : rotating ? sceneReply(context, identity, scene, width, height)
                     : context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD, identity, null);
         } catch (RuntimeException e) {
             reply = DepthProducer.error("binder:" + e.getClass().getSimpleName());
         }
-        if (!scene.equals(WallpaperScene.token(context))) {
+        if (request != generation || !ClockHooks.lockscreenActive(context) || !scene.equals(WallpaperScene.token(context))) {
             // The photo changed while the mask was made: it belongs to the previous scene.
             report("stale", "sceneChanged");
             return;
@@ -211,6 +246,11 @@ final class DepthSource {
         Mask next = decode(reply, identity, scene, width, height);
         if (next == null) {
             String reason = reply == null ? "noReply" : reply.getString("error", "invalidReply");
+            if (reason.startsWith("editorBusy")) {
+                editorBusyAt = SystemClock.uptimeMillis();
+                report("editorBusy", "native priority");
+                return;
+            }
             failures = identity.equals(failedIdentity) ? failures + 1 : 1;
             failedIdentity = identity;
             failedAt = SystemClock.uptimeMillis();
@@ -222,7 +262,8 @@ final class DepthSource {
                 + " rects=" + DepthMask.rects(next.subject()) + " mask=" + next.width() + "x" + next.height()
                 + " display=" + width + "x" + height + " scene#" + Integer.toHexString(scene.hashCode()));
         MAIN.post(() -> {
-            if (!publishable(next.identity(), wanted)) {
+            if (request != generation || !ClockHooks.lockscreenActive(context)
+                    || !scene.equals(WallpaperScene.token(context)) || !publishable(next.identity(), wanted)) {
                 report("stale", "dropped");
                 return;
             }
@@ -262,6 +303,39 @@ final class DepthSource {
             return context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
         } finally {
             image.recycle();
+        }
+    }
+
+    /** Project the admitted glass frame into display space instead of acquiring another crop. */
+    private static Bundle placedReply(Context context, String identity, String scene, int width, int height,
+                                      ClockBackdrop.Placed placed) {
+        android.graphics.Bitmap source = placed.frame().bitmap();
+        android.graphics.Bitmap soft = null, image = null;
+        try {
+            soft = source.getConfig() == android.graphics.Bitmap.Config.HARDWARE
+                    ? source.copy(android.graphics.Bitmap.Config.ARGB_8888, false) : source;
+            if (soft == null) return DepthProducer.error("frameCopy");
+            image = android.graphics.Bitmap.createBitmap(Math.max(1, Math.round(width * DepthProducer.SCALE)),
+                    Math.max(1, Math.round(height * DepthProducer.SCALE)), android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(image);
+            c.scale(image.getWidth() / (float) width, image.getHeight() / (float) height);
+            c.drawBitmap(soft, null, new Rect(placed.surfaceLeft(), placed.surfaceTop(),
+                    placed.surfaceLeft() + placed.frame().width(), placed.surfaceTop() + placed.frame().height()),
+                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+            if (!LockBackdropSource.covered(image)) return DepthProducer.error("frameUncovered");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+            Bundle extras = new Bundle();
+            extras.putByteArray("image", out.toByteArray());
+            extras.putInt("displayWidth", width);
+            extras.putInt("displayHeight", height);
+            extras.putString("scene", scene);
+            return context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return DepthProducer.error("frame:" + e.getClass().getSimpleName());
+        } finally {
+            if (soft != null && soft != source) soft.recycle();
+            if (image != null) image.recycle();
         }
     }
 

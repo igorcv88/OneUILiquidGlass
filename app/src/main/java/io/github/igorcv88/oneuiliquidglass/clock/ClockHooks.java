@@ -292,6 +292,24 @@ public final class ClockHooks {
         }, 800L);
     }
 
+    static boolean lockscreenActive(Context context) {
+        if (context == null) return false;
+        try {
+            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+            android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+            return keyguard != null && keyguard.isKeyguardLocked() && power != null && power.isInteractive();
+        } catch (RuntimeException e) { return false; }
+    }
+
+    /** Native save may retain the scene ID and change its crop and stored stretch heights. */
+    static void wallpaperSaved() {
+        if (editorProcess || !installed) return;
+        DEPTH_POLICY.wallpaperSaved();
+        DepthSource.wallpaperChanged();
+        event("CLOCK_WALLPAPER_SAVED", "depthInvalidated");
+        invalidateGlyphs();
+    }
+
     /** The lock wallpaper's scene changed (any thread): its stretch layout follows the Depth policy. */
     static void sceneChanged(String token) {
         if (editorProcess || !installed) return;
@@ -304,7 +322,7 @@ public final class ClockHooks {
      * is measured again by Samsung's own manager, once per scene and layout (bounded retries).
      */
     static void depthScene(String token, String why) {
-        if (editorProcess || !installed) return;
+        if (editorProcess || !installed || !lockscreenActive(ManagerBackdrop.systemContext())) return;
         // Before the first snapshot every flag reads off: nothing is re-measured on defaults.
         if (ConfigClient.revision() == 0) return;
         boolean depth = enabled(ProductFlags.CLOCK_DEPTH);
@@ -322,6 +340,7 @@ public final class ClockHooks {
     }
 
     private static String lastPolicyLine;
+    private static long depthPolicyTick;
     private static java.lang.ref.WeakReference<View> lastDepthOwner = new java.lang.ref.WeakReference<>(null);
 
     /** Solver answered without heights for this scene (any thread): unconfirmed, retried later. */
@@ -382,7 +401,7 @@ public final class ClockHooks {
         Binding bound = binding;
         // Glass off: the module's body goes too, Samsung's clock is back to its own state.
         if (clearGlass && bound != null && bound.pathBlur.installed()) bound.pathBlur.clear();
-        boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
+        boolean clearDepth = editorProcess || !enabled(ProductFlags.CLOCK_DEPTH);
         if (clearDepth != depthWasOff) {
             depthWasOff = clearDepth;
             // The stretch solver measures again now, with (or without) the subject obstacle.
@@ -469,7 +488,7 @@ public final class ClockHooks {
             glyphDraw = ClockContract.method(noPadding, "onDraw", void.class, Canvas.class);
             Method plainDraw = ClockContract.method(basic, "onDraw", void.class, Canvas.class);
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
-            StretchExclusion.install(loader);
+            if (!editorProcess) StretchExclusion.install(loader);
             try {
                 hooks.add(XposedBridge.hookMethod(parentDraw, new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -815,6 +834,14 @@ public final class ClockHooks {
                 gateReason = "keyguard";
                 return null;
             }
+            if (!editorProcess && ClockGate.AWAKE.equals(ownerPhase)) {
+                long now = SystemClock.uptimeMillis();
+                if (now - depthPolicyTick >= 1000L) {
+                    depthPolicyTick = now;
+                    String scene = WallpaperScene.token(view.getContext());
+                    MAIN.post(() -> depthScene(scene, "visibleOwner"));
+                }
+            }
             state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
             state.phase = ownerPhase;
             return state;
@@ -950,8 +977,8 @@ public final class ClockHooks {
             // never outlive the draw that decided it (AOD, another scene, another transform).
             glyph.depthLocal = null;
             glyph.depthMask = null;
-            // AOD: the wallpaper (and its subject) is not what the AOD shows; nothing to occlude.
-            if (ClockGate.AOD.equals(glyph.phase)) return null;
+            // Native Dressroom owns the edit and its adaptive stretch; do not clip its clock.
+            if (editorProcess || ClockGate.AOD.equals(glyph.phase)) return null;
             android.view.Display display = view.getDisplay();
             display.getRealSize(depthDisplay);
             DepthSource.Mask mask;
@@ -959,7 +986,10 @@ public final class ClockHooks {
                 EditorBackdrop scene = editor;
                 mask = scene == null ? null : scene.mask();
             } else {
-                DepthSource.refresh(view.getContext(), depthDisplay.x, depthDisplay.y, display.getRotation());
+                ClockBackdrop source = backdrop;
+                ClockBackdrop.Placed placed = source != null && enabled(ProductFlags.CLOCK_GLASS)
+                        ? source.forView(view) : null;
+                DepthSource.refresh(view.getContext(), depthDisplay.x, depthDisplay.y, display.getRotation(), placed);
                 mask = DepthSource.current();
             }
             glyph.depthLocal = null;

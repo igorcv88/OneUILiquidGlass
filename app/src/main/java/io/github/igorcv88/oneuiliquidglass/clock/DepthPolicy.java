@@ -122,6 +122,12 @@ final class DepthPolicy {
         rearms.clear();
     }
 
+    /** A native save can overwrite heights while retaining the same scene ID. */
+    synchronized void wallpaperSaved() {
+        measured.clear();
+        ownerChanged();
+    }
+
     private java.util.function.LongSupplier clock = System::currentTimeMillis;
 
     void clock(java.util.function.LongSupplier clock) {

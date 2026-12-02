@@ -119,4 +119,16 @@ public class DepthPolicyTest {
         assertFalse(WallpaperScene.advanceEpoch(0, 60_000));
         assertTrue("bounded staleness", WallpaperScene.advanceEpoch(7, WallpaperScene.STATIC_REFRESH_MS));
     }
+
+    @org.junit.Test public void savedEditorHeightsMustBeMeasuredAgainEvenForSameScene() {
+        DepthPolicy p = new DepthPolicy();
+        p.solved("s123", DepthPolicy.DEPTH);
+        org.junit.Assert.assertFalse(p.needsMeasure("s123", true));
+        p.wallpaperSaved();
+        org.junit.Assert.assertTrue(p.needsMeasure("s123", true));
+        org.junit.Assert.assertFalse(StretchExclusion.useDepth(true, true, true));
+        org.junit.Assert.assertFalse(StretchExclusion.useDepth(false, false, true));
+        org.junit.Assert.assertTrue(StretchExclusion.useDepth(false, true, true));
+        org.junit.Assert.assertFalse(StretchExclusion.useDepth(false, true, false));
+    }
 }

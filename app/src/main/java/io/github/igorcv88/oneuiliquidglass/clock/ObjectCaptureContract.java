@@ -83,7 +83,7 @@ final class ObjectCaptureContract {
         }
     }
 
-    /** Runs one segmentation; the SDK instance is always released. */
+    /** Only a module-owned SDK session may be initialized or released. */
     List<Subject> segment(Context context, Bitmap image) throws Failure {
         Class<?> provider, capture;
         try {
@@ -97,12 +97,21 @@ final class ObjectCaptureContract {
         Method init = method(capture, new Class<?>[0], "init");
         Method run = method(capture, new Class<?>[] {Bitmap.class}, "capture");
         Method release = method(capture, new Class<?>[0], "release");
+        if (!DressroomDepthGate.available()) throw new Failure("editorBusy", "native lifecycle", null);
         Object instance = call("sdk", getInstance, null, context);
         if (instance == null) throw new Failure("sdk", "getInstance returned null", null);
+        synchronized (instance) {
+        DepthSdkOwnership.Lease lease = DressroomDepthGate.begin(instance);
+        if (lease == null) throw new Failure("editorBusy", "engine not exclusively available", null);
+        boolean initialized = false;
         try {
             if (!Boolean.TRUE.equals(call("sdk", supported, instance))) throw new Failure("sdk", "unsupported", null);
+            if (!DressroomDepthGate.mayContinue(lease)) throw new Failure("editorBusy", "before init", null);
             call("init", init, instance);
+            initialized = true;
+            if (!DressroomDepthGate.mayContinue(lease)) throw new Failure("editorBusy", "before capture", null);
             Object result = call("capture", run, instance, image);
+            if (!DressroomDepthGate.mayContinue(lease)) throw new Failure("editorBusy", "superseded", null);
             if (result == null) throw new Failure("noSubject", "nullResult", null);
             Class<?> resultClass = result.getClass();
             Method captured = method(resultClass, new Class<?>[0], "isCaptured", "getIsCaptured");
@@ -125,10 +134,13 @@ final class ObjectCaptureContract {
             return subjects;
         } finally {
             try {
-                release.invoke(instance);
+                if (initialized && DressroomDepthGate.owns(lease)) release.invoke(instance);
             } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // Released with the process otherwise.
+                // Do not retry a release on a potentially native-owned engine.
+            } finally {
+                DressroomDepthGate.end(lease);
             }
+        }
         }
     }
 }

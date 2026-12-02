@@ -54,6 +54,7 @@ public final class DepthProducer {
     public static synchronized void install(ClassLoader dressroom) {
         if (installed) return;
         installed = true;
+        DressroomDepthGate.install(dressroom);
         try {
             XposedHelpers.findAndHookMethod(ContentProvider.class, "call", String.class, String.class, String.class,
                     Bundle.class, new XC_MethodHook() {
@@ -128,6 +129,7 @@ public final class DepthProducer {
     private static synchronized Bundle answer(Context context, ClassLoader loader, String identity) {
         if (context == null) return error("noContext");
         if (!fromSystemUi(context)) return error("caller");
+        if (!ClockHooks.lockscreenActive(context) || !DressroomDepthGate.available()) return error("editorBusy");
         if (identity != null && identity.equals(cachedIdentity) && cached != null) return cached;
         long token = Binder.clearCallingIdentity();
         try {
@@ -146,6 +148,7 @@ public final class DepthProducer {
         if (context == null) return error("noContext");
         if (!fromSystemUi(context)) return error("caller");
         if (extras == null) return error("noExtras");
+        if (!ClockHooks.lockscreenActive(context) || !DressroomDepthGate.available()) return error("editorBusy");
         byte[] jpeg = extras.getByteArray("image");
         int dw = extras.getInt("displayWidth"), dh = extras.getInt("displayHeight");
         if (jpeg == null || jpeg.length > 900_000 || dw <= 0 || dh <= 0) return error("badImage");
