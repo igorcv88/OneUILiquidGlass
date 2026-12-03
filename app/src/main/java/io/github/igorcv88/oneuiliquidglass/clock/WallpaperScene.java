@@ -138,6 +138,11 @@ final class WallpaperScene {
     }
 
     private static long stageWake = -1;
+    private static boolean screenOff;
+
+    static synchronized boolean wakeGeometryWindow() {
+        return screenOff || (stageWake >= 0 && SystemClock.uptimeMillis() - stageWake < 1500L);
+    }
     private static final java.util.Set<String> STAGES = new java.util.HashSet<>();
 
     /**
@@ -172,6 +177,7 @@ final class WallpaperScene {
         try {
             Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
             IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_USER_PRESENT);
             filter.addAction(Intent.ACTION_WALLPAPER_CHANGED);
             app.registerReceiver(new BroadcastReceiver() {
@@ -179,6 +185,11 @@ final class WallpaperScene {
                     if (Intent.ACTION_WALLPAPER_CHANGED.equals(intent.getAction())) {
                         ClockHooks.wallpaperSaved();
                         return;
+                    }
+                    if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                        synchronized (WallpaperScene.class) {
+                            screenOff = true;
+                        }
                     }
                     if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                         long now = SystemClock.uptimeMillis();
@@ -188,11 +199,14 @@ final class WallpaperScene {
                         if (advanced) wakeEpoch++;
                         if (action != WakeAction.KEEP) epochAt = now;
                         wakeAt = now;
-                        ClockHooks.woke(action == WakeAction.REVALIDATE);
                         synchronized (WallpaperScene.class) {
+                            screenOff = false;
                             stageWake = now;
                             STAGES.clear();
                         }
+                        forget();
+                        ClockHooks.woke(action == WakeAction.REVALIDATE);
+                        return;
                     }
                     forget();
                 }

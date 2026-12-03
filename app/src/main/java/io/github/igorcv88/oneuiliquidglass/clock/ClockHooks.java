@@ -317,7 +317,6 @@ public final class ClockHooks {
         MAIN.post(() -> {
             DEPTH_POLICY.wallpaperSaved();
             WakeGeometry.clear();
-            LockLayout.clearVisualCache();
             DepthSource.contentChanged();
             event("CLOCK_WALLPAPER_SAVED", "contentRevision+1");
             invalidateGlyphs();
@@ -456,7 +455,6 @@ public final class ClockHooks {
         if (clearGlass && bound != null && bound.pathBlur.installed()) bound.pathBlur.clear();
         boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
         boolean geometryChanged = !editorProcess && WakeGeometry.layoutChanged();
-        if (geometryChanged) LockLayout.clearVisualCache();
         if (clearDepth != depthWasOff) {
             depthWasOff = clearDepth;
             depthExpansion = StretchExclusion.expansion();
@@ -560,7 +558,7 @@ public final class ClockHooks {
             // screen's. In the editor they made manual resize unstable; it keeps Samsung's own.
             if (ClockDate.installable(editorProcess)) {
                 LockLayout.installPosition(loader);
-                ClockDate.install(abs, () -> active && enabled(ProductFlags.CLOCK_DATE));
+                ClockDate.install(abs, () -> active && enabled(ProductFlags.CLOCK_DATE), this::trackVisualOwner);
             }
             try {
                 hooks.add(XposedBridge.hookMethod(parentDraw, new XC_MethodHook() {
@@ -910,7 +908,7 @@ public final class ClockHooks {
                 return null;
             }
             state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
-            if (!editorProcess && LockLayout.iconHidden() && LockLayout.fraction() > 0f) observe(view);
+            if (!editorProcess) trackVisualOwner(owner);
             state.phase = ownerPhase;
             return state;
         }
@@ -1166,27 +1164,39 @@ public final class ClockHooks {
          * on an ancestor, which does not call onDraw) is re-recorded here; the wallpaper is not
          * touched. An unchanged slot costs one matrix comparison.
          */
-        private final Map<View, Long> visualSample = new WeakHashMap<>();
+        private final Map<View, KeyguardManager> visualOwners = new WeakHashMap<>();
 
-        /** Actual date line boxes and unoccluded digit outlines, before recording display lists. */
+        private void trackVisualOwner(View owner) {
+            if (editorProcess || owner.getClass() != horizontal) return;
+            if (!visualOwners.containsKey(owner)) {
+                KeyguardManager lock = owner.getContext().getSystemService(KeyguardManager.class);
+                if (lock == null) return;
+                visualOwners.put(owner, lock);
+                owner.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View v) { observe(v); }
+                    @Override public void onViewDetachedFromWindow(View v) { LockLayout.restoreVisual(v); }
+                });
+                if (owner.isAttachedToWindow()) observe(owner);
+            }
+        }
+
+        /** Resolve the clock's live layout before the display list is recorded. */
         private void alignVisualOwners() throws ReflectiveOperationException {
             java.util.Set<View> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-            if (active && enabled(ProductFlags.CLOCK_DEPTH) && LockLayout.iconHidden() && LockLayout.fraction() > 0f) {
-                long now = SystemClock.uptimeMillis();
-                for (Glyph g : new ArrayList<>(GLYPHS.values())) {
-                    View owner = g.owner.get();
-                    if (owner == null || kept.contains(owner) || owner.getClass() != horizontal
-                            || !owner.isAttachedToWindow() || !owner.isShown() || !g.lock.isKeyguardLocked()
-                            || owner.getDisplay() == null || owner.getDisplay().getState() != android.view.Display.STATE_ON
+            if (active && enabled(ProductFlags.CLOCK_DEPTH)) {
+                boolean align = LockLayout.iconHidden() && LockLayout.fraction() > 0f;
+                for (Map.Entry<View, KeyguardManager> entry : visualOwners.entrySet()) {
+                    View owner = entry.getKey();
+                    if (owner == null || !owner.isAttachedToWindow() || !owner.isShown()
+                            || !entry.getValue().isKeyguardLocked() || owner.getDisplay() == null
+                            || owner.getDisplay().getState() != android.view.Display.STATE_ON
                             || dozing.getBoolean(owner) || dozeAmount.getFloat(owner) > 0f
                             || mediaExpanded.getBoolean(owner)) continue;
                     Object role = category.invoke(owner);
                     if (!(role instanceof Enum<?> e) || !"LOCK_SCREEN".equals(e.name())) continue;
-                    kept.add(owner);
-                    Long last = visualSample.get(owner);
-                    if (last != null && now - last < 80L) continue;
-                    visualSample.put(owner, now);
                     WakeGeometry.observe(owner);
+                    if (!align) continue;
+                    kept.add(owner);
                     android.graphics.RectF bounds = new android.graphics.RectF();
                     int[] root = new int[2];
                     owner.getRootView().getLocationOnScreen(root);
@@ -1196,19 +1206,17 @@ public final class ClockHooks {
                         for (TextView slot : ownerSlots(owner)) {
                             Path raw = (Path) noPaddingPath.invoke(slot);
                             if (raw == null || raw.isEmpty()) continue;
-                            Path onDisplay = new Path();
                             Matrix m = new Matrix();
                             slot.transformMatrixToGlobal(m);
                             m.postTranslate(root[0], root[1]);
-                            raw.transform(m, onDisplay);
                             android.graphics.RectF rect = new android.graphics.RectF();
-                            onDisplay.computeBounds(rect, true);
+                            raw.computeBounds(rect, true);
+                            m.mapRect(rect);
                             if (!rect.isEmpty()) bounds.union(rect);
                         }
                     } finally {
                         measuringDepth = false;
                     }
-                    if (bounds.isEmpty()) continue;
                     boolean dateFound = false;
                     for (String name : ClockDate.IDS) {
                         int id = owner.getResources().getIdentifier(name, "id", ClockContract.AOD);
@@ -1225,6 +1233,10 @@ public final class ClockHooks {
                     }
                     // A transient missing date should not jump the clock during inflation.
                     if (dateFound) LockLayout.alignVisual(owner, bounds);
+                    long first = WallpaperScene.wakeStage("nativeLayout");
+                    if (first >= 0) trace("CLOCK_WAKE_GEOMETRY", "preDraw",
+                            "afterScreenOnMs=" + first + " size=" + owner.getWidth() + "x" + owner.getHeight()
+                                    + " layout=" + bounds.toShortString() + " translationY=" + owner.getTranslationY());
                 }
             }
             LockLayout.restoreVisualExcept(kept);
