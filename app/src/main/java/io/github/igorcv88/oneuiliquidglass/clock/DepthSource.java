@@ -455,16 +455,21 @@ final class DepthSource {
      * screen only, wallpaper layers only) is what gets segmented, so mask and texture are one photo.
      */
     private static Bundle sceneReply(Context context, String identity, String scene, int width, int height) {
-        android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
-        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
-        CaptureBackdrop capture = CaptureBackdrop.of(context, () -> keyguard != null && keyguard.isKeyguardLocked()
-                && power != null && power.isInteractive());
-        capture.rotating = () -> true;
+        CaptureBackdrop capture = settledCapture(context);
         int w = Math.max(1, Math.round(width * DepthProducer.SCALE)), h = Math.max(1, Math.round(height * DepthProducer.SCALE));
-        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        float scale = DepthProducer.skyScale(width, height);
+        android.graphics.Bitmap projected = null, image = null;
         try {
-            String route = capture.drawNative(image);
+            projected = android.graphics.Bitmap.createBitmap(Math.max(w, Math.round(width * scale)),
+                    Math.max(h, Math.round(height * scale)), android.graphics.Bitmap.Config.ARGB_8888);
+            String route = capture.drawNative(projected);
             if (route == null || route.startsWith("!")) return DepthProducer.error("scene:" + route);
+            // Exactly one settled capture: full border locally, previous half-size JPEG for the
+            // native subject SDK. The high-resolution image never crosses Binder.
+            image = android.graphics.Bitmap.createScaledBitmap(projected, w, h, true);
+            Bundle high = new Bundle();
+            DepthProducer.putLandscape(high, projected, route, hash(identity));
+            if (projected != image) { projected.recycle(); projected = null; }
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
             Bundle extras = new Bundle();
@@ -472,9 +477,28 @@ final class DepthSource {
             extras.putInt("displayWidth", width);
             extras.putInt("displayHeight", height);
             extras.putString("scene", scene);
-            return context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
+            Bundle reply = context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
+            if (reply != null && !reply.containsKey("error")) {
+                // Keep an already valid half-size border if the higher-resolution detector
+                // disagrees. Never regress a positive mask merely to change its resolution.
+                if ("ready".equals(high.getString("skyStatus"))
+                        || ("noSky".equals(high.getString("skyStatus")) && !reply.containsKey("skyBorder"))) {
+                    reply.putString("skyStatus", high.getString("skyStatus"));
+                    reply.putString("skyDetail", high.getString("skyDetail"));
+                    reply.putInt("skyWidth", high.getInt("skyWidth"));
+                    reply.putInt("skyHeight", high.getInt("skyHeight"));
+                    if (high.containsKey("skyBorder")) {
+                        reply.putFloatArray("skyBorder", high.getFloatArray("skyBorder"));
+                        reply.putString("skyRoute", high.getString("skyRoute"));
+                    }
+                }
+            }
+            return reply;
+        } catch (OutOfMemoryError e) {
+            return DepthProducer.error("scene:memory");
         } finally {
-            image.recycle();
+            if (image != null && image != projected) image.recycle();
+            if (projected != null) projected.recycle();
         }
     }
 
