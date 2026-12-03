@@ -51,7 +51,18 @@ final class DepthSource {
     private static final long CHECK_MS = 1000L;
 
     record Frame(String identity, String scene, int width, int height, int rotation, long revision,
-            Choices choices, String source, String skyStatus, String subjectStatus) {
+            Choices choices, String source, String skyStatus, String subjectStatus,
+            long skyCheckedAt, String skyEvidence) {
+        Frame(String identity, String scene, int width, int height, int rotation, long revision,
+                Choices choices, String source, String skyStatus, String subjectStatus) {
+            this(identity, scene, width, height, rotation, revision, choices, source, skyStatus, subjectStatus,
+                    SystemClock.uptimeMillis(), "producer");
+        }
+
+        boolean negativeSky() {
+            return choices.landscape() == null && ("noSky".equals(skyStatus) || "invalidBorder".equals(skyStatus));
+        }
+
         boolean matches(String token, int w, int h, int r, long rev) {
             return scene.equals(token) && width == w && height == h && rotation == r && revision == rev;
         }
@@ -67,6 +78,17 @@ final class DepthSource {
     /** Engine owned by Samsung: next attempt not before this (uptime ms). */
     private static volatile long busyUntil;
     static final long BUSY_WAIT_MS = 5_000L;
+    static final long SKY_INITIAL_RECHECK_MS = 2_000L, SKY_CAPTURE_RETRY_MS = 15_000L,
+            SKY_CONFIRMED_RECHECK_MS = 180_000L;
+    private static volatile String forceSkyIdentity;
+    private static int lastRequestedMode = 0;
+
+    static boolean negativeDue(Frame f, long now, boolean forced) {
+        if (f == null || !f.negativeSky()) return false;
+        long delay = forced ? SKY_INITIAL_RECHECK_MS : "shown".equals(f.skyEvidence()) ? SKY_CONFIRMED_RECHECK_MS
+                : "captureFailed".equals(f.skyEvidence()) ? SKY_CAPTURE_RETRY_MS : SKY_INITIAL_RECHECK_MS;
+        return now - f.skyCheckedAt() >= delay;
+    }
     private static long failedAt, checkedAt;
     private static boolean running;
     private static WeakReference<Object> solverCache = new WeakReference<>(null);
@@ -88,6 +110,8 @@ final class DepthSource {
     /** A wallpaper was set: new content revision; the shown mask stops matching and is replaced. */
     static void contentChanged() {
         contentRevision++;
+        busyUntil = 0;
+        forceSkyIdentity = null;
         current = null;
         synchronized (RECENT) {
             RECENT.clear();
@@ -144,6 +168,15 @@ final class DepthSource {
             lastRotation = rotation;
             checkedAt = 0;
         }
+        int requested = mode();
+        if (requested != lastRequestedMode) {
+            lastRequestedMode = requested;
+            Frame frame = current();
+            if (requested != MODE_SUBJECT && frame != null && frame.negativeSky()) {
+                forceSkyIdentity = frame.identity();
+                checkedAt = 0;
+            }
+        }
         long now = SystemClock.uptimeMillis();
         if (now - checkedAt < CHECK_MS || running) return;
         checkedAt = now;
@@ -168,7 +201,7 @@ final class DepthSource {
     }
 
     private static String identity(String wallpaper, String scene, int width, int height, int rotation, long revision) {
-        return wallpaper + "|" + scene + "|c" + revision + "|sky23|" + width + "x" + height + "|r" + rotation;
+        return wallpaper + "|" + scene + "|c" + revision + "|sky25|" + width + "x" + height + "|r" + rotation;
     }
 
     /** Whether a failed identity may be retried now (bounded, with backoff). */
@@ -238,8 +271,20 @@ final class DepthSource {
         }
         if (kept != null) {
             MAIN.post(() -> publish(kept, "maskReused"));
+            long now = SystemClock.uptimeMillis();
+            boolean forced = identity.equals(forceSkyIdentity);
+            if (!kept.retry() && negativeDue(kept, now, forced)) {
+                if (forced) forceSkyIdentity = null;
+                verifyLandscape(context, managerSource, wallpaper, kept);
+                return;
+            }
+            ClockHooks.event("CLOCK_DEPTH_CACHE", "consumer hit key=" + hash(identity)
+                    + " sky=" + kept.skyStatus() + " evidence=" + kept.skyEvidence());
             if (!kept.retry()) return;
         } else {
+            ClockHooks.trace("CLOCK_DEPTH_CACHE", "consumer miss key=" + hash(identity),
+                    "scene=" + scene + " revision=" + revision + " rotating=" + rotating
+                            + " projection=" + width + "x" + height + "/" + rotation);
             Frame old = current;
             if (old != null && !old.identity().equals(identity)) MAIN.post(() -> {
                 if (current == old) {
@@ -283,7 +328,8 @@ final class DepthSource {
         if (choices.subject() != null) subjectStatus = "ready";
         else if ("ready".equals(subjectStatus)) subjectStatus = "invalidMask";
         Frame next = new Frame(identity, scene, width, height, rotation, revision, choices,
-                reply.getString("wallpaperRoute", "unknown"), skyStatus, subjectStatus);
+                reply.getString("wallpaperRoute", "unknown"), skyStatus, subjectStatus,
+                SystemClock.uptimeMillis(), "producer");
         if (next.retry()) failure(identity, "error".equals(skyStatus) ? "skyFailed" : "subjectFailed", width, height);
         else {
             failedIdentity = null;
@@ -291,6 +337,72 @@ final class DepthSource {
         }
         MAIN.post(() -> publish(next, "mask"));
         if (next.retry()) scheduleRetry(context, next);
+        else if (next.negativeSky()) scheduleSkyCheck(context, next, SKY_INITIAL_RECHECK_MS);
+    }
+
+    /** Recheck ONLY the landscape on a settled capture of the shown wallpaper. Never touch the
+     * native subject engine or discard a valid subject because a landscape is unavailable. */
+    private static void verifyLandscape(Context context, ManagerBackdrop manager, String wallpaper, Frame kept) {
+        Bundle sky = new Bundle();
+        String route = "!capture:unavailable";
+        int w = kept.width(), h = kept.height();
+        android.graphics.Bitmap image = null;
+        try {
+            float scale = DepthProducer.skyScale(w, h);
+            image = android.graphics.Bitmap.createBitmap(Math.max(1, Math.round(w * scale)),
+                    Math.max(1, Math.round(h * scale)), android.graphics.Bitmap.Config.ARGB_8888);
+            CaptureBackdrop capture = settledCapture(context);
+            route = capture.drawNative(image);
+            if (route != null && !route.startsWith("!"))
+                DepthProducer.putLandscape(sky, image, route, hash(kept.identity()));
+        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
+            route = "!capture:" + e.getClass().getSimpleName();
+        } finally {
+            if (image != null) image.recycle();
+        }
+        manager.forgetIdentity();
+        if (!publishable(kept.identity(), identity(manager.wallpaperIdentity(), WallpaperScene.token(context),
+                w, h, kept.rotation())) || w != lastWidth || h != lastHeight || kept.rotation() != lastRotation) {
+            report("stale", "skyRecheckProjectionOrSceneChanged");
+            return;
+        }
+        String status = sky.getString("skyStatus", "error");
+        int sw = sky.getInt("skyWidth"), sh = sky.getInt("skyHeight");
+        float[] border = sky.getFloatArray("skyBorder");
+        Mask landscape = border != null && border.length == sw && sw > 0 && sh > 0
+                ? landscape(border, sw, sh, kept.identity(), kept.scene(), w, h, sky.getString("skyRoute", "sky+shown"))
+                : null;
+        boolean captured = "noSky".equals(status) || landscape != null;
+        Frame next = new Frame(kept.identity(), kept.scene(), w, h, kept.rotation(), kept.revision(),
+                new Choices(kept.choices().subject(), landscape), kept.source(),
+                landscape != null ? "ready" : kept.skyStatus(), kept.subjectStatus(), SystemClock.uptimeMillis(),
+                captured ? "shown" : "captureFailed");
+        ClockHooks.trace("CLOCK_DEPTH_CACHE", "recheck key=" + hash(kept.identity()),
+                "scene=" + kept.scene() + " route=" + route + " sky=" + next.skyStatus()
+                        + " evidence=" + next.skyEvidence() + " input=" + sw + "x" + sh
+                        + " detail=" + sky.getString("skyDetail", "none"));
+        MAIN.post(() -> publish(next, "skyRechecked"));
+        if (!captured) scheduleSkyCheck(context, next, SKY_CAPTURE_RETRY_MS);
+    }
+
+    private static CaptureBackdrop settledCapture(Context context) {
+        android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        CaptureBackdrop capture = CaptureBackdrop.of(context, () -> keyguard != null && keyguard.isKeyguardLocked()
+                && power != null && power.isInteractive());
+        // Require settled frames even on static wallpapers: a transient old frame is not evidence.
+        capture.rotating = () -> true;
+        return capture;
+    }
+
+    private static void scheduleSkyCheck(Context context, Frame next, long delay) {
+        MAIN.postDelayed(() -> {
+            android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+            android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
+            if (current() == next && ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)
+                    && power != null && power.isInteractive() && keyguard != null && keyguard.isKeyguardLocked())
+                refresh(context, next.width(), next.height(), next.rotation());
+        }, delay + 100L);
     }
 
     private static void failure(String identity, String reason, int width, int height) {
@@ -327,7 +439,8 @@ final class DepthSource {
         current = next;
         ClockHooks.trace("CLOCK_DEPTH_MASK", "key=" + hash(next.identity()), "scene=" + next.scene()
                 + " source=" + next.source() + " subject=" + next.subjectStatus() + " landscape=" + next.skyStatus()
-                + " projection=" + next.width() + "x" + next.height() + "/" + next.rotation() + " why=" + why);
+                + " projection=" + next.width() + "x" + next.height() + "/" + next.rotation() + " why=" + why
+                + " skyEvidence=" + next.skyEvidence());
         clearSolverCache();
         ClockHooks.invalidateGlyphs();
         ClockHooks.depthScene(next.scene(), why);
@@ -414,8 +527,14 @@ final class DepthSource {
                 || reply.getInt("displayWidth") != width || reply.getInt("displayHeight") != height) return null;
         String route = reply.getString("route", "objectCapture");
         float[] border = reply.getFloatArray("skyBorder");
-        Mask landscape = border != null && border.length == w
-                ? landscape(border, w, h, identity, scene, width, height, reply.getString("skyRoute", "sky")) : null;
+        int skyW = reply.getInt("skyWidth", w), skyH = reply.getInt("skyHeight", h);
+        Mask landscape = border != null && skyW > 0 && skyH > 0 && border.length == skyW
+                && (long) skyW * skyH <= 16L << 20
+                ? landscape(border, skyW, skyH, identity, scene, width, height, reply.getString("skyRoute", "sky")) : null;
+        ClockHooks.trace("CLOCK_DEPTH_MASK", "decoded key=" + hash(identity),
+                "subjectInput=" + w + "x" + h + " skyInput=" + skyW + "x" + skyH
+                        + " sky=" + reply.getString("skyStatus", "none")
+                        + " detail=" + reply.getString("skyDetail", "none"));
         byte[] mask = SubjectMask.inflate(reply.getByteArray("mask"), w * h);
         Mask subject = null;
         if (mask != null && !route.startsWith("sky")) {
