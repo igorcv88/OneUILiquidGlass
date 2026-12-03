@@ -57,7 +57,7 @@ final class DepthSource {
         }
 
         boolean retry() {
-            return "error".equals(skyStatus);
+            return "error".equals(skyStatus) || "error".equals(subjectStatus);
         }
     }
 
@@ -283,7 +283,7 @@ final class DepthSource {
         else if ("ready".equals(subjectStatus)) subjectStatus = "invalidMask";
         Frame next = new Frame(identity, scene, width, height, rotation, revision, choices,
                 reply.getString("wallpaperRoute", "unknown"), skyStatus, subjectStatus);
-        if (next.retry()) failure(identity, skyStatus, width, height);
+        if (next.retry()) failure(identity, "error".equals(skyStatus) ? "skyFailed" : "subjectFailed", width, height);
         else {
             failedIdentity = null;
             failures = 0;
@@ -425,10 +425,7 @@ final class DepthSource {
             Region r = SubjectMask.region(mask, w, h, width, height);
             if (!r.isEmpty()) landscape = new Mask(identity, scene, r, r.getBoundaryPath(), r.getBounds(), width, height, route);
         }
-        if (subject == null && landscape == null
-                && !("noSubject".equals(reply.getString("subjectStatus")) && "noSky".equals(reply.getString("skyStatus")))) {
-            return null;
-        }
+        if (subject == null && landscape == null && !reply.getBoolean("noLayers")) return null;
         semantics(identity, reply, width / (float) w, height / (float) h);
         return new Choices(subject, landscape);
     }

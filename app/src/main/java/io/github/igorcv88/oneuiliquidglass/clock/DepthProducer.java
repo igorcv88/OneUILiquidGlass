@@ -135,7 +135,8 @@ public final class DepthProducer {
         long token = Binder.clearCallingIdentity();
         try {
             Bundle result = segment(context, loader, identity);
-            if (!result.containsKey("error") && !"error".equals(result.getString("skyStatus"))) {
+            if (!result.containsKey("error") && !"error".equals(result.getString("skyStatus"))
+                    && !"error".equals(result.getString("subjectStatus"))) {
                 cachedIdentity = identity;
                 cached = result;
             }
@@ -203,52 +204,55 @@ public final class DepthProducer {
     private static Bundle segmentImage(Context context, ClassLoader loader, Bitmap image, int[] display, String route,
             String identity) {
         int w = image.getWidth(), h = image.getHeight();
+        Bundle b = new Bundle();
+        b.putInt("width", w);
+        b.putInt("height", h);
+        b.putInt("displayWidth", display[0]);
+        b.putInt("displayHeight", display[1]);
+        b.putString("wallpaperRoute", route);
         try {
-            Bundle b = new Bundle();
-            b.putInt("width", w);
-            b.putInt("height", h);
-            b.putInt("displayWidth", display[0]);
-            b.putInt("displayHeight", display[1]);
-            b.putString("wallpaperRoute", route);
-            List<ObjectCaptureContract.Subject> subjects;
-            try {
-                subjects = new ObjectCaptureContract(loader).segment(context.getApplicationContext(), image);
-            } catch (ObjectCaptureContract.Failure f) {
-                Log.i(TAG, "CLOCK_DEPTH_PRODUCER failure=" + f.getMessage());
-                if ("busy".equals(f.stage)) return error(f.getMessage());
-                subjects = List.of();
-                b.putString("subjectStatus", f.stage);
-            }
-            if (!subjects.isEmpty()) {
-                byte[] mask = new byte[w * h];
-                for (ObjectCaptureContract.Subject subject : subjects) {
-                    byte[] part = SubjectMask.fromCutout(subject.cutout(), subject.bounds(), w, h);
-                    for (int i = 0; i < mask.length; i++) if ((part[i] & 0xff) > (mask[i] & 0xff)) mask[i] = part[i];
-                }
-                float covered = SubjectMask.coverage(mask);
-                if (covered > 0f && covered <= .95f) {
-                    b.putByteArray("mask", SubjectMask.deflate(mask));
-                    b.putString("route", "objectCapture+" + route);
-                    b.putFloat("coverage", covered);
-                    b.putString("subjectStatus", "ready");
-                    SemanticProbe.detect(context, loader, image, b);
-                    Log.i(TAG, "CLOCK_SEMANTIC " + b.getString(SemanticProbe.STATUS));
-                } else {
-                    b.putString("subjectStatus", covered == 0f ? "empty" : "fullFrame");
-                }
-            }
-            putLandscape(b, image, route, Integer.toHexString(java.util.Objects.hashCode(identity)));
-            // A capture/SDK error can be transient. Preserve the existing retry path if it gave us
-            // neither layer. A confidently rejected sky and a native noSubject are cacheable.
-            String subjectStatus = b.getString("subjectStatus", "noSubject");
-            if (!b.containsKey("mask") && !b.containsKey("skyBorder")) {
-                if (!"noSubject".equals(subjectStatus)) return error(subjectStatus);
-                if ("error".equals(b.getString("skyStatus"))) return error("skyFailed");
-            }
-            return b;
+            putSubject(b, context, loader, image, route);
+        } catch (ObjectCaptureContract.Failure f) {
+            Log.i(TAG, "CLOCK_DEPTH_PRODUCER failure=" + f.getMessage());
+            if ("busy".equals(f.stage)) return error(f.getMessage());
+            b.putString("subjectStatus", switch (f.stage) {
+                case "noSubject", "invalidMask" -> f.stage;
+                default -> "error";
+            });
         } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
-            return error("capture:" + e.getClass().getSimpleName());
+            Log.i(TAG, "CLOCK_DEPTH_PRODUCER subject error=" + e.getClass().getSimpleName());
+            if (!b.containsKey("mask")) b.putString("subjectStatus", "error");
         }
+        putLandscape(b, image, route, Integer.toHexString(java.util.Objects.hashCode(identity)));
+        if (!b.containsKey("mask") && !b.containsKey("skyBorder")) {
+            if ("error".equals(b.getString("subjectStatus"))) return error("subjectFailed");
+            if ("error".equals(b.getString("skyStatus"))) return error("skyFailed");
+            b.putBoolean("noLayers", true);
+        }
+        return b;
+    }
+
+    private static void putSubject(Bundle reply, Context context, ClassLoader loader, Bitmap image, String route)
+            throws ObjectCaptureContract.Failure {
+        int w = image.getWidth(), h = image.getHeight();
+        List<ObjectCaptureContract.Subject> subjects =
+                new ObjectCaptureContract(loader).segment(context.getApplicationContext(), image);
+        byte[] mask = new byte[w * h];
+        for (ObjectCaptureContract.Subject subject : subjects) {
+            byte[] part = SubjectMask.fromCutout(subject.cutout(), subject.bounds(), w, h);
+            for (int i = 0; i < mask.length; i++) if ((part[i] & 0xff) > (mask[i] & 0xff)) mask[i] = part[i];
+        }
+        float covered = SubjectMask.coverage(mask);
+        if (covered <= 0f || covered > .95f) {
+            reply.putString("subjectStatus", covered == 0f ? "empty" : "fullFrame");
+            return;
+        }
+        reply.putByteArray("mask", SubjectMask.deflate(mask));
+        reply.putString("route", "objectCapture+" + route);
+        reply.putFloat("coverage", covered);
+        reply.putString("subjectStatus", "ready");
+        SemanticProbe.detect(context, loader, image, reply);
+        Log.i(TAG, "CLOCK_SEMANTIC " + reply.getString(SemanticProbe.STATUS));
     }
 
     /** The landscape border is the payload. The receiver can use it without a cut-out bitmap. */

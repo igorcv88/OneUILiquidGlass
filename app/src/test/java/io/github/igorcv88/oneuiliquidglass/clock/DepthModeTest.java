@@ -79,6 +79,13 @@ public class DepthModeTest {
         assertNull(DepthSource.select(negative.choices(), DepthSource.MODE_LANDSCAPE, 20, 0, 100));
     }
 
+    @Test public void aTransientSubjectFailureKeepsLandscapeAvailableWhileItRetries() {
+        DepthSource.Frame partial = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                new DepthSource.Choices(null, GROUND), "native", "ready", "error");
+        assertTrue(partial.retry());
+        assertSame(GROUND, DepthSource.select(partial.choices(), DepthSource.MODE_LANDSCAPE, 0, 20, 100));
+    }
+
     /** The landscape clip is the subpixel polyline, not the mask's pixel staircase. */
     @Test public void theLandscapeMaskIsASmoothPathThroughTheBorder() {
         float[] border = new float[200];
