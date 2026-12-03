@@ -365,6 +365,8 @@ final class StretchExclusion {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (p.hasThrowable()) return;
                     StretchSave.Stage stage = StretchSave.LEDGER.persisted(String.valueOf(p.args[0]), (List<?>) p.args[4]);
+                    if (stage == StretchSave.Stage.PERSISTED)
+                        WakeGeometry.persisted(DepthPolicy.token(p.args[0]), (List<?>) p.args[4]);
                     ClockHooks.event("CLOCK_STRETCH_SAVE", "persisted scene#"
                             + Integer.toHexString(String.valueOf(p.args[0]).hashCode()) + " heights=" + p.args[4]
                             + " bottomRatio=" + p.args[3] + " " + StretchSave.LEDGER.describe()
