@@ -135,6 +135,12 @@ final class GlyphGlass {
                 return k > 0.00001 ? t / k : float2(0.0);
             }
 
+            half3 transmittedTone(half3 energy, float frost, float smoke) {
+                half3 color = fromLinearSrgb(clamp(energy, 0.0, 1.0));
+                color = pow(color, half3(1.0 / (1.0 + 2.0 * frost)));
+                return mix(color, half3(1.0), half(0.12 * frost)) * half(smoke);
+            }
+
             half4 main(float2 p) {
                 float2 uv = (p - origin) * rasterScale;
                 half4 field = contour.eval(uv);
@@ -285,19 +291,29 @@ final class GlyphGlass {
                         linear = half3(base + positive * (compressed / demand));
                     }
                 }
-                // Slight milky lift toward white in display (perceptual) space: the reference glass
-                // reads a little lighter than its backdrop; a black backdrop rises by `lift` only.
-                half3 shown = fromLinearSrgb(clamp(linear, 0.0, 1.0));
-                // Luminance-adaptive body (round 12): a milky lift reads on dark and mid backdrops but
-                // vanishes on light ones, where the body instead takes a slight smoky tint, so the
-                // volume stays visible on any wallpaper (adaptRange scales both).
+                // The frost curve can still amplify a highlight well below linear clipping.
                 float bright = smoothstep(0.35, 0.9, ambient);
-                // Round 16: frosted body by a gamma lift (hue kept, darks lifted most, lights barely),
-                // plus a small milky part; mixing toward white turned navy backdrops grey.
                 float frost = lift * lit * (1.0 - 0.6 * bright);
-                shown = pow(max(shown, half3(0.0)), half3(1.0 / (1.0 + 2.0 * frost)));
-                shown = mix(shown, half3(1.0), half(0.12 * frost));
-                shown = shown * half(1.0 - adaptRange * 0.45 * bright * lit);
+                float smoke = 1.0 - adaptRange * 0.45 * bright * lit;
+                half3 shown = transmittedTone(linear, frost, smoke);
+                // The recessed bevel reverses the relief, so contours facing away from the light
+                // can acquire a bright lip on top of the structural rim. Fit excess displayed
+                // contrast against this fragment's transmitted body after the same frost curve.
+                // Keep the incident-light rim, the body and the other bevel shapes as they were.
+                float opposed = edgeForm < 0.0 ? smoothstep(0.1, 0.75, -facingR) * reliefPeak : 0.0;
+                if (opposed > 0.0 && demand > 0.00001) {
+                    half3 bodyTone = transmittedTone(body, frost, smoke);
+                    float3 difference = float3(shown) - float3(bodyTone);
+                    float bodyY = clamp(dot(float3(bodyTone), lum), 0.0, 1.0);
+                    float contrast = dot(difference, lum);
+                    float knee = (0.14 + 0.12 * bodyY) * min(1.0, lit);
+                    if (contrast > knee) {
+                        float span = (0.13 + 0.06 * bodyY) * sqrt(lit);
+                        float excess = contrast - knee;
+                        float fitted = knee + excess / (1.0 + excess / span);
+                        shown -= half3(difference * (opposed * (1.0 - fitted / contrast)));
+                    }
+                }
                 // Distributed sheen (round 12): a soft reflection across the whole body, strongest on
                 // the side facing the light, so the body reads as a lit glass volume and not only as
                 // a lit contour. Glyph-relative, so it follows the figure at any height or position.
