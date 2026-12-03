@@ -257,11 +257,34 @@ final class GlyphGlass {
                 float inner = smoothstep(1.0 * rimWidth, 2.2 * rimWidth, depth)
                         * (1.0 - smoothstep(2.2 * rimWidth, 4.0 * rimWidth, depth));
                 float darken = inner * innerLine * ambient * ambient;
-                linear = linear * half(max(0.0, 1.0 + relief * lit - darken * lit) * (1.0 + 0.03 * lit));
-                // Second specular on the edges facing away from the light (both sides of a glass edge
-                // catch light), neutral white like the key rim.
-                linear += half3((rim + fresnel) * lit) * half3(1.0, 0.995, 0.985)
+                // R24: positive relief and the additive specular terms share the same local
+                // linear-light headroom. The earlier independent gains could clip together.
+                // Keep the original body, negative relief and inner shading; only the excess
+                // positive contribution gets a continuous shoulder. Below the knee the original
+                // arithmetic is retained, including at the flat face and at low light intensity.
+                float gainBody = 1.0 + 0.03 * lit;
+                half3 body = linear * half(max(0.0, 1.0 + min(relief, 0.0) * lit - darken * lit) * gainBody);
+                half3 shaded = linear * half(max(0.0, 1.0 + relief * lit - darken * lit) * gainBody);
+                half3 specular = half3((rim + fresnel) * lit) * half3(1.0, 0.995, 0.985)
                         + half3(cool * lit) * half3(0.97, 0.985, 1.0);
+                linear = shaded + specular;
+                float3 base = float3(body);
+                float3 positive = float3(linear) - base;
+                float demand = max(0.0, max(positive.r, max(positive.g, positive.b)));
+                if (demand > 0.00001) {
+                    // The reference is the nondirectional rim plus locally transmitted light,
+                    // not a terminal location or a brightness-only threshold.
+                    float reference = max(0.12 * lit, (even * adapt + 0.5 * max(luma, ambient)) * lit);
+                    float headroom = max(0.0, 1.0 - max(base.r, max(base.g, base.b)));
+                    float limit = min(headroom, 2.0 * reference);
+                    float knee = min(reference, 0.75 * limit);
+                    if (demand > knee) {
+                        float excess = demand - knee;
+                        float span = max(limit - knee, 0.00001);
+                        float compressed = knee + excess / (1.0 + excess / span);
+                        linear = half3(base + positive * (compressed / demand));
+                    }
+                }
                 // Slight milky lift toward white in display (perceptual) space: the reference glass
                 // reads a little lighter than its backdrop; a black backdrop rises by `lift` only.
                 half3 shown = fromLinearSrgb(clamp(linear, 0.0, 1.0));
