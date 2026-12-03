@@ -986,7 +986,8 @@ public final class ClockHooks {
                         .append(':').append(v.getWidth()).append('x').append(v.getHeight());
                 for (float f : values) key.append(',').append(Math.round(f * 4));
             }
-            String geometry = key.toString();
+            boolean pendingForeground = mode == DepthSource.MODE_AUTO && DepthSource.pendingForeground(frame);
+            String geometry = key.append("|foregroundPending=").append(pendingForeground).toString();
             Occlusion last = ownerDepth.get(owner);
             if (last != null && last.mode() == mode && last.masks().equals(masks)
                     && last.geometry().equals(geometry)) return last.clip();
@@ -1017,12 +1018,14 @@ public final class ClockHooks {
                     measuringDepth = false;
                 }
             }
-            DepthSource.Mask selected = DepthSource.select(masks, mode, areas[0], areas[1], areas[2]);
+            DepthSource.Mask selected = pendingForeground ? null
+                    : DepthSource.select(masks, mode, areas[0], areas[1], areas[2]);
             long hidden = selected == subject ? areas[0] : areas[1];
             DepthSource.Mask clip = selected != null && (frame == null || hidden > 0)
                     && DepthMask.groupOccludes(hidden, areas[2]) ? selected : null;
             String reason;
             if (selected != null) reason = clip != null ? "eligible" : hidden == 0 ? "noOverlap" : "legibility";
+            else if (pendingForeground) reason = "foregroundPending";
             else if (mode == DepthSource.MODE_LANDSCAPE) reason = "landscapeUnavailable";
             else if (subject == null && landscape == null) reason = "noMask";
             else if (mode == DepthSource.MODE_AUTO && subject != null && areas[2] > 0
