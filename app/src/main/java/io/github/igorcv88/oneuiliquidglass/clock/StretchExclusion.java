@@ -77,6 +77,10 @@ final class StretchExclusion {
                             StretchArea.Expansion e = StretchArea.expand(layout, min.toArray(new Rect[0]),
                                     max.toArray(new Rect[0]), expansion(), lift);
                             uniform = e.layout();
+                            if (lift > 0 && e.target() > 0 && movable != null) {
+                                p.setObjectExtra("oulg.budget", new Budget(layout, min.toArray(new Rect[0]),
+                                        max.toArray(new Rect[0]), expansion(), lift, e.target()));
+                            }
                             source += " target=" + e.target() + " lift=" + lift;
                             // Beyond Samsung's max rects: the solver caps at them, so it is given taller
                             // ones for this call only (Samsung's own rects restored after it).
@@ -96,6 +100,10 @@ final class StretchExclusion {
                     restoreMax(p);
                     Object out = p.getResult();
                     Rect movable = p.args[4] instanceof Rect r ? r : null;
+                    if (out != null && !p.hasThrowable() && movable != null
+                            && p.getObjectExtra("oulg.budget") instanceof Budget budget) {
+                        out = correctBudget(p, out, movable, budget);
+                    }
                     if (out != null && !p.hasThrowable() && p.getObjectExtra("oulg.freed") instanceof Integer
                             && movable != null) placeResult(out, movable);
                     List<?> h = null;
@@ -145,6 +153,54 @@ final class StretchExclusion {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             ClockHooks.event("CLOCK_DEPTH_SOLVER", "unavailable " + e.getClass().getSimpleName());
         }
+    }
+
+    private record Budget(Region nativeLayout, Rect[] min, Rect[] max, float fraction, int lift, int target) {}
+
+    /**
+     * Native ut0 can receive digit rectangles in either the original or the already lifted frame.
+     * Measure the composition overhead from the first solve; if its usable range is over-budget,
+     * run the native solver once more with the corrected range. Only the final native heights and
+     * rectangle leave fa6; the existing ws3 validation is never bypassed.
+     */
+    private static Object correctBudget(XC_MethodHook.MethodHookParam p, Object first, Rect movable, Budget b) {
+        if (b.fraction() <= 0f) return first;
+        Rect solved = resultRect(first);
+        int limit = StretchArea.usableLimit(movable, b.nativeLayout(), solved, b.target());
+        if (limit == Integer.MAX_VALUE) return first;
+        StretchArea.Expansion corrected = StretchArea.expand(b.nativeLayout(), b.min(), b.max(),
+                b.fraction(), b.lift(), limit);
+        if (corrected.target() >= b.target() || corrected.target() <= 0) return first;
+        Object previousRegion = p.args[1];
+        boolean replaced = false;
+        try {
+            List<Rect> max = rectList(p.args[3], "getMaxRects");
+            if (max == null) return first;
+            if (corrected.beyond()) {
+                replaced = swapMax(p, max, corrected.max());
+                if (!replaced) return first;
+            }
+            p.args[1] = corrected.layout();
+            Object second = XposedBridge.invokeOriginalMethod(p.method, p.thisObject, p.args);
+            Rect rect = second == null ? null : resultRect(second);
+            boolean valid = rect != null && StretchSave.place(rect, movable).valid();
+            ClockHooks.trace("CLOCK_STRETCH_BUDGET", "target=" + b.target(),
+                    "bounded=" + corrected.target() + " limit=" + limit + " lift=" + b.lift()
+                            + " before=" + (solved == null ? "none" : solved.toShortString())
+                            + " after=" + (rect == null ? "none" : rect.toShortString()) + " valid=" + valid);
+            if (valid) {
+                p.setResult(second);
+                p.setObjectExtra("layout", p.getObjectExtra("layout") + " budget=" + corrected.target());
+                return second;
+            }
+        } catch (Throwable failure) {
+            if (failure instanceof VirtualMachineError fatal) throw fatal;
+            ClockHooks.trace("CLOCK_STRETCH_BUDGET", "fallback", failure.getClass().getSimpleName());
+        } finally {
+            if (replaced) restoreMax(p);
+            p.args[1] = previousRegion;
+        }
+        return first;
     }
 
     private static volatile boolean areaInstalled;
