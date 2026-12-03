@@ -53,4 +53,22 @@ public class LockLayoutTest {
         assertEquals(0f, LockLayout.visualShift(246, 134, 0, 1), .001f);
         assertEquals(-140f, LockLayout.visualShift(246, 134, 178, .8f), .001f);
     }
+
+    @Test public void cachedVisualLiftDoesNotEnterStatusBarDuringWake() {
+        assertEquals(-76f, LockLayout.cachedVisualShift(76, 246, 170, 142, 1), .001f);
+        assertEquals(-20f, LockLayout.cachedVisualShift(76, 190, 170, 142, 1), .001f);
+        assertEquals(0f, LockLayout.cachedVisualShift(76, 120, 170, 142, 1), .001f);
+        assertEquals(-25f, LockLayout.cachedVisualShift(76, 190, 170, 142, .8f), .001f);
+    }
+
+    @Test public void transitionalBoundsAreNotASettledComposition() {
+        LockLayout.VisualKey key = new LockLayout.VisualKey("photo", "layout", "1440x3120", "owner");
+        LockLayout.VisualSample first = new LockLayout.VisualSample(key, 320, 900, .95f, 583);
+        LockLayout.VisualSample final_ = new LockLayout.VisualSample(key, 246, 1226, 1f, 980);
+        org.junit.Assert.assertFalse(LockLayout.stableVisual(first, final_));
+        org.junit.Assert.assertTrue(LockLayout.stableVisual(final_,
+                new LockLayout.VisualSample(key, 246.5f, 1226.5f, 1f, 980)));
+        org.junit.Assert.assertFalse(LockLayout.stableVisual(final_, new LockLayout.VisualSample(
+                new LockLayout.VisualKey("other", "layout", "1440x3120", "owner"), 246, 1226, 1, 980)));
+    }
 }
