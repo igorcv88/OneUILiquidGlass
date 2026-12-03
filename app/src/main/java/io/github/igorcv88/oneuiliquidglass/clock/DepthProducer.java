@@ -186,10 +186,14 @@ public final class DepthProducer {
         // Capture once in display projection. Subject segmentation keeps its previous half-size
         // input; only the landscape border is refined on the higher-resolution projected frame.
         float skyScale = skyScale(display[0], display[1]);
-        Bitmap projected = Bitmap.createBitmap(Math.max(w, Math.round(display[0] * skyScale)),
-                Math.max(h, Math.round(display[1] * skyScale)), Bitmap.Config.ARGB_8888);
-        Bitmap image = null;
+        Bitmap projected = null, image = null;
         try {
+            try {
+                projected = Bitmap.createBitmap(Math.max(w, Math.round(display[0] * skyScale)),
+                        Math.max(h, Math.round(display[1] * skyScale)), Bitmap.Config.ARGB_8888);
+            } catch (OutOfMemoryError highResolutionUnavailable) {
+                projected = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            }
             String route = source.drawNative(projected);
             if (route == null || route.startsWith("!")) {
                 // Samsung Wallpaper Live (e.g. layered, type 7): its engine's frame, placed on the
@@ -212,7 +216,7 @@ public final class DepthProducer {
             return error("capture:" + e.getClass().getSimpleName());
         } finally {
             if (image != null && image != projected) image.recycle();
-            projected.recycle();
+            if (projected != null) projected.recycle();
         }
     }
 
@@ -249,7 +253,15 @@ public final class DepthProducer {
             Log.i(TAG, "CLOCK_DEPTH_PRODUCER subject error=" + e.getClass().getSimpleName());
             if (!b.containsKey("mask")) b.putString("subjectStatus", "error");
         }
-        putLandscape(b, skyImage, route, Integer.toHexString(java.util.Objects.hashCode(identity)));
+        String key = Integer.toHexString(java.util.Objects.hashCode(identity));
+        putLandscape(b, skyImage, route, key);
+        // Higher-resolution detection can disagree with a previously accepted coarse candidate.
+        // Preserve the previous half-resolution route as a fallback rather than lose a mask.
+        if (skyImage != image && !b.containsKey("skyBorder")) {
+            Bundle fallback = new Bundle();
+            putLandscape(fallback, image, route + ":halfFallback", key);
+            if (fallback.containsKey("skyBorder")) b.putAll(fallback);
+        }
         if (!b.containsKey("mask") && !b.containsKey("skyBorder")) {
             if ("error".equals(b.getString("subjectStatus"))) return error("subjectFailed");
             if ("error".equals(b.getString("skyStatus"))) return error("skyFailed");
