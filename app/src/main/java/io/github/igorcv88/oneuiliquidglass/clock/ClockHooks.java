@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 26393)
-Total output lines: 1945
-
 package io.github.igorcv88.oneuiliquidglass.clock;
 
 import android.app.KeyguardManager;
@@ -847,7 +844,178 @@ public final class ClockHooks {
                 Object role = category.invoke(ancestor);
                 boolean isDozing = dozing.getBoolean(ancestor);
                 float amount = dozeAmount.getFloat(ancestor);
-                gateReason = ClockGate.owner(isDozing, amount, me…2393 tokens truncated…         } else if (selected != null) {
+                gateReason = ClockGate.owner(isDozing, amount, mediaExpanded.getBoolean(ancestor),
+                        role instanceof Enum<?> e ? e.name() : null);
+                if (gateReason != null) return null;
+                owner = ancestor;
+                ownerPhase = ClockGate.phase(isDozing, amount, view.getDisplay().getState());
+                phaseTrace(ancestor, ownerPhase, isDozing, amount, view.getDisplay().getState(),
+                        role instanceof Enum<?> e2 ? e2.name() : "?");
+            }
+            if (owner == null) {
+                gateReason = "noOwner";
+                return null;
+            }
+            Glyph state = GLYPHS.get(view);
+            if (state == null) {
+                KeyguardManager lock = view.getContext().getSystemService(KeyguardManager.class);
+                if (lock == null || GLYPHS.size() >= VISIBLE_GLYPH_LIMIT) {
+                    gateReason = "limit";
+                    return null;
+                }
+                String id = view.getResources().getResourceEntryName(view.getId());
+                if (!TIME_IDS.contains(id)) {
+                    gateReason = "slot";
+                    return null;
+                }
+                state = new Glyph(lock, owner, id);
+                GLYPHS.put(view, state);
+                view.addOnAttachStateChangeListener(DETACH);
+                event("CLOCK_OWNER_ATTACH", "family=" + owner.getClass().getSimpleName() + " slot=" + id);
+                if (!editorProcess && lastDepthOwner.get() != owner) {
+                    // A recreated owner/plugin: Depth attempts start over (round 14, no permanent give-up).
+                    lastDepthOwner = new java.lang.ref.WeakReference<>(owner);
+                    DEPTH_POLICY.ownerChanged();
+                    String scene = WallpaperScene.last();
+                    if (scene != null) MAIN.post(() -> depthScene(scene, "owner"));
+                }
+            }
+            if (editorProcess) {
+                // Editor: the canvas clock only, never the picker's thumbnails.
+                if (editorThumbnail(owner)) {
+                    gateReason = "thumbnail";
+                    return null;
+                }
+            } else if (!state.lock.isKeyguardLocked()) {
+                gateReason = "keyguard";
+                return null;
+            }
+            state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
+            state.phase = ownerPhase;
+            return state;
+        }
+
+        private final android.graphics.RectF thumbBox = new android.graphics.RectF();
+        private final Map<View, String> editorOwnerState = new WeakHashMap<>();
+        private final Matrix thumbMatrix = new Matrix();
+
+        /**
+         * Picker thumbnails (font/style chips) are drawn below a quarter of the display width; the
+         * editor's lock preview card shows the clock at 40-60% (round-11 physical capture: 43%), so
+         * the round-11 45% rule rejected the real canvas.
+         */
+        private boolean editorThumbnail(View owner) {
+            android.view.Display display = owner.getDisplay();
+            if (display == null) return true;
+            android.graphics.Point real = new android.graphics.Point();
+            display.getRealSize(real);
+            thumbMatrix.reset();
+            owner.transformMatrixToGlobal(thumbMatrix);
+            thumbBox.set(0, 0, owner.getWidth(), owner.getHeight());
+            thumbMatrix.mapRect(thumbBox);
+            boolean thumb = thumbBox.width() < real.x * .25f;
+            String state = (thumb ? "thumbnail" : "canvas") + " width=" + Math.round(100f * thumbBox.width() / real.x) + "%";
+            if (!state.equals(editorOwnerState.put(owner, state))) {
+                trace("CLOCK_EDITOR_GATE", "owner=" + Integer.toHexString(System.identityHashCode(owner)), state);
+            }
+            return thumb;
+        }
+
+        private record Occlusion(String geometry, DepthSource.Choices masks, int mode, DepthSource.Mask clip,
+                String status) {}
+        private final Map<View, Occlusion> ownerDepth = new WeakHashMap<>();
+        private final Map<View, DepthSource.Mask> appliedDepth = new WeakHashMap<>();
+        private boolean measuringDepth;
+
+        /** Every visible digit/colon slot of an owner, in layout order. */
+        private List<TextView> ownerSlots(View owner) {
+            List<TextView> out = new ArrayList<>();
+            collectSlots(owner, out);
+            return out;
+        }
+
+        private void collectSlots(View v, List<TextView> out) {
+            if (v.getClass() == noPadding && v.isShown() && v.getWidth() > 0 && v.getId() != View.NO_ID) {
+                try {
+                    if (TIME_IDS.contains(v.getResources().getResourceEntryName(v.getId()))) out.add((TextView) v);
+                } catch (RuntimeException ignored) {
+                    // No entry name: not a clock slot.
+                }
+                return;
+            }
+            if (v instanceof android.view.ViewGroup g) for (int i = 0; i < g.getChildCount(); i++) collectSlots(g.getChildAt(i), out);
+        }
+
+        /** One decision for all slots, based on their current outlines in display pixels. */
+        private DepthSource.Mask ownerClip(View owner, DepthSource.Choices masks, int mode,
+                DepthSource.Frame frame) throws ReflectiveOperationException {
+            List<TextView> slots = ownerSlots(owner);
+            StringBuilder key = new StringBuilder();
+            float[] values = new float[9];
+            int[] root = new int[2];
+            owner.getRootView().getLocationOnScreen(root);
+            List<Matrix> transforms = new ArrayList<>(slots.size());
+            for (TextView v : slots) {
+                Matrix t = new Matrix();
+                v.transformMatrixToGlobal(t);
+                t.postTranslate(root[0], root[1]);
+                t.getValues(values);
+                transforms.add(t);
+                key.append('|').append(v.getId()).append(':').append(v.getText()).append(':')
+                        .append(System.identityHashCode(v.getPaint().getTypeface())).append(':').append(v.getTextSize())
+                        .append(':').append(v.getWidth()).append('x').append(v.getHeight());
+                for (float f : values) key.append(',').append(Math.round(f * 4));
+            }
+            String geometry = key.toString();
+            Occlusion last = ownerDepth.get(owner);
+            if (last != null && last.mode() == mode && last.masks().equals(masks)
+                    && last.geometry().equals(geometry)) return last.clip();
+
+            boolean useSubject = mode != DepthSource.MODE_LANDSCAPE && masks.subject() != null;
+            boolean useSky = mode != DepthSource.MODE_SUBJECT || masks.subject() == null;
+            DepthSource.Mask subject = useSubject ? masks.subject() : null;
+            DepthSource.Mask landscape = useSky ? masks.landscape() : null;
+            long[] areas = new long[3];
+            if (subject != null || landscape != null) {
+                // The path hook can itself subtract a previous cut. Measure the original glyphs.
+                measuringDepth = true;
+                try {
+                    for (int i = 0; i < slots.size(); i++) {
+                        TextView v = slots.get(i);
+                        Matrix transform = transforms.get(i);
+                        android.graphics.Rect box = DepthMask.displayBox(transform, v.getWidth(), v.getHeight());
+                        Path outline = (Path) noPaddingPath.invoke(v);
+                        if (outline == null || outline.isEmpty()) {
+                            DepthMask.addCoverage(new android.graphics.Region(box), subject, landscape, areas);
+                        } else {
+                            Path onDisplay = new Path();
+                            outline.transform(transform, onDisplay);
+                            DepthMask.addCoverage(onDisplay, subject, landscape, areas);
+                        }
+                    }
+                } finally {
+                    measuringDepth = false;
+                }
+            }
+            DepthSource.Mask selected = DepthSource.select(masks, mode, areas[0], areas[1], areas[2]);
+            long hidden = selected == subject ? areas[0] : areas[1];
+            DepthSource.Mask clip = selected != null && (frame == null || hidden > 0)
+                    && DepthMask.groupOccludes(hidden, areas[2]) ? selected : null;
+            String reason;
+            if (selected != null) reason = clip != null ? "eligible" : hidden == 0 ? "noOverlap" : "legibility";
+            else if (mode == DepthSource.MODE_LANDSCAPE) reason = "landscapeUnavailable";
+            else if (subject == null && landscape == null) reason = "noMask";
+            else reason = "noLegibleOverlap";
+            String status = "requested=" + DepthSource.modeName(mode)
+                    + " effective=" + (clip == null ? "none" : clip.route()) + " reason=" + reason;
+            ownerDepth.put(owner, new Occlusion(geometry, masks, mode, clip, status));
+            if (last == null || !last.masks().equals(masks) || !last.status().equals(status)) {
+                String coverage = " subjectHidden=" + percent(areas[0], areas[2])
+                        + "% landscapeHidden=" + percent(areas[1], areas[2]) + "% slots=" + slots.size();
+                if (frame != null) {
+                    trace("CLOCK_DEPTH_MODE", "key=" + DepthSource.hash(frame.identity()),
+                            "scene=" + frame.scene() + " " + status + " sky=" + frame.skyStatus() + coverage);
+                } else if (selected != null) {
                     trace("CLOCK_DEPTH_LEGIBILITY", "owner=" + Integer.toHexString(System.identityHashCode(owner)),
                             "clock hidden=" + percent(hidden, areas[2]) + "% slots=" + slots.size() + "/" + slots.size()
                                     + (clip == null ? " drawnWhole" : " occluded") + " scene=" + selected.scene()
