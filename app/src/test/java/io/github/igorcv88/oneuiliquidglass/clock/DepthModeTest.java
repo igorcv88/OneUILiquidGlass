@@ -193,4 +193,35 @@ public class DepthModeTest {
         assertNull(DepthSource.select(BOTH, DepthSource.MODE_AUTO, 80, 20, 100));
         assertSame(GROUND, DepthSource.select(BOTH, DepthSource.MODE_LANDSCAPE, 20, 40, 100));
     }
+
+    @Test public void rotatingNegativeSubjectGetsAnIndependentPairedRecheck() {
+        DepthSource.Frame early = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                new DepthSource.Choices(null, GROUND), "capture", "ready", "noSubject",
+                1000, "shown", 1000, "producer", null);
+        assertTrue(!DepthSource.subjectDue(early, true, 2999));
+        assertTrue(DepthSource.subjectDue(early, true, 3000));
+        assertTrue(!DepthSource.subjectDue(early, false, 3000));
+        DepthSource.Frame confirmed = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                early.choices(), "capture", "ready", "noSubject",
+                3000, "producer", 3000, "paired", null);
+        assertTrue(!DepthSource.subjectDue(confirmed, true, 5000));
+        assertTrue(DepthSource.subjectDue(confirmed, true, 183000));
+        DepthSource.Frame person = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                BOTH, "capture", "ready", "ready");
+        assertTrue(!DepthSource.subjectDue(person, true, Long.MAX_VALUE));
+    }
+
+    @Test public void captureCompatibilityAndLateSubjectProtection() {
+        float[] a = new float[24 * 52], b = new float[24 * 52];
+        java.util.Arrays.fill(a, 50f);
+        java.util.Arrays.fill(b, 51f);
+        assertTrue(DepthSource.compatibleCapture(a, b));
+        java.util.Arrays.fill(b, 150f);
+        assertTrue(!DepthSource.compatibleCapture(a, b));
+        assertTrue(!DepthSource.compatibleCapture(a, null));
+        assertTrue(NotificationAnchor.needsHead("s", "s", null, PERSON));
+        assertTrue(!NotificationAnchor.needsHead("s", "s", PERSON, PERSON));
+        assertTrue(NotificationAnchor.needsHead("s", "other", PERSON, null));
+        assertTrue(!NotificationAnchor.needsHead("s", "s", null, null));
+    }
 }
