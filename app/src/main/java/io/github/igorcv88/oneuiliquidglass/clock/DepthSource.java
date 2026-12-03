@@ -52,7 +52,17 @@ final class DepthSource {
 
     record Frame(String identity, String scene, int width, int height, int rotation, long revision,
             Choices choices, String source, String skyStatus, String subjectStatus,
-            long skyCheckedAt, String skyEvidence) {
+            long skyCheckedAt, String skyEvidence, long subjectCheckedAt, String subjectEvidence,
+            float[] captureProbe) {
+        Frame(String identity, String scene, int width, int height, int rotation, long revision,
+                Choices choices, String source, String skyStatus, String subjectStatus, long skyCheckedAt, String skyEvidence) {
+            this(identity, scene, width, height, rotation, revision, choices, source, skyStatus, subjectStatus,
+                    skyCheckedAt, skyEvidence, skyCheckedAt, "producer", null);
+        }
+
+        boolean negativeSubject() {
+            return choices.subject() == null && !"error".equals(subjectStatus);
+        }
         Frame(String identity, String scene, int width, int height, int rotation, long revision,
                 Choices choices, String source, String skyStatus, String subjectStatus) {
             this(identity, scene, width, height, rotation, revision, choices, source, skyStatus, subjectStatus,
@@ -81,6 +91,18 @@ final class DepthSource {
     static final long SKY_INITIAL_RECHECK_MS = 2_000L, SKY_CAPTURE_RETRY_MS = 15_000L,
             SKY_CONFIRMED_RECHECK_MS = 180_000L;
     private static volatile String forceSkyIdentity;
+    static final long SUBJECT_FIRST_RECHECK_MS = 2_000L, SUBJECT_CONFIRMED_RECHECK_MS = 180_000L;
+
+    static boolean subjectDue(Frame frame, boolean rotating, long now) {
+        return rotating && frame != null && frame.negativeSubject()
+                && now - frame.subjectCheckedAt() >= ("paired".equals(frame.subjectEvidence())
+                        ? SUBJECT_CONFIRMED_RECHECK_MS : SUBJECT_FIRST_RECHECK_MS);
+    }
+
+    static boolean compatibleCapture(float[] a, float[] b) {
+        return a != null && b != null && a.length == 24 * 52 && a.length == b.length
+                && CaptureBackdrop.difference(a, b) < CaptureBackdrop.SETTLED;
+    }
     private static int lastRequestedMode = 0;
 
     static boolean negativeDue(Frame f, long now, boolean forced) {
@@ -269,18 +291,21 @@ final class DepthSource {
         synchronized (RECENT) {
             kept = RECENT.get(identity);
         }
+        boolean recoverSubject = subjectDue(kept, rotating, SystemClock.uptimeMillis());
         if (kept != null) {
             MAIN.post(() -> publish(kept, "maskReused"));
             long now = SystemClock.uptimeMillis();
             boolean forced = identity.equals(forceSkyIdentity);
-            if (!kept.retry() && negativeDue(kept, now, forced)) {
+            if (!recoverSubject && !kept.retry() && negativeDue(kept, now, forced)) {
                 if (forced) forceSkyIdentity = null;
                 verifyLandscape(context, managerSource, wallpaper, kept);
                 return;
             }
             ClockHooks.event("CLOCK_DEPTH_CACHE", "consumer hit key=" + hash(identity)
                     + " sky=" + kept.skyStatus() + " evidence=" + kept.skyEvidence());
-            if (!kept.retry()) return;
+            if (!kept.retry() && !recoverSubject) return;
+            if (recoverSubject) ClockHooks.trace("CLOCK_DEPTH_CACHE", "subjectRecheck",
+                    "scene=" + scene + " key=" + hash(identity) + " previous=" + kept.subjectStatus());
         } else {
             ClockHooks.trace("CLOCK_DEPTH_CACHE", "consumer miss key=" + hash(identity),
                     "scene=" + scene + " revision=" + revision + " rotating=" + rotating
@@ -327,9 +352,19 @@ final class DepthSource {
         String subjectStatus = reply.getString("subjectStatus", "none");
         if (choices.subject() != null) subjectStatus = "ready";
         else if ("ready".equals(subjectStatus)) subjectStatus = "invalidMask";
+        float[] probe = reply.getFloatArray("captureProbe");
+        // A recovery request processes both layers from one captured frame. A previously
+        // positive layer may survive a failed new detection only when the captures agree.
+        if (recoverSubject && kept != null && compatibleCapture(kept.captureProbe(), probe)) {
+            if (choices.landscape() == null && kept.choices().landscape() != null) {
+                choices = new Choices(choices.subject(), kept.choices().landscape());
+                skyStatus = "ready";
+            }
+        }
+        long checked = SystemClock.uptimeMillis();
         Frame next = new Frame(identity, scene, width, height, rotation, revision, choices,
                 reply.getString("wallpaperRoute", "unknown"), skyStatus, subjectStatus,
-                SystemClock.uptimeMillis(), "producer");
+                checked, "producer", checked, recoverSubject ? "paired" : "producer", probe);
         if (next.retry()) failure(identity, "error".equals(skyStatus) ? "skyFailed" : "subjectFailed", width, height);
         else {
             failedIdentity = null;
@@ -337,7 +372,8 @@ final class DepthSource {
         }
         MAIN.post(() -> publish(next, "mask"));
         if (next.retry()) scheduleRetry(context, next);
-        else if (next.negativeSky()) scheduleSkyCheck(context, next, SKY_INITIAL_RECHECK_MS);
+        else if (next.negativeSky() || (rotating && next.negativeSubject() && !recoverSubject))
+            scheduleSkyCheck(context, next, SKY_INITIAL_RECHECK_MS);
     }
 
     /** Recheck ONLY the landscape on a settled capture of the shown wallpaper. Never touch the
@@ -352,9 +388,11 @@ final class DepthSource {
             image = android.graphics.Bitmap.createBitmap(Math.max(1, Math.round(w * scale)),
                     Math.max(1, Math.round(h * scale)), android.graphics.Bitmap.Config.ARGB_8888);
             CaptureBackdrop capture = settledCapture(context);
-            route = capture.drawNative(image);
-            if (route != null && !route.startsWith("!"))
+            route = capture.drawNative(image, kept.scene());
+            if (route != null && !route.startsWith("!")) {
+                sky.putFloatArray("captureProbe", CaptureBackdrop.probe(image));
                 DepthProducer.putLandscape(sky, image, route, hash(kept.identity()));
+            }
         } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
             route = "!capture:" + e.getClass().getSimpleName();
         } finally {
@@ -373,10 +411,28 @@ final class DepthSource {
                 ? landscape(border, sw, sh, kept.identity(), kept.scene(), w, h, sky.getString("skyRoute", "sky+shown"))
                 : null;
         boolean captured = "noSky".equals(status) || landscape != null;
+        float[] probe = sky.getFloatArray("captureProbe");
+        // Rotating frames must not combine a subject from one photo with the ridge of another.
+        if (captured && kept.captureProbe() != null && !compatibleCapture(kept.captureProbe(), probe)) {
+            synchronized (RECENT) {
+                if (RECENT.get(kept.identity()) == kept) RECENT.remove(kept.identity());
+            }
+            MAIN.post(() -> {
+                if (current == kept) {
+                    current = null;
+                    checkedAt = 0;
+                    ClockHooks.invalidateGlyphs();
+                    refresh(context, w, h, kept.rotation());
+                }
+            });
+            report("stale", "skyRecheckCaptureMismatch key=" + hash(kept.identity()));
+            return;
+        }
         Frame next = new Frame(kept.identity(), kept.scene(), w, h, kept.rotation(), kept.revision(),
                 new Choices(kept.choices().subject(), landscape), kept.source(),
                 landscape != null ? "ready" : kept.skyStatus(), kept.subjectStatus(), SystemClock.uptimeMillis(),
-                captured ? "shown" : "captureFailed");
+                captured ? "shown" : "captureFailed", kept.subjectCheckedAt(), kept.subjectEvidence(),
+                kept.captureProbe());
         ClockHooks.trace("CLOCK_DEPTH_CACHE", "recheck key=" + hash(kept.identity()),
                 "scene=" + kept.scene() + " route=" + route + " sky=" + next.skyStatus()
                         + " evidence=" + next.skyEvidence() + " input=" + sw + "x" + sh
@@ -440,7 +496,7 @@ final class DepthSource {
         ClockHooks.trace("CLOCK_DEPTH_MASK", "key=" + hash(next.identity()), "scene=" + next.scene()
                 + " source=" + next.source() + " subject=" + next.subjectStatus() + " landscape=" + next.skyStatus()
                 + " projection=" + next.width() + "x" + next.height() + "/" + next.rotation() + " why=" + why
-                + " skyEvidence=" + next.skyEvidence());
+                + " skyEvidence=" + next.skyEvidence() + " subjectEvidence=" + next.subjectEvidence());
         clearSolverCache();
         ClockHooks.invalidateGlyphs();
         ClockHooks.depthScene(next.scene(), why);
@@ -462,8 +518,9 @@ final class DepthSource {
         try {
             projected = android.graphics.Bitmap.createBitmap(Math.max(w, Math.round(width * scale)),
                     Math.max(h, Math.round(height * scale)), android.graphics.Bitmap.Config.ARGB_8888);
-            String route = capture.drawNative(projected);
+            String route = capture.drawNative(projected, scene);
             if (route == null || route.startsWith("!")) return DepthProducer.error("scene:" + route);
+            float[] probe = CaptureBackdrop.probe(projected);
             // Exactly one settled capture: full border locally, previous half-size JPEG for the
             // native subject SDK. The high-resolution image never crosses Binder.
             image = android.graphics.Bitmap.createScaledBitmap(projected, w, h, true);
@@ -479,6 +536,7 @@ final class DepthSource {
             extras.putString("scene", scene);
             Bundle reply = context.getContentResolver().call(DepthProducer.AUTHORITY, DepthProducer.METHOD_IMAGE, identity, extras);
             if (reply != null && !reply.containsKey("error")) {
+                reply.putFloatArray("captureProbe", probe);
                 // Keep an already valid half-size border if the higher-resolution detector
                 // disagrees. Never regress a positive mask merely to change its resolution.
                 if ("ready".equals(high.getString("skyStatus"))
