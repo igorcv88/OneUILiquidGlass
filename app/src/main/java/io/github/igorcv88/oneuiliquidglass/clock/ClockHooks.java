@@ -455,21 +455,24 @@ public final class ClockHooks {
         // Glass off: the module's body goes too, Samsung's clock is back to its own state.
         if (clearGlass && bound != null && bound.pathBlur.installed()) bound.pathBlur.clear();
         boolean clearDepth = !enabled(ProductFlags.CLOCK_DEPTH);
+        boolean geometryChanged = !editorProcess && WakeGeometry.layoutChanged();
+        if (geometryChanged) LockLayout.clearVisualCache();
         if (clearDepth != depthWasOff) {
             depthWasOff = clearDepth;
             depthExpansion = StretchExclusion.expansion();
+            depthComposition = LockLayout.compositionKey();
             // The stretch solver measures again now, with (or without) the subject obstacle.
             StretchExclusion.remeasure(clearDepth ? "depthOff" : "depthOn");
             // Switched on again: the mask producer starts over (failures and backoff forgotten).
             if (!clearDepth) DepthSource.wallpaperChanged();
-        } else if (!clearDepth && !editorProcess && StretchExclusion.expansion() != depthExpansion) {
-            // Same Depth, another uniform expansion: Samsung's solver measures the scene again.
+        } else if (!clearDepth && !editorProcess && (geometryChanged
+                || StretchExclusion.expansion() != depthExpansion || !LockLayout.compositionKey().equals(depthComposition))) {
+            // A new layout preference must invalidate other scenes too, not only today's photo.
             depthExpansion = StretchExclusion.expansion();
-            StretchExclusion.remeasure("expansion=" + Math.round(depthExpansion * 100));
-        } else if (!clearDepth && !editorProcess && !LockLayout.compositionKey().equals(depthComposition)) {
-            // R20: another lift (padlock hidden/shown, clock top): the freed height changes the heights.
             depthComposition = LockLayout.compositionKey();
-            StretchExclusion.remeasure("composition=" + depthComposition);
+            DEPTH_POLICY.wallpaperSaved();
+            StretchExclusion.remeasure("geometry expansion=" + Math.round(depthExpansion * 100)
+                    + " composition=" + depthComposition);
         } else if (!editorProcess) {
             // Same preference: the scene on screen still follows it (first snapshot after a start).
             String scene = WallpaperScene.last();
