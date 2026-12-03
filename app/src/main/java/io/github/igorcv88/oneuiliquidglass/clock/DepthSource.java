@@ -42,7 +42,12 @@ final class DepthSource {
     static final int MAX_FAILURES = 3;
 
     record Mask(String identity, String scene, Region subject, Path path, Rect bounds, int width, int height,
-            String route) {}
+            String route, LandscapeMatte matte, Path blurPath) {
+        Mask(String identity, String scene, Region subject, Path path, Rect bounds, int width, int height,
+                String route) {
+            this(identity, scene, subject, path, bounds, width, height, route, null, path);
+        }
+    }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
@@ -425,11 +430,7 @@ final class DepthSource {
             return;
         }
         String status = sky.getString("skyStatus", "error");
-        int sw = sky.getInt("skyWidth"), sh = sky.getInt("skyHeight");
-        float[] border = sky.getFloatArray("skyBorder");
-        Mask landscape = border != null && border.length == sw && sw > 0 && sh > 0
-                ? landscape(border, sw, sh, kept.identity(), kept.scene(), w, h, sky.getString("skyRoute", "sky+shown"))
-                : null;
+        Mask landscape = decodeLandscape(sky, kept.identity(), kept.scene(), w, h);
         boolean captured = "noSky".equals(status) || landscape != null;
         float[] probe = sky.getFloatArray("captureProbe");
         // Rotating frames must not combine a subject from one photo with the ridge of another.
@@ -565,14 +566,7 @@ final class DepthSource {
                 // disagrees. Never regress a positive mask merely to change its resolution.
                 if ("ready".equals(high.getString("skyStatus"))
                         || ("noSky".equals(high.getString("skyStatus")) && !reply.containsKey("skyBorder"))) {
-                    reply.putString("skyStatus", high.getString("skyStatus"));
-                    reply.putString("skyDetail", high.getString("skyDetail"));
-                    reply.putInt("skyWidth", high.getInt("skyWidth"));
-                    reply.putInt("skyHeight", high.getInt("skyHeight"));
-                    if (high.containsKey("skyBorder")) {
-                        reply.putFloatArray("skyBorder", high.getFloatArray("skyBorder"));
-                        reply.putString("skyRoute", high.getString("skyRoute"));
-                    }
+                    reply.putAll(high);
                 }
             }
             return reply;
@@ -632,15 +626,13 @@ final class DepthSource {
         if (w <= 0 || h <= 0 || (long) w * h > 16L << 20
                 || reply.getInt("displayWidth") != width || reply.getInt("displayHeight") != height) return null;
         String route = reply.getString("route", "objectCapture");
-        float[] border = reply.getFloatArray("skyBorder");
         int skyW = reply.getInt("skyWidth", w), skyH = reply.getInt("skyHeight", h);
-        Mask landscape = border != null && skyW > 0 && skyH > 0 && border.length == skyW
-                && (long) skyW * skyH <= 16L << 20
-                ? landscape(border, skyW, skyH, identity, scene, width, height, reply.getString("skyRoute", "sky")) : null;
+        Mask landscape = decodeLandscape(reply, identity, scene, width, height);
         ClockHooks.trace("CLOCK_DEPTH_MASK", "decoded key=" + hash(identity),
                 "subjectInput=" + w + "x" + h + " skyInput=" + skyW + "x" + skyH
                         + " sky=" + reply.getString("skyStatus", "none")
-                        + " detail=" + reply.getString("skyDetail", "none"));
+                        + " detail=" + reply.getString("skyDetail", "none")
+                        + " matte=" + (landscape != null && landscape.matte() != null));
         byte[] mask = SubjectMask.inflate(reply.getByteArray("mask"), w * h);
         Mask subject = null;
         if (mask != null && !route.startsWith("sky")) {
@@ -656,26 +648,45 @@ final class DepthSource {
         return new Choices(subject, landscape);
     }
 
-    /**
-     * The ground as a smooth polyline through the subpixel border (one vertex per mask column),
-     * closed along the bottom: the clip follows the ridge instead of the mask's pixel staircase.
-     */
-    static Mask landscape(float[] border, int w, int h, String identity, String scene, int width, int height,
-            String route) {
-        for (float y : border) if (!Float.isFinite(y)) return null;
+    static Mask decodeLandscape(Bundle reply, String identity, String scene, int width, int height) {
+        int w = reply.getInt("skyWidth", reply.getInt("width"));
+        int h = reply.getInt("skyHeight", reply.getInt("height"));
+        float[] border = reply.getFloatArray("skyBorder");
+        if (border == null || w <= 0 || h <= 0 || border.length != w || (long) w * h > (16L << 20)) return null;
+        for (float y : border) if (!Float.isFinite(y) || y < 0f || y > h) return null;
+        Path path = groundPath(border, h, width, height);
+        Region region = new Region();
+        region.setPath(path, new Region(0, 0, width, height));
+        float fraction = DepthMask.area(region) / (float) ((long) width * height);
+        if (fraction < .05f || fraction > .95f) return null;
+        LandscapeMatte matte = null;
+        try {
+            matte = LandscapeMatte.create(border, reply.getByteArray("skyCoverage"), w, h, width, height);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            report("matte", "fallback=" + e.getClass().getSimpleName());
+        }
+        Path blur = matte == null ? path : groundPath(matte.blurBorder, h, width, height);
+        Rect bounds = region.getBounds();
+        if (matte != null) {
+            android.graphics.RectF blurBounds = new android.graphics.RectF();
+            blur.computeBounds(blurBounds, true);
+            bounds.top = Math.min(bounds.top, (int) Math.floor(blurBounds.top));
+        }
+        return new Mask(identity, scene, region, path, bounds, width, height,
+                reply.getString("skyRoute", "sky"), matte, blur);
+    }
+
+    private static Path groundPath(float[] border, int h, int width, int height) {
+        int w = border.length;
         float sx = width / (float) w, sy = height / (float) h;
         Path path = new Path();
         path.moveTo(0, height);
-        path.lineTo(0, Math.max(0, Math.min(height, border[0] * sy)));
-        for (int x = 0; x < w; x++) path.lineTo((x + .5f) * sx, Math.max(0, Math.min(height, border[x] * sy)));
-        path.lineTo(width, Math.max(0, Math.min(height, border[w - 1] * sy)));
+        path.lineTo(0, border[0] * sy);
+        for (int x = 0; x < w; x++) path.lineTo((x + .5f) * sx, border[x] * sy);
+        path.lineTo(width, border[w - 1] * sy);
         path.lineTo(width, height);
         path.close();
-        Region region = new Region();
-        region.setPath(path, new Region(0, 0, width, height));
-        float coverage = DepthMask.area(region) / (float) ((long) width * height);
-        if (coverage < .05f || coverage > .95f) return null;
-        return new Mask(identity, scene, region, path, region.getBounds(), width, height, route);
+        return path;
     }
 
     static int mode() {

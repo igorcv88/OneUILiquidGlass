@@ -131,22 +131,29 @@ final class DepthMask {
      * Isolate only the intersecting slot and remove the ground with an antialiased DST_OUT
      * paint. Subject depth keeps the original clip route. The restore erases the entire
      * slot transaction (native shadow, body and rim) before it is composited over wallpaper. */
-    record Cut(int save, int contentSave, Path erase) {}
+    record Cut(int save, int contentSave, Path erase, LandscapeMatte matte, Matrix displayToLocal) {}
 
     static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape) {
+        return beginCut(canvas, local, landscape, null, null);
+    }
+
+    static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape,
+            LandscapeMatte matte, Matrix localToDisplay) {
         if (!landscape) {
             int save = canvas.save();
             try {
                 canvas.clipOutPath(local);
-                return new Cut(save, -1, null);
+                return new Cut(save, -1, null, null, null);
             } catch (RuntimeException e) {
                 canvas.restoreToCount(save);
                 throw e;
             }
         }
+        Matrix inverse = new Matrix();
+        boolean useMatte = matte != null && localToDisplay.invert(inverse);
         int save = canvas.saveLayer(null, null);
         try {
-            return new Cut(save, canvas.save(), local);
+            return new Cut(save, canvas.save(), local, useMatte ? matte : null, inverse);
         } catch (RuntimeException e) {
             canvas.restoreToCount(save);
             throw e;
@@ -157,10 +164,14 @@ final class DepthMask {
         try {
             if (cut.erase() != null && drawn) {
                 canvas.restoreToCount(cut.contentSave());
-                android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                paint.setColor(android.graphics.Color.BLACK);
-                paint.setBlendMode(android.graphics.BlendMode.DST_OUT);
-                canvas.drawPath(cut.erase(), paint);
+                if (cut.matte() != null) {
+                    cut.matte().erase(canvas, cut.displayToLocal());
+                } else {
+                    android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    paint.setColor(android.graphics.Color.BLACK);
+                    paint.setBlendMode(android.graphics.BlendMode.DST_OUT);
+                    canvas.drawPath(cut.erase(), paint);
+                }
             }
         } finally {
             canvas.restoreToCount(cut.save());

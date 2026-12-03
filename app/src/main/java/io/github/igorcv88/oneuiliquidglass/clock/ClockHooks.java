@@ -1123,16 +1123,16 @@ public final class ClockHooks {
                 mask = ownerClip(owner, frame.choices(), DepthSource.mode(), frame);
             }
             if (mask == null || !android.graphics.Rect.intersects(box, mask.bounds())) return null;
-            Path local = DepthMask.local(mask.path(), depthMatrix);
+            Path local = DepthMask.local(mask.blurPath(), depthMatrix);
             if (local == null) return null;
             boolean landscape = !editorProcess && mask.route().startsWith("sky");
-            DepthMask.Cut cut = DepthMask.beginCut(canvas, local, landscape);
+            DepthMask.Cut cut = DepthMask.beginCut(canvas, local, landscape, mask.matte(), depthMatrix);
             glyph.depthLocal = local;
             glyph.depthMask = mask;
             if (frame != null && appliedDepth.put(owner, mask) != mask) {
                 trace("CLOCK_DEPTH_CLIP", "key=" + DepthSource.hash(mask.identity()),
                         "scene=" + mask.scene() + " applied=" + mask.route()
-                                + " edge=" + (landscape ? "antialiasedLayer" : "nativeClip"));
+                                + " edge=" + (mask.matte() != null ? "photoCoverage" : landscape ? "antialiasedLayer" : "nativeClip"));
             }
             return cut;
         }

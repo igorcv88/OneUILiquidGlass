@@ -91,7 +91,11 @@ public class DepthModeTest {
     @Test public void theLandscapeMaskIsASmoothPathThroughTheBorder() {
         float[] border = new float[200];
         for (int x = 0; x < border.length; x++) border[x] = 120.3f + x * .25f;
-        DepthSource.Mask m = DepthSource.landscape(border, 200, 400, "id", "s", W, H, "sky+n");
+        Bundle reply = new Bundle();
+        reply.putFloatArray("skyBorder", border);
+        reply.putInt("skyWidth", 200);
+        reply.putInt("skyHeight", 400);
+        DepthSource.Mask m = DepthSource.decodeLandscape(reply, "id", "s", W, H);
         assertNotNull(m);
         assertTrue("ground below the ridge", m.subject().contains(200, 600));
         assertTrue("sky above it", !m.subject().contains(200, 200));

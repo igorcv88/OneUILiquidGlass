@@ -261,4 +261,28 @@ public class DepthMaskTest {
         }
         assertTrue("subpixel edge has partial coverage: " + partial, partial > 10);
     }
+    @Test public void landscapeMatteUsesPhotoCoverageInDisplaySpace() {
+        int width = 64, height = 64, ridge = 24;
+        int[] photo = new int[width * height];
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
+            photo[y * width + x] = y < ridge ? Color.WHITE : y == ridge ? 0xffbcbcbc : Color.BLACK;
+        float[] border = new float[width];
+        java.util.Arrays.fill(border, ridge);
+        byte[] strip = SkyCoverage.estimate(photo, width, height, border);
+        LandscapeMatte matte = LandscapeMatte.create(border, strip, width, height, width, height);
+        assertNotNull(matte);
+        Matrix localToDisplay = new Matrix();
+        localToDisplay.setTranslate(0, 8);
+        Path fallback = new Path();
+        fallback.addRect(0, ridge - 8, width, height, Path.Direction.CW);
+        Bitmap out = HardwareRender.render(width, height - 8, c -> {
+            DepthMask.Cut cut = DepthMask.beginCut(c, fallback, true, matte, localToDisplay);
+            c.drawColor(Color.WHITE);
+            DepthMask.endCut(c, cut, true);
+        });
+        assertEquals(255, Color.alpha(out.getPixel(32, ridge - 9)));
+        assertEquals(128, Color.alpha(out.getPixel(32, ridge - 8)), 3);
+        assertEquals(0, Color.alpha(out.getPixel(32, ridge - 7)));
+        assertEquals(0, Color.alpha(out.getPixel(32, height - 9)));
+    }
 }
