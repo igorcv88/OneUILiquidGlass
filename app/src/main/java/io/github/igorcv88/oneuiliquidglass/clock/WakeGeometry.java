@@ -30,6 +30,20 @@ final class WakeGeometry {
     private static final Map<String, Saved> SAVED = bounded();
     private static final Map<Key, Saved> OBSERVED = bounded();
     private static Saved latest;
+    private static String lastLayout;
+    private static long generation;
+    private record Observation(Object data, String identity, String layout, long generation) {}
+    private static final Map<View, Observation> OBSERVATIONS = new java.util.WeakHashMap<>();
+
+    /** Never resurrect a height from an earlier setting after the user changes it back. */
+    static synchronized boolean layoutChanged() {
+        String next = layoutKey();
+        if (next.equals(lastLayout)) return false;
+        boolean changed = lastLayout != null;
+        lastLayout = next;
+        if (changed) clear();
+        return changed;
+    }
 
     private static <K,V> Map<K,V> bounded() {
         return new LinkedHashMap<>(16, .75f, true) {
@@ -51,6 +65,7 @@ final class WakeGeometry {
         SAVED.clear();
         OBSERVED.clear();
         latest = null;
+        generation++;
     }
 
     static List<Float> validHeights(List<?> values) {
@@ -74,11 +89,16 @@ final class WakeGeometry {
     static synchronized void persisted(String token, List<?> heights) {
         if (ClockHooks.editorProcess || !ClockHooks.enabled(ProductFlags.CLOCK_DEPTH)
                 || token == null || !DepthPolicy.DEPTH.equals(ClockHooks.DEPTH_POLICY.measured(token))) return;
+        rememberSaved(token, layoutKey(), heights);
+    }
+
+    static synchronized void rememberSaved(String token, String layout, List<?> heights) {
         List<Float> values = validHeights(heights);
-        if (values == null) return;
-        Saved next = new Saved(token, layoutKey(), values);
+        if (token == null || layout == null || values == null) return;
+        Saved next = new Saved(token, layout, values);
         Saved previous = SAVED.put(token, next);
         latest = next;
+        generation++;
         if (previous != null && !previous.equals(next))
             OBSERVED.values().removeIf(v -> v.token().equals(token));
     }
@@ -156,8 +176,20 @@ final class WakeGeometry {
     /** Corroborate the current data once the visible composition has reached its native rest. */
     static void observe(View owner) {
         if (loader == null || !ClockHooks.loaderActive(loader) || WallpaperScene.wakeAgeMs() < 600L) return;
-        try { process(owner, currentData.get(owner), "observed", false); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        try {
+            DepthSource.Frame frame = DepthSource.current();
+            if (frame == null) return;
+            Object data = currentData.get(owner);
+            if (data == null) return;
+            String layout = layoutKey();
+            synchronized (WakeGeometry.class) {
+                Observation last = OBSERVATIONS.get(owner);
+                if (last != null && last.data() == data && last.identity().equals(frame.identity())
+                        && last.layout().equals(layout) && last.generation() == generation) return;
+                OBSERVATIONS.put(owner, new Observation(data, frame.identity(), layout, generation));
+            }
+            process(owner, data, "observed", false);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
     }
 
     private static Object process(View owner, Object data, String stage, boolean replace)
