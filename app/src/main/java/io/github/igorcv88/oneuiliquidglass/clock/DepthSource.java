@@ -139,6 +139,7 @@ final class DepthSource {
             RECENT.clear();
         }
         wallpaperChanged();
+        NotificationAnchor.subjectChanged();
     }
 
     /** Main thread: a wallpaper change re-checks at once and forgets a failure. */
@@ -172,6 +173,7 @@ final class DepthSource {
             if (kept != null) RECENT.get(kept.identity());
         }
         current = kept;
+        NotificationAnchor.subjectChanged();
         checkedAt = 0;
         if (kept != null) {
             clearSolverCache();
@@ -314,6 +316,7 @@ final class DepthSource {
             if (old != null && !old.identity().equals(identity)) MAIN.post(() -> {
                 if (current == old) {
                     current = null;
+                    NotificationAnchor.subjectChanged();
                     ClockHooks.invalidateGlyphs();
                 }
             });
@@ -341,9 +344,12 @@ final class DepthSource {
             if (reason.startsWith("busy")) {
                 busyUntil = SystemClock.uptimeMillis() + BUSY_WAIT_MS;
                 report(reason, "native priority wait=" + BUSY_WAIT_MS);
+                if (kept != null) scheduleSkyCheck(context, kept, BUSY_WAIT_MS);
                 return;
             }
             failure(identity, reason, width, height);
+            if (kept != null && failures <= MAX_FAILURES)
+                scheduleSkyCheck(context, kept, RETRY_MS * failures);
             return;
         }
         String skyStatus = reply.getString("skyStatus", "none");
@@ -420,6 +426,7 @@ final class DepthSource {
             MAIN.post(() -> {
                 if (current == kept) {
                     current = null;
+                    NotificationAnchor.subjectChanged();
                     checkedAt = 0;
                     ClockHooks.invalidateGlyphs();
                     refresh(context, w, h, kept.rotation());
@@ -493,6 +500,8 @@ final class DepthSource {
             RECENT.put(next.identity(), next);
         }
         current = next;
+        if (before == null || before.choices().subject() != next.choices().subject())
+            NotificationAnchor.subjectChanged();
         ClockHooks.trace("CLOCK_DEPTH_MASK", "key=" + hash(next.identity()), "scene=" + next.scene()
                 + " source=" + next.source() + " subject=" + next.subjectStatus() + " landscape=" + next.skyStatus()
                 + " projection=" + next.width() + "x" + next.height() + "/" + next.rotation() + " why=" + why
