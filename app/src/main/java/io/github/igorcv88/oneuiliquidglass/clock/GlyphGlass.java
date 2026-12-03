@@ -300,7 +300,8 @@ final class GlyphGlass {
                 // can acquire a bright lip on top of the structural rim. Fit excess displayed
                 // contrast against this fragment's transmitted body after the same frost curve.
                 // Keep the incident-light rim, the body and the other bevel shapes as they were.
-                float opposed = edgeForm < 0.0 ? smoothstep(0.1, 0.75, -facingR) * reliefPeak : 0.0;
+                float opposed = edgeForm < 0.0 ? smoothstep(0.1, 0.75, -facingR) * reliefPeak
+                        * smoothstep(0.0, 0.5, relief * lit) : 0.0;
                 if (opposed > 0.0 && demand > 0.00001) {
                     half3 bodyTone = transmittedTone(body, frost, smoke);
                     float3 difference = float3(shown) - float3(bodyTone);

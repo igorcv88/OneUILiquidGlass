@@ -26,7 +26,7 @@ R27 applies a smooth contrast shoulder to the positive highlight on the recessed
 
 | Backdrop | Encoded R26 → R27 | Linear R26 → R27 |
 |---|---:|---:|
-| Tree gradient | .517 → .446 | .542 → .488 |
+| Tree gradient | .517 → .446 | .542 → .490 |
 | Sea gradient | .467 → .444 | .536 → .489 |
 | Inverted gradient | .439 → .428 | .520 → .458 |
 | Uniform dark | .626 → .466 | .531 → .309 |
