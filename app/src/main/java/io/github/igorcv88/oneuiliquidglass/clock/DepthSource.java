@@ -457,7 +457,7 @@ final class DepthSource {
                 kept.captureProbe());
         ClockHooks.trace("CLOCK_DEPTH_CACHE", "recheck key=" + hash(kept.identity()),
                 "scene=" + kept.scene() + " route=" + route + " sky=" + next.skyStatus()
-                        + " evidence=" + next.skyEvidence() + " input=" + sw + "x" + sh
+                        + " evidence=" + next.skyEvidence() + " input=" + sky.getInt("skyWidth") + "x" + sky.getInt("skyHeight")
                         + " detail=" + sky.getString("skyDetail", "none"));
         MAIN.post(() -> publish(next, "skyRechecked"));
         if (!captured) scheduleSkyCheck(context, next, SKY_CAPTURE_RETRY_MS);
