@@ -99,6 +99,12 @@ final class DepthSource {
                         ? SUBJECT_CONFIRMED_RECHECK_MS : SUBJECT_FIRST_RECHECK_MS);
     }
 
+    /** Do not choose a background occluder while rotating foreground evidence is provisional. */
+    static boolean pendingForeground(Frame frame) {
+        return frame != null && frame.captureProbe() != null && frame.choices().subject() == null
+                && !"paired".equals(frame.subjectEvidence());
+    }
+
     static boolean compatibleCapture(float[] a, float[] b) {
         return a != null && b != null && a.length == 24 * 52 && a.length == b.length
                 && CaptureBackdrop.difference(a, b) < CaptureBackdrop.SETTLED;
@@ -334,10 +340,12 @@ final class DepthSource {
             LumaAudit.original(scene, wallpaper, "depth:" + reply.getString("lumaRoute"), reply.getFloatArray("luma"));
         managerSource.forgetIdentity();
         if (!publishable(identity, identity(managerSource.wallpaperIdentity(), WallpaperScene.token(context),
-                width, height, rotation)) || width != lastWidth || height != lastHeight || rotation != lastRotation) {
+                width, height, rotation)) || !scene.equals(WallpaperScene.freshToken(context))
+                || width != lastWidth || height != lastHeight || rotation != lastRotation) {
             report("stale", "projectionOrSceneChanged");
             return;
         }
+        SubjectRegion.Semantics priorSemantics = kept == null ? null : semantics(kept.identity());
         Choices choices = choices(reply, identity, scene, width, height);
         if (choices == null) {
             String reason = reply == null ? "noReply" : reply.getString("error", "invalidReply");
@@ -361,7 +369,12 @@ final class DepthSource {
         float[] probe = reply.getFloatArray("captureProbe");
         // A recovery request processes both layers from one captured frame. A previously
         // positive layer may survive a failed new detection only when the captures agree.
-        if (recoverSubject && kept != null && compatibleCapture(kept.captureProbe(), probe)) {
+        if (kept != null && compatibleCapture(kept.captureProbe(), probe)) {
+            if (choices.subject() == null && kept.choices().subject() != null) {
+                choices = new Choices(kept.choices().subject(), choices.landscape());
+                subjectStatus = "ready";
+                if (priorSemantics != null) SEMANTICS.put(identity, priorSemantics);
+            }
             if (choices.landscape() == null && kept.choices().landscape() != null) {
                 choices = new Choices(choices.subject(), kept.choices().landscape());
                 skyStatus = "ready";
@@ -406,7 +419,8 @@ final class DepthSource {
         }
         manager.forgetIdentity();
         if (!publishable(kept.identity(), identity(manager.wallpaperIdentity(), WallpaperScene.token(context),
-                w, h, kept.rotation())) || w != lastWidth || h != lastHeight || kept.rotation() != lastRotation) {
+                w, h, kept.rotation())) || !kept.scene().equals(WallpaperScene.freshToken(context))
+                || w != lastWidth || h != lastHeight || kept.rotation() != lastRotation) {
             report("stale", "skyRecheckProjectionOrSceneChanged");
             return;
         }
@@ -455,6 +469,7 @@ final class DepthSource {
                 && power != null && power.isInteractive());
         // Require settled frames even on static wallpapers: a transient old frame is not evidence.
         capture.rotating = () -> true;
+        capture.scene = () -> WallpaperScene.freshToken(context);
         return capture;
     }
 
