@@ -135,7 +135,9 @@ final class CaptureBackdrop implements LockBackdropSource.Engine {
                     }
                     if (!ready.getAsBoolean()) return "!capture:notOnLockScreen";
                 }
-                String beforeShot = scene.get();
+                // The generic backdrop follows scene changes; only bound Depth requests
+                // need an extra uncached fence immediately before each capture.
+                String beforeShot = expectedScene != null ? scene.get() : sceneBefore;
                 if (expectedScene != null && !expectedScene.equals(beforeShot)) return "!capture:sceneChanged";
                 Bitmap soft = shoot(size, target.getWidth() / (float) size[0]);
                 if (soft == null) return "!capture:" + lastError;
