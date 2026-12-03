@@ -1190,11 +1190,13 @@ public final class ClockHooks {
                     if (owner == null || !owner.isAttachedToWindow() || !owner.isShown()
                             || !entry.getValue().isKeyguardLocked() || owner.getDisplay() == null
                             || owner.getDisplay().getState() != android.view.Display.STATE_ON
-                            || dozing.getBoolean(owner) || dozeAmount.getFloat(owner) > 0f
                             || mediaExpanded.getBoolean(owner)) continue;
                     Object role = category.invoke(owner);
                     if (!(role instanceof Enum<?> e) || !"LOCK_SCREEN".equals(e.name())) continue;
-                    WakeGeometry.observe(owner);
+                    String phase = ClockGate.phase(dozing.getBoolean(owner), dozeAmount.getFloat(owner),
+                            android.view.Display.STATE_ON);
+                    if (ClockGate.AWAKE.equals(phase)) WakeGeometry.observe(owner);
+                    else if (!ClockGate.TRANSITION.equals(phase) || !WallpaperScene.wakeGeometryWindow()) continue;
                     if (!align) continue;
                     kept.add(owner);
                     android.graphics.RectF bounds = new android.graphics.RectF();

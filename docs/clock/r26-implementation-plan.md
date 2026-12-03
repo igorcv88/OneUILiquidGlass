@@ -1,5 +1,5 @@
 # R26 — implementation plan and ownership
-Date: 2026-12-03. Status: PLAN ONLY; await explicit owner authorization before source changes.
+Date: 2026-12-03. Historical plan. R27 assumes the remaining work on PR #225 and records implementation and device acceptance in [r27-validation.md](r27-validation.md).
 PR #225 (draft), branch fix/clock-local-optics-lockspace-r24.
 Approved main/R23: dd0c2b2ca08e0f63f2c5e27c9cdd9c0ddc7e51c6.
 Physical R25: 8deb56a34cfa3b5015468f1fd9b71d4bb65cb5c5, APK 0.1.132-pr225+g8deb56a34c (232).
