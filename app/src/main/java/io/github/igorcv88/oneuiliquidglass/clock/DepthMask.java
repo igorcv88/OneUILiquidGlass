@@ -127,5 +127,45 @@ final class DepthMask {
         return out;
     }
 
+    /** A landscape cut is a vector path, but a hardware clip can quantize its coverage.
+     * Isolate only the intersecting slot and remove the ground with an antialiased DST_OUT
+     * paint. Subject depth keeps the original clip route. The restore erases the entire
+     * slot transaction (native shadow, body and rim) before it is composited over wallpaper. */
+    record Cut(int save, int contentSave, Path erase) {}
+
+    static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape) {
+        if (!landscape) {
+            int save = canvas.save();
+            try {
+                canvas.clipOutPath(local);
+                return new Cut(save, -1, null);
+            } catch (RuntimeException e) {
+                canvas.restoreToCount(save);
+                throw e;
+            }
+        }
+        int save = canvas.saveLayer(null, null);
+        try {
+            return new Cut(save, canvas.save(), local);
+        } catch (RuntimeException e) {
+            canvas.restoreToCount(save);
+            throw e;
+        }
+    }
+
+    static void endCut(android.graphics.Canvas canvas, Cut cut, boolean drawn) {
+        try {
+            if (cut.erase() != null && drawn) {
+                canvas.restoreToCount(cut.contentSave());
+                android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(android.graphics.Color.BLACK);
+                paint.setBlendMode(android.graphics.BlendMode.DST_OUT);
+                canvas.drawPath(cut.erase(), paint);
+            }
+        } finally {
+            canvas.restoreToCount(cut.save());
+        }
+    }
+
     private DepthMask() {}
 }
