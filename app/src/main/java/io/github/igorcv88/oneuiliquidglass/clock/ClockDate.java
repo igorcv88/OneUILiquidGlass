@@ -296,6 +296,7 @@ final class ClockDate {
             if (v == null) continue;
             if (on) style(v, style, owner);
             else restore(v);
+            LockLayout.auditDate(v, owner);
         }
     }
 
