@@ -207,10 +207,17 @@ public final class LockLayout {
      * lifted (Samsung keeps and passes it back) is returned as it is, never lifted twice.
      */
     static android.graphics.Rect area(android.graphics.Rect samsung) {
-        if (samsung == null || (samsung.top == areaTop && samsungTop > areaTop)) return samsung;
+        if (samsung == null) return null;
         int bar = lastStatusBar >= 0 ? lastStatusBar : systemStatusBar();
         if (bar < 0) return samsung;
-        return area(samsung, lift(samsung.top, bar, lastIconBottom, iconHidden(), fraction()));
+        // A position item may retain the lifted rectangle across configuration changes. Rebase
+        // from its native top, not the previous fraction's top; the bottom never changes.
+        android.graphics.Rect base = samsung.top == areaTop && samsungTop > areaTop
+                ? new android.graphics.Rect(samsung.left, samsungTop, samsung.right, samsung.bottom) : samsung;
+        int wanted = lift(base.top, bar, lastIconBottom, iconHidden(), fraction());
+        if (base != samsung && wanted == samsungTop - areaTop) return samsung;
+        if (base != samsung) resetArea();
+        return area(base, wanted);
     }
 
     static android.graphics.Rect area(android.graphics.Rect samsung, int lift) {
@@ -413,6 +420,85 @@ public final class LockLayout {
         for (int i = 0; i < line.length(); i += chunk)
             ClockHooks.trace("CLOCK_LOCK_LAYOUT_AUDIT", kind + " part=" + (i / chunk + 1),
                     line.substring(i, Math.min(i + chunk, line.length())));
+    }
+
+    /**
+     * Visual anchoring (lock screen only). The native movable area is already lifted; the
+     * rendered date/time still have internal margins. Translate the owner as a unit instead of
+     * writing a text size, stretching individual views or moving the native movable area again.
+     * This keeps all of its child transforms, the date gap, and the clock's bottom at or above
+     * the original bottom. The normal pre-draw shader/depth transform tracking follows it.
+     */
+    private record Visual(float nativeY, float appliedY, float shift) {}
+    private static final java.util.Map<View, Visual> VISUAL = new java.util.WeakHashMap<>();
+
+    static float visualShift(float nativeTop, float topLimit, float freed, float parentScale) {
+        if (!Float.isFinite(nativeTop) || !Float.isFinite(topLimit) || !Float.isFinite(freed)
+                || !Float.isFinite(parentScale) || parentScale <= 0f || freed <= 0f) return 0f;
+        return -Math.max(0f, Math.min(freed, nativeTop - topLimit)) / parentScale;
+    }
+
+    static void alignVisual(View owner, android.graphics.RectF box) {
+        if (owner == null || box == null || box.isEmpty()) return;
+        int a = areaTop, nativeTop = samsungTop, bar = lastStatusBar;
+        if (!iconHidden() || fraction() <= 0f || a <= 0 || bar <= 0 || nativeTop <= a) {
+            restoreVisual(owner);
+            return;
+        }
+        if (!(owner.getParent() instanceof View parent)) { restoreVisual(owner); return; }
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        parent.transformMatrixToGlobal(m);
+        float[] vector = {0f, 1f};
+        m.mapVectors(vector);
+        if (!Float.isFinite(vector[1]) || vector[1] <= 0f || Math.abs(vector[0]) > .01f) {
+            restoreVisual(owner);
+            return;
+        }
+        Visual old = VISUAL.get(owner);
+        float now = owner.getTranslationY();
+        boolean ours = old != null && Math.abs(now - old.appliedY()) < .01f;
+        float base = ours ? old.nativeY() : now;
+        float previous = ours ? old.shift() : 0f;
+        float top = box.top - previous * vector[1];
+        float margin = 2f * owner.getResources().getDisplayMetrics().density;
+        float shift = visualShift(top, Math.max(bar, a) + margin, nativeTop - a, vector[1]);
+        // Avoid oscillating around fractional pixels and leave native writes alone when unchanged.
+        if (ours && Math.abs(shift - previous) < .5f) return;
+        if (Math.abs(shift) < .5f) { restoreVisual(owner); return; }
+        float applied = base + shift;
+        owner.setTranslationY(applied);
+        VISUAL.put(owner, new Visual(base, applied, shift));
+        if (!ours || Math.abs(previous - shift) >= 2f)
+            ClockHooks.trace("CLOCK_VISUAL_COMPOSITION", "top=" + Math.round(top),
+                    "target=" + Math.round(Math.max(bar, a) + margin) + " shift=" + shift
+                            + " bounds=" + box.toShortString() + " bottomAfter="
+                            + Math.round(box.bottom + (shift - previous) * vector[1]));
+    }
+
+    static void restoreVisual(View owner) {
+        Visual old = VISUAL.remove(owner);
+        if (old != null && Math.abs(owner.getTranslationY() - old.appliedY()) < .01f)
+            owner.setTranslationY(old.nativeY());
+    }
+
+    static void restoreVisualExcept(java.util.Set<View> kept) {
+        for (View owner : new java.util.ArrayList<>(VISUAL.keySet()))
+            if (owner != null && !kept.contains(owner)) restoreVisual(owner);
+    }
+
+    /** Line box in the date's own coordinates, including its actual layout/padding. */
+    static android.graphics.RectF dateLineBox(android.widget.TextView v) {
+        android.text.Layout l = v.getLayout();
+        if (l == null || l.getLineCount() == 0) return null;
+        float left = Float.MAX_VALUE, right = -Float.MAX_VALUE;
+        for (int i = 0; i < l.getLineCount(); i++) {
+            left = Math.min(left, l.getLineLeft(i));
+            right = Math.max(right, l.getLineRight(i));
+        }
+        int x = v.getCompoundPaddingLeft() - v.getScrollX();
+        int y = v.getTotalPaddingTop() - v.getScrollY();
+        return new android.graphics.RectF(x + left, y + l.getLineTop(0),
+                x + right, y + l.getLineBottom(l.getLineCount() - 1));
     }
 
     private static void log(String line) {
