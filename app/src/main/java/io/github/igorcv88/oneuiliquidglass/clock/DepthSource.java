@@ -599,6 +599,10 @@ final class DepthSource {
     static int mode() {
         String raw = io.github.igorcv88.oneuiliquidglass.config.ConfigClient.override(
                 io.github.igorcv88.oneuiliquidglass.config.ClockSettings.DEPTH_MODE);
+        return parseMode(raw);
+    }
+
+    static int parseMode(String raw) {
         try {
             int m = raw == null ? MODE_AUTO : (int) Math.round(Double.parseDouble(raw));
             return m == MODE_SUBJECT || m == MODE_LANDSCAPE ? m : MODE_AUTO;
@@ -619,8 +623,11 @@ final class DepthSource {
     static Mask select(Choices c, int mode, long subjectHidden, long landscapeHidden, long painted) {
         if (mode == MODE_LANDSCAPE) return c.landscape();
         if (mode == MODE_SUBJECT) return c.subject() != null ? c.subject() : c.landscape();
-        if (c.subject() != null && meaningful(subjectHidden, painted)) return c.subject();
-        if (meaningful(landscapeHidden, painted)) return c.landscape();
+        // A meaningful foreground must not turn into a background-landscape cut merely
+        // because the foreground would hide too much time. Draw whole in that case.
+        if (c.subject() != null && painted > 0 && subjectHidden > painted * .01)
+            return DepthMask.groupOccludes(subjectHidden, painted) ? c.subject() : null;
+        if (c.landscape() != null && meaningful(landscapeHidden, painted)) return c.landscape();
         return null;
     }
 
