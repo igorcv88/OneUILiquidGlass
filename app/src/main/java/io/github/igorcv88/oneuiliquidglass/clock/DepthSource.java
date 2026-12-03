@@ -186,7 +186,8 @@ final class DepthSource {
     static String status() {
         Frame frame = current();
         return "mask=" + (frame == null ? "none" : "subject:" + frame.subjectStatus() + ",sky:" + frame.skyStatus())
-                + " failures=" + failures + "/" + MAX_FAILURES + " lastFailure=" + lastFailure + " running=" + running;
+                + " failures=" + failures + "/" + MAX_FAILURES + " lastFailure=" + lastFailure + " running=" + running
+                + " landscapeDepth{" + VexFwkDepth.last() + "}";
     }
 
     private static volatile String lastFailure = "none";
