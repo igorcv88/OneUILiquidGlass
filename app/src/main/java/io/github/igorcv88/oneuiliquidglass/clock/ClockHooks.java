@@ -316,6 +316,8 @@ public final class ClockHooks {
         if (editorProcess || !installed) return;
         MAIN.post(() -> {
             DEPTH_POLICY.wallpaperSaved();
+            WakeGeometry.clear();
+            LockLayout.clearVisualCache();
             DepthSource.contentChanged();
             event("CLOCK_WALLPAPER_SAVED", "contentRevision+1");
             invalidateGlyphs();
@@ -550,6 +552,7 @@ public final class ClockHooks {
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
             StretchExclusion.install(loader);
             StretchBounce.install(loader);
+            WakeGeometry.install(loader, abs, horizontal, category);
             // R20 editor P0: the clock position (padlock, top) and the date style are the lock
             // screen's. In the editor they made manual resize unstable; it keeps Samsung's own.
             if (ClockDate.installable(editorProcess)) {
@@ -1177,6 +1180,7 @@ public final class ClockHooks {
                     Long last = visualSample.get(owner);
                     if (last != null && now - last < 80L) continue;
                     visualSample.put(owner, now);
+                    WakeGeometry.observe(owner);
                     android.graphics.RectF bounds = new android.graphics.RectF();
                     int[] root = new int[2];
                     owner.getRootView().getLocationOnScreen(root);
