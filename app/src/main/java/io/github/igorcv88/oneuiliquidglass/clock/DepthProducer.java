@@ -205,7 +205,7 @@ public final class DepthProducer {
         try {
             // R22: the landscape mask is made for every photo, people included, and travels beside
             // ObjectCapture's (independent masks, one segmentation per photo; SystemUI picks by mode).
-            SkySegmentation.Result landscape = landscape(image);
+            SkySegmentation.Result landscape = landscape(image, route);
             List<ObjectCaptureContract.Subject> subjects;
             try {
                 subjects = new ObjectCaptureContract(loader).segment(context.getApplicationContext(), image);
@@ -244,14 +244,16 @@ public final class DepthProducer {
     }
 
     /** The sky/horizon segmentation of one photo (null: no confident sky), logged once. */
-    private static SkySegmentation.Result landscape(Bitmap image) {
+    private static SkySegmentation.Result landscape(Bitmap image, String route) {
         int w = image.getWidth(), h = image.getHeight();
         long t0 = android.os.SystemClock.uptimeMillis();
         int[] px = new int[w * h];
         image.getPixels(px, 0, w, 0, 0, w, h);
-        SkySegmentation.Result r = SkySegmentation.segment(px, w, h);
+        SkySegmentation.Detection detection = SkySegmentation.detect(px, w, h);
+        SkySegmentation.Result r = detection.result();
         long ms = android.os.SystemClock.uptimeMillis() - t0;
-        Log.i(TAG, "CLOCK_DEPTH_PRODUCER sky " + (r == null ? "none" : r.why() + " confidence=" + r.confidence()) + " ms=" + ms);
+        Log.i(TAG, "CLOCK_DEPTH_PRODUCER sky route=" + route + " input=" + w + "x" + h
+                + (r == null ? " rejected=" : " accepted=") + detection.detail() + " ms=" + ms);
         return r;
     }
 
