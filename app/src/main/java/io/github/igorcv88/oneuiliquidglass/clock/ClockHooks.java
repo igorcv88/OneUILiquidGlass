@@ -891,6 +891,7 @@ public final class ClockHooks {
                 return null;
             }
             state.nativeBlur = Boolean.TRUE.equals(blur.get(owner));
+            if (!editorProcess && LockLayout.iconHidden() && LockLayout.fraction() > 0f) observe(view);
             state.phase = ownerPhase;
             return state;
         }
@@ -1143,8 +1144,72 @@ public final class ClockHooks {
          * on an ancestor, which does not call onDraw) is re-recorded here; the wallpaper is not
          * touched. An unchanged slot costs one matrix comparison.
          */
+        private final Map<View, Long> visualSample = new WeakHashMap<>();
+
+        /** Actual date line boxes and unoccluded digit outlines, before recording display lists. */
+        private void alignVisualOwners() throws ReflectiveOperationException {
+            java.util.Set<View> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            if (active && enabled(ProductFlags.CLOCK_DEPTH) && LockLayout.iconHidden() && LockLayout.fraction() > 0f) {
+                long now = SystemClock.uptimeMillis();
+                for (Glyph g : new ArrayList<>(GLYPHS.values())) {
+                    View owner = g.owner.get();
+                    if (owner == null || kept.contains(owner) || owner.getClass() != horizontal
+                            || !owner.isAttachedToWindow() || !owner.isShown() || !g.lock.isKeyguardLocked()
+                            || owner.getDisplay() == null || owner.getDisplay().getState() != android.view.Display.STATE_ON
+                            || dozing.getBoolean(owner) || dozeAmount.getFloat(owner) > 0f
+                            || mediaExpanded.getBoolean(owner)) continue;
+                    Object role = category.invoke(owner);
+                    if (!(role instanceof Enum<?> e) || !"LOCK_SCREEN".equals(e.name())) continue;
+                    kept.add(owner);
+                    Long last = visualSample.get(owner);
+                    if (last != null && now - last < 80L) continue;
+                    visualSample.put(owner, now);
+                    android.graphics.RectF bounds = new android.graphics.RectF();
+                    int[] root = new int[2];
+                    owner.getRootView().getLocationOnScreen(root);
+                    // The depth hook must not return an already clipped outline here.
+                    measuringDepth = true;
+                    try {
+                        for (TextView slot : ownerSlots(owner)) {
+                            Path raw = (Path) noPaddingPath.invoke(slot);
+                            if (raw == null || raw.isEmpty()) continue;
+                            Path onDisplay = new Path();
+                            Matrix m = new Matrix();
+                            slot.transformMatrixToGlobal(m);
+                            m.postTranslate(root[0], root[1]);
+                            raw.transform(m, onDisplay);
+                            android.graphics.RectF rect = new android.graphics.RectF();
+                            onDisplay.computeBounds(rect, true);
+                            if (!rect.isEmpty()) bounds.union(rect);
+                        }
+                    } finally {
+                        measuringDepth = false;
+                    }
+                    if (bounds.isEmpty()) continue;
+                    boolean dateFound = false;
+                    for (String name : ClockDate.IDS) {
+                        int id = owner.getResources().getIdentifier(name, "id", ClockContract.AOD);
+                        View child = id == 0 ? null : owner.findViewById(id);
+                        if (!(child instanceof TextView date) || !date.isShown()) continue;
+                        android.graphics.RectF rect = LockLayout.dateLineBox(date);
+                        if (rect == null || rect.isEmpty()) continue;
+                        Matrix m = new Matrix();
+                        date.transformMatrixToGlobal(m);
+                        m.postTranslate(root[0], root[1]);
+                        m.mapRect(rect);
+                        bounds.union(rect);
+                        dateFound = true;
+                    }
+                    // A transient missing date should not jump the clock during inflation.
+                    if (dateFound) LockLayout.alignVisual(owner, bounds);
+                }
+            }
+            LockLayout.restoreVisualExcept(kept);
+        }
+
         final android.view.ViewTreeObserver.OnPreDrawListener reposition = () -> {
             try {
+                if (!editorProcess) alignVisualOwners();
                 for (Map.Entry<View, Glyph> entry : GLYPHS.entrySet()) {
                     Glyph glyph = entry.getValue();
                     boolean lit = glyph.shader != null || glyph.rimShader != null;
