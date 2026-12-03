@@ -432,6 +432,46 @@ public final class LockLayout {
     private record Visual(float nativeY, float appliedY, float shift) {}
     private static final java.util.Map<View, Visual> VISUAL = new java.util.WeakHashMap<>();
 
+    /** Cache only a settled composition, scoped to its verified scene and layout settings. */
+    record VisualKey(String identity, String layout, String projection, String owner) {}
+    record VisualSample(VisualKey key, float top, float bottom, float scale, int height) {}
+    private static final java.util.Map<View, VisualSample> VISUAL_SAMPLES = new java.util.WeakHashMap<>();
+    private static final java.util.Map<VisualKey, Float> VISUAL_CACHE =
+            new java.util.LinkedHashMap<>(16, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<VisualKey, Float> e) {
+                    return size() > 32;
+                }
+            };
+
+    static void clearVisualCache() {
+        VISUAL_CACHE.clear();
+        VISUAL_SAMPLES.clear();
+    }
+
+    static boolean stableVisual(VisualSample previous, VisualSample next) {
+        return previous != null && previous.key().equals(next.key()) && previous.height() == next.height()
+                && Math.abs(previous.top() - next.top()) <= 1f
+                && Math.abs(previous.bottom() - next.bottom()) <= 1f
+                && Math.abs(previous.scale() - next.scale()) <= .005f;
+    }
+
+    /** A cached offset is a maximum lift, never permission to invade the status bar. */
+    static float cachedVisualShift(float cachedPx, float nativeTop, float topLimit, float freed, float parentScale) {
+        return visualShift(nativeTop, topLimit, Math.min(freed, Math.max(0f, cachedPx)), parentScale);
+    }
+
+    private static VisualKey visualKey(View owner, int top, int bar, int nativeTop) {
+        DepthSource.Frame frame = DepthSource.current();
+        android.view.Display display = owner.getDisplay();
+        if (frame == null || display == null || !frame.scene().equals(WallpaperScene.last())) return null;
+        android.graphics.Point real = new android.graphics.Point();
+        display.getRealSize(real);
+        if (frame.width() != real.x || frame.height() != real.y || frame.rotation() != display.getRotation()) return null;
+        return new VisualKey(frame.identity(), WakeGeometry.layoutKey() + "|" + top + "/" + bar + "/" + nativeTop,
+                real.x + "x" + real.y + "/" + display.getRotation() + "/" + owner.getResources().getDisplayMetrics().densityDpi,
+                owner.getClass().getName() + "|" + owner.getWidth());
+    }
+
     static float visualShift(float nativeTop, float topLimit, float freed, float parentScale) {
         if (!Float.isFinite(nativeTop) || !Float.isFinite(topLimit) || !Float.isFinite(freed)
                 || !Float.isFinite(parentScale) || parentScale <= 0f || freed <= 0f) return 0f;
@@ -461,7 +501,27 @@ public final class LockLayout {
         float previous = ours ? old.shift() : 0f;
         float top = box.top - previous * vector[1];
         float margin = 2f * owner.getResources().getDisplayMetrics().density;
-        float shift = visualShift(top, Math.max(bar, a) + margin, nativeTop - a, vector[1]);
+        float limit = Math.max(bar, a) + margin;
+        float shift;
+        VisualKey key = visualKey(owner, a, bar, nativeTop);
+        long age = WallpaperScene.wakeAgeMs();
+        float nativeBottom = box.bottom - previous * vector[1];
+        VisualSample sample = key == null ? null : new VisualSample(key, top, nativeBottom, vector[1], owner.getHeight());
+        VisualSample prior = sample == null ? null : VISUAL_SAMPLES.put(owner, sample);
+        Float cached = key == null ? null : VISUAL_CACHE.get(key);
+        boolean settled = (age < 0 || age >= 600L) && sample != null && stableVisual(prior, sample);
+        if (settled) {
+            shift = visualShift(top, limit, nativeTop - a, vector[1]);
+            VISUAL_CACHE.put(key, Math.max(0f, -shift * vector[1]));
+        } else if (cached != null) {
+            shift = cachedVisualShift(cached, top, limit, nativeTop - a, vector[1]);
+        } else {
+            // First layout or a different scene: do not learn a transient animation geometry.
+            // Keep the existing lift only while it is safe; establish the final lift at rest.
+            shift = cachedVisualShift(Math.max(0f, -previous * vector[1]), top, limit, nativeTop - a, vector[1]);
+            if (key == null && (age < 0 || age >= 600L))
+                shift = visualShift(top, limit, nativeTop - a, vector[1]);
+        }
         // Avoid oscillating around fractional pixels and leave native writes alone when unchanged.
         if (ours && Math.abs(shift - previous) < .5f) return;
         if (Math.abs(shift) < .5f) { restoreVisual(owner); return; }
@@ -470,7 +530,7 @@ public final class LockLayout {
         VISUAL.put(owner, new Visual(base, applied, shift));
         if (!ours || Math.abs(previous - shift) >= 2f)
             ClockHooks.trace("CLOCK_VISUAL_COMPOSITION", "top=" + Math.round(top),
-                    "target=" + Math.round(Math.max(bar, a) + margin) + " shift=" + shift
+                    "target=" + Math.round(limit) + " shift=" + shift + " cache=" + (settled ? "settled" : cached != null ? "hit" : "pending")
                             + " bounds=" + box.toShortString() + " bottomAfter="
                             + Math.round(box.bottom + (shift - previous) * vector[1]));
     }
