@@ -80,6 +80,7 @@ public final class ClockHooks {
         return p;
     }
     private static boolean depthWasOff = true;
+    private static String lastDepthModeConfig;
     /** Expansion the last Depth measurement used (StretchExclusion.expansion). */
     private static float depthExpansion = Float.NaN;
     /** R20: padlock and clock-top settings the Depth heights were measured for (the lift). */
@@ -410,6 +411,12 @@ public final class ClockHooks {
             MAIN.post(ClockDate::refresh);
         }
         if (!installed) return;
+        String modeConfig = "revision=" + ConfigClient.revision() + " raw="
+                + ConfigClient.override(ClockSettings.DEPTH_MODE) + " requested=" + DepthSource.modeName(DepthSource.mode());
+        if (!modeConfig.equals(lastDepthModeConfig)) {
+            lastDepthModeConfig = modeConfig;
+            trace("CLOCK_DEPTH_CONFIG", "consumer=" + (editorProcess ? "editor" : "systemui"), modeConfig);
+        }
         // Material parameters: rebuilt once per configuration change; glyph shaders follow on redraw.
         java.util.Map<String, Double> values = ClockSettings.values(ConfigClient::override);
         GlyphGlass.Profile next = GlyphGlass.Profile.of(values);
@@ -978,10 +985,10 @@ public final class ClockHooks {
             if (last != null && last.mode() == mode && last.masks().equals(masks)
                     && last.geometry().equals(geometry)) return last.clip();
 
-            boolean useSubject = mode != DepthSource.MODE_LANDSCAPE && masks.subject() != null;
-            boolean useSky = mode != DepthSource.MODE_SUBJECT || masks.subject() == null;
-            DepthSource.Mask subject = useSubject ? masks.subject() : null;
-            DepthSource.Mask landscape = useSky ? masks.landscape() : null;
+            // Record both candidates regardless of the requested mode. Manual selection is
+            // still enforced below; a zero diagnostic no longer means "not measured".
+            DepthSource.Mask subject = masks.subject();
+            DepthSource.Mask landscape = masks.landscape();
             long[] areas = new long[3];
             if (subject != null || landscape != null) {
                 // The path hook can itself subtract a previous cut. Measure the original glyphs.
@@ -1012,6 +1019,9 @@ public final class ClockHooks {
             if (selected != null) reason = clip != null ? "eligible" : hidden == 0 ? "noOverlap" : "legibility";
             else if (mode == DepthSource.MODE_LANDSCAPE) reason = "landscapeUnavailable";
             else if (subject == null && landscape == null) reason = "noMask";
+            else if (mode == DepthSource.MODE_AUTO && subject != null && areas[2] > 0
+                    && areas[0] > areas[2] * .01 && !DepthMask.groupOccludes(areas[0], areas[2]))
+                reason = "foregroundLegibility";
             else reason = "noLegibleOverlap";
             String status = "requested=" + DepthSource.modeName(mode)
                     + " effective=" + (clip == null ? "none" : clip.route()) + " reason=" + reason;
@@ -1021,7 +1031,8 @@ public final class ClockHooks {
                         + "% landscapeHidden=" + percent(areas[1], areas[2]) + "% slots=" + slots.size();
                 if (frame != null) {
                     trace("CLOCK_DEPTH_MODE", "key=" + DepthSource.hash(frame.identity()),
-                            "scene=" + frame.scene() + " " + status + " sky=" + frame.skyStatus() + coverage);
+                            "scene=" + frame.scene() + " " + status + " sky=" + frame.skyStatus()
+                                    + " subject=" + frame.subjectStatus() + " revision=" + ConfigClient.revision() + coverage);
                 } else if (selected != null) {
                     trace("CLOCK_DEPTH_LEGIBILITY", "owner=" + Integer.toHexString(System.identityHashCode(owner)),
                             "clock hidden=" + percent(hidden, areas[2]) + "% slots=" + slots.size() + "/" + slots.size()
