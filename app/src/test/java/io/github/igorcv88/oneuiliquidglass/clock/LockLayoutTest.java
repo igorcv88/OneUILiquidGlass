@@ -45,4 +45,12 @@ public class LockLayoutTest {
         assertEquals("a shorter clock (expansion < 100 %) keeps the chosen top", 217, LockLayout.place(372, composition));
         assertEquals("never moved down", 150, LockLayout.place(150, composition));
     }
+
+    @Test public void visibleCompositionMovesOnlyWithinTheFreedBand() {
+        assertEquals(-112f, LockLayout.visualShift(246, 134, 178, 1), .001f);
+        assertEquals(-178f, LockLayout.visualShift(350, 134, 178, 1), .001f);
+        assertEquals(0f, LockLayout.visualShift(120, 134, 178, 1), .001f);
+        assertEquals(0f, LockLayout.visualShift(246, 134, 0, 1), .001f);
+        assertEquals(-140f, LockLayout.visualShift(246, 134, 178, .8f), .001f);
+    }
 }
