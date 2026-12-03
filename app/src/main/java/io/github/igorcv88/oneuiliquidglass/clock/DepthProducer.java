@@ -135,7 +135,7 @@ public final class DepthProducer {
         long token = Binder.clearCallingIdentity();
         try {
             Bundle result = segment(context, loader, identity);
-            if (!result.containsKey("error")) {
+            if (!result.containsKey("error") && !"error".equals(result.getString("skyStatus"))) {
                 cachedIdentity = identity;
                 cached = result;
             }
