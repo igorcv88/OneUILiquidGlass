@@ -581,15 +581,21 @@ public final class ClockHooks {
                         if (!active || Looper.myLooper() != Looper.getMainLooper()
                                 || !enabled(ProductFlags.CLOCK_DEPTH)) return;
                         try {
-                            Integer save = depthBegin((TextView) p.thisObject, (Canvas) p.args[0]);
-                            if (save != null) p.setObjectExtra(DEPTH, save);
+                            DepthMask.Cut cut = depthBegin((TextView) p.thisObject, (Canvas) p.args[0]);
+                            if (cut != null) p.setObjectExtra(DEPTH, cut);
                         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                             event("CLOCK_DEPTH_FALLBACK_NATIVE", "reason=" + e.getClass().getSimpleName());
                         }
                     }
 
                     @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (p.getObjectExtra(DEPTH) instanceof Integer save) ((Canvas) p.args[0]).restoreToCount(save);
+                        if (p.getObjectExtra(DEPTH) instanceof DepthMask.Cut cut) {
+                            try {
+                                DepthMask.endCut((Canvas) p.args[0], cut, !p.hasThrowable());
+                            } catch (RuntimeException e) {
+                                event("CLOCK_DEPTH_FALLBACK_NATIVE", "reason=cutFinish:" + e.getClass().getSimpleName());
+                            }
+                        }
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(noPaddingPath, new XC_MethodHook() {
@@ -1059,7 +1065,7 @@ public final class ClockHooks {
          * translation and scale, window position), the transform the glass backdrop uses. Returns the
          * canvas save count, or null when the slot is drawn natively.
          */
-        private Integer depthBegin(TextView view, Canvas canvas) throws ReflectiveOperationException {
+        private DepthMask.Cut depthBegin(TextView view, Canvas canvas) throws ReflectiveOperationException {
             Glyph glyph = glyph(view);
             if (glyph == null) return null;
             // Round 14: the subject outline is also subtracted from Samsung's blur path; it must
@@ -1101,20 +1107,16 @@ public final class ClockHooks {
             if (mask == null || !android.graphics.Rect.intersects(box, mask.bounds())) return null;
             Path local = DepthMask.local(mask.path(), depthMatrix);
             if (local == null) return null;
-            int save = canvas.save();
-            try {
-                canvas.clipOutPath(local);
-            } catch (RuntimeException e) {
-                canvas.restoreToCount(save);
-                throw e;
-            }
+            boolean landscape = !editorProcess && mask.route().startsWith("sky");
+            DepthMask.Cut cut = DepthMask.beginCut(canvas, local, landscape);
             glyph.depthLocal = local;
             glyph.depthMask = mask;
             if (frame != null && appliedDepth.put(owner, mask) != mask) {
                 trace("CLOCK_DEPTH_CLIP", "key=" + DepthSource.hash(mask.identity()),
-                        "scene=" + mask.scene() + " applied=" + mask.route());
+                        "scene=" + mask.scene() + " applied=" + mask.route()
+                                + " edge=" + (landscape ? "antialiasedLayer" : "nativeClip"));
             }
-            return save;
+            return cut;
         }
 
         /**
