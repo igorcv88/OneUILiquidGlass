@@ -233,4 +233,32 @@ public class DepthMaskTest {
         original.setPath(blur, new Region(0, 0, 300, 200));
         assertTrue("native path object untouched", original.contains(290, 190));
     }
+
+    @Test public void landscapeCutHasAntialiasedCoverageAndErasesAllPasses() {
+        Path ground = new Path();
+        ground.moveTo(0, 18.25f);
+        ground.lineTo(64, 30.75f);
+        ground.lineTo(64, 64);
+        ground.lineTo(0, 64);
+        ground.close();
+        Bitmap out = HardwareRender.render(64, 64, c -> {
+            DepthMask.Cut cut = DepthMask.beginCut(c, ground, true);
+            Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+            shadow.setColor(Color.GRAY);
+            c.drawRect(1, 1, 63, 63, shadow);
+            Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+            body.setColor(Color.WHITE);
+            c.drawRect(2, 2, 62, 62, body);
+            DepthMask.endCut(c, cut, true);
+        });
+        assertEquals(255, Color.alpha(out.getPixel(20, 5)));
+        assertEquals(0, Color.alpha(out.getPixel(20, 50)));
+        assertEquals(0, Color.alpha(out.getPixel(1, 50)));
+        int partial = 0;
+        for (int y = 15; y < 35; y++) for (int x = 4; x < 60; x++) {
+            int alpha = Color.alpha(out.getPixel(x, y));
+            if (alpha > 0 && alpha < 255) partial++;
+        }
+        assertTrue("subpixel edge has partial coverage: " + partial, partial > 10);
+    }
 }
