@@ -45,7 +45,8 @@ public class DepthModeTest {
     @Test public void automaticSelectsTheMeaningfulAndLegibleLayer() {
         assertSame(GROUND, DepthSource.select(BOTH, DepthSource.MODE_AUTO, 0, 30, 100));
         assertSame(PERSON, DepthSource.select(BOTH, DepthSource.MODE_AUTO, 10, 30, 100));
-        assertSame(GROUND, DepthSource.select(BOTH, DepthSource.MODE_AUTO, 60, 30, 100));
+        assertNull("foreground exceeds legibility: do not switch to the background",
+                DepthSource.select(BOTH, DepthSource.MODE_AUTO, 60, 30, 100));
         assertNull(DepthSource.select(BOTH, DepthSource.MODE_AUTO, 0, 80, 100));
         assertNull(DepthSource.select(BOTH, DepthSource.MODE_AUTO, 0, 1, 100));
     }
@@ -175,5 +176,21 @@ public class DepthModeTest {
         assertNotNull(c.landscape());
         assertTrue(c.landscape().subject().contains(200, 252));
         assertTrue(!c.landscape().subject().contains(200, 248));
+    }
+
+    @Test public void savedModeValuesMatchTheThreeUiChoices() {
+        assertEquals(DepthSource.MODE_AUTO, DepthSource.parseMode(null));
+        assertEquals(DepthSource.MODE_AUTO, DepthSource.parseMode("0"));
+        assertEquals(DepthSource.MODE_SUBJECT, DepthSource.parseMode("1"));
+        assertEquals(DepthSource.MODE_LANDSCAPE, DepthSource.parseMode("2"));
+        assertEquals(DepthSource.MODE_AUTO, DepthSource.parseMode("garbage"));
+    }
+
+    @Test public void lateSkyCannotDisplaceMeaningfulForeground() {
+        assertSame(PERSON, DepthSource.select(new DepthSource.Choices(PERSON, null),
+                DepthSource.MODE_AUTO, 20, 0, 100));
+        assertSame(PERSON, DepthSource.select(BOTH, DepthSource.MODE_AUTO, 20, 40, 100));
+        assertNull(DepthSource.select(BOTH, DepthSource.MODE_AUTO, 80, 20, 100));
+        assertSame(GROUND, DepthSource.select(BOTH, DepthSource.MODE_LANDSCAPE, 20, 40, 100));
     }
 }
