@@ -66,6 +66,12 @@ final class WallpaperScene {
         return cached;
     }
 
+    /** Uncached check for a worker that must not cross a wallpaper scene boundary. */
+    static String freshToken(Context context) {
+        String scene = sceneId(context);
+        return scene == null ? "w" + wakeEpoch : DepthPolicy.token(scene);
+    }
+
     /** Last token handed out (logged), or null before the first draw. */
     static synchronized String last() {
         return lastLogged;
