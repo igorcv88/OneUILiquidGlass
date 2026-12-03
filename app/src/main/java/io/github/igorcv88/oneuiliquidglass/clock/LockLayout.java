@@ -303,9 +303,19 @@ public final class LockLayout {
     // attached views on layout/config changes only. No text, descriptions, pixels, or mutations.
     private static final java.util.Map<View, Boolean> AUDIT_LISTENERS = new java.util.WeakHashMap<>();
     private static final java.util.Map<View, String> AUDIT_LAST = new java.util.WeakHashMap<>();
+    private static final java.util.Map<View, Long> AUDIT_TIMES = new java.util.WeakHashMap<>();
+
+    private static boolean auditDue(View v) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        Long last = AUDIT_TIMES.get(v);
+        if (last != null && now - last < 250L) return false;
+        AUDIT_TIMES.put(v, now);
+        return true;
+    }
 
     private static void auditIcon(View v) {
-        if (v == null || v != icon.get() || !v.isAttachedToWindow() || v.getHeight() <= 0) return;
+        if (v == null || v != icon.get() || !v.isAttachedToWindow() || v.getHeight() <= 0 || !auditDue(v)) return;
         try {
             StringBuilder s = new StringBuilder("hidden=").append(iconHidden())
                     .append(" fraction=").append(fraction()).append(" bar=").append(lastStatusBar)
@@ -368,7 +378,7 @@ public final class LockLayout {
     }
 
     static void auditDate(android.widget.TextView v, View owner) {
-        if (v == null || owner == null || !v.isAttachedToWindow() || v.getHeight() <= 0) return;
+        if (v == null || owner == null || !v.isAttachedToWindow() || v.getHeight() <= 0 || !auditDue(v)) return;
         try {
             StringBuilder s = new StringBuilder("hidden=").append(iconHidden())
                     .append(" fraction=").append(fraction()).append(" bar=").append(lastStatusBar)
