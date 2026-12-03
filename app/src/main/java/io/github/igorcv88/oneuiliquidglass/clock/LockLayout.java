@@ -45,7 +45,12 @@ public final class LockLayout {
             image.setAccessible(true);
             XC_MethodHook hook = new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
-                    icon = new WeakReference<>((View) p.thisObject);
+                    View v = (View) p.thisObject;
+                    icon = new WeakReference<>(v);
+                    if (!AUDIT_LISTENERS.containsKey(v)) {
+                        AUDIT_LISTENERS.put(v, Boolean.TRUE);
+                        v.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> auditIcon(view));
+                    }
                     applyIcon();
                 }
             };
@@ -288,9 +293,116 @@ public final class LockLayout {
                 img.setImageAlpha(alpha);
                 ClockHooks.event("CLOCK_LOCK_ICON", "alpha=" + alpha + " accessible=" + v.isImportantForAccessibility());
             }
+            auditIcon(v);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             // Samsung's icon as it is.
         }
+    }
+
+    // R24: a solver rectangle is not a painted date or a lock icon. Record the actual
+    // attached views on layout/config changes only. No text, descriptions, pixels, or mutations.
+    private static final java.util.Map<View, Boolean> AUDIT_LISTENERS = new java.util.WeakHashMap<>();
+    private static final java.util.Map<View, String> AUDIT_LAST = new java.util.WeakHashMap<>();
+
+    private static void auditIcon(View v) {
+        if (v == null || v != icon.get() || !v.isAttachedToWindow() || v.getHeight() <= 0) return;
+        try {
+            StringBuilder s = new StringBuilder("hidden=").append(iconHidden())
+                    .append(" fraction=").append(fraction()).append(" bar=").append(lastStatusBar)
+                    .append(" areaTop=").append(areaTop);
+            int[] remaining = {12};
+            auditTree(v, s, 0, remaining);
+            View current = v;
+            for (int i = 0; i < 2 && current.getParent() instanceof View parent; i++) {
+                s.append(" parent").append(i).append('=').append(viewInfo(parent));
+                current = parent;
+            }
+            auditLog(v, "icon", s.toString());
+        } catch (RuntimeException ignored) {
+            // A diagnostic must not affect the keyguard.
+        }
+    }
+
+    private static void auditTree(View v, StringBuilder s, int depth, int[] remaining) {
+        if (remaining[0]-- <= 0) return;
+        s.append(" child").append(depth).append('=').append(viewInfo(v));
+        if (v instanceof android.view.ViewGroup group && depth < 3) {
+            for (int i = 0; i < group.getChildCount() && remaining[0] > 0; i++)
+                auditTree(group.getChildAt(i), s, depth + 1, remaining);
+        }
+    }
+
+    private static String viewInfo(View v) {
+        String id = "none";
+        if (v.getId() != View.NO_ID) {
+            try { id = v.getResources().getResourceEntryName(v.getId()); }
+            catch (android.content.res.Resources.NotFoundException ignored) { id = Integer.toHexString(v.getId()); }
+        }
+        android.graphics.RectF r = new android.graphics.RectF(0, 0, v.getWidth(), v.getHeight());
+        String out = v.getClass().getName() + "/" + id + "@" + screenRect(v, r)
+                + ":vis=" + v.getVisibility() + ":alpha=" + v.getAlpha()
+                + ":padding=" + v.getPaddingLeft() + "," + v.getPaddingTop() + "," + v.getPaddingRight() + "," + v.getPaddingBottom()
+                + ":bg=" + drawableInfo(v.getBackground()) + ":fg=" + drawableInfo(v.getForeground());
+        if (v instanceof ImageView img)
+            out += ":imageAlpha=" + img.getImageAlpha() + ":image=" + drawableInfo(img.getDrawable());
+        if (v instanceof android.view.ViewGroup group)
+            out += ":clip=" + group.getClipChildren() + "/" + group.getClipToPadding();
+        return out;
+    }
+
+    private static String drawableInfo(android.graphics.drawable.Drawable d) {
+        if (d == null) return "none";
+        return d.getClass().getName() + "/" + d.getAlpha() + "/" + d.isStateful() + "/" + d.getBounds().toShortString();
+    }
+
+    private static String screenRect(View v, android.graphics.RectF rect) {
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        v.transformMatrixToGlobal(m);
+        float[] origin = {0f, 0f};
+        m.mapPoints(origin);
+        m.mapRect(rect);
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        rect.offset(at[0] - origin[0], at[1] - origin[1]);
+        return rect.toShortString();
+    }
+
+    static void auditDate(android.widget.TextView v, View owner) {
+        if (v == null || owner == null || !v.isAttachedToWindow() || v.getHeight() <= 0) return;
+        try {
+            StringBuilder s = new StringBuilder("hidden=").append(iconHidden())
+                    .append(" fraction=").append(fraction()).append(" bar=").append(lastStatusBar)
+                    .append(" areaTop=").append(areaTop).append(" date=").append(viewInfo(v))
+                    .append(" owner=").append(viewInfo(owner))
+                    .append(" textPx=").append(v.getTextSize()).append(" fontPad=").append(v.getIncludeFontPadding())
+                    .append(" scale=").append(v.getScaleX()).append(',').append(v.getScaleY());
+            android.text.Layout l = v.getLayout();
+            if (l != null && l.getLineCount() > 0) {
+                float left = Float.MAX_VALUE, right = -Float.MAX_VALUE;
+                for (int i = 0; i < l.getLineCount(); i++) {
+                    left = Math.min(left, l.getLineLeft(i));
+                    right = Math.max(right, l.getLineRight(i));
+                }
+                int x = v.getCompoundPaddingLeft() - v.getScrollX();
+                int y = v.getTotalPaddingTop() - v.getScrollY();
+                android.graphics.RectF box = new android.graphics.RectF(x + left, y + l.getLineTop(0),
+                        x + right, y + l.getLineBottom(l.getLineCount() - 1));
+                s.append(" lineBox=").append(screenRect(v, box));
+            }
+            auditLog(v, "date", s.toString());
+        } catch (RuntimeException ignored) {
+            // Never block the native layout for a diagnostic.
+        }
+    }
+
+    private static void auditLog(View v, String kind, String line) {
+        if (line.equals(AUDIT_LAST.get(v))) return;
+        AUDIT_LAST.put(v, line);
+        // Keep each Android log entry within the platform's payload limit.
+        final int chunk = 2600;
+        for (int i = 0; i < line.length(); i += chunk)
+            ClockHooks.trace("CLOCK_LOCK_LAYOUT_AUDIT", kind + " part=" + (i / chunk + 1),
+                    line.substring(i, Math.min(i + chunk, line.length())));
     }
 
     private static void log(String line) {
