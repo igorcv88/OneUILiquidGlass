@@ -135,4 +135,45 @@ public class DepthModeTest {
         assertNotNull(subjectOnly.subject());
         assertNull(subjectOnly.landscape());
     }
+
+    @Test public void negativeSkyIsRecheckedWithoutExpiringTheSubjectOrPositiveSky() {
+        DepthSource.Frame provisional = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                new DepthSource.Choices(PERSON, null), "live:next", "noSky", "ready", 1000L, "producer");
+        assertTrue(!DepthSource.negativeDue(provisional, 2999L, false));
+        assertTrue(DepthSource.negativeDue(provisional, 3000L, false));
+        DepthSource.Frame confirmed = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                provisional.choices(), "live:next", "noSky", "ready", 3000L, "shown");
+        assertTrue(!DepthSource.negativeDue(confirmed, 5000L, false));
+        assertTrue(DepthSource.negativeDue(confirmed, 5000L, true));
+        assertTrue(DepthSource.negativeDue(confirmed, 183000L, false));
+        assertSame(PERSON, confirmed.choices().subject());
+        DepthSource.Frame positive = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                BOTH, "native", "ready", "ready", 0L, "producer");
+        assertTrue(!DepthSource.negativeDue(positive, Long.MAX_VALUE, true));
+    }
+
+    @Test public void independentFullResolutionLandscapeAndHalfResolutionSubjectDecode() {
+        Bundle b = new Bundle();
+        int w = W / 2, h = H / 2;
+        b.putInt("width", w);
+        b.putInt("height", h);
+        b.putInt("displayWidth", W);
+        b.putInt("displayHeight", H);
+        byte[] subject = new byte[w * h];
+        for (int y = 150; y < h; y++) for (int x = 60; x < 140; x++) subject[y * w + x] = (byte) 255;
+        b.putByteArray("mask", SubjectMask.deflate(subject));
+        b.putString("route", "objectCapture+native");
+        b.putInt("skyWidth", W);
+        b.putInt("skyHeight", H);
+        float[] border = new float[W];
+        java.util.Arrays.fill(border, 250.25f);
+        b.putFloatArray("skyBorder", border);
+        b.putString("skyRoute", "sky+native");
+        DepthSource.Choices c = DepthSource.choices(b, "id", "s", W, H);
+        assertNotNull(c);
+        assertNotNull(c.subject());
+        assertNotNull(c.landscape());
+        assertTrue(c.landscape().subject().contains(200, 252));
+        assertTrue(!c.landscape().subject().contains(200, 248));
+    }
 }
