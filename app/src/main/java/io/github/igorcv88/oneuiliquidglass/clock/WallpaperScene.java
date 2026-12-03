@@ -148,6 +148,14 @@ final class WallpaperScene {
         return advanced;
     }
 
+    static synchronized long wakeAgeMs() {
+        return stageWake < 0 ? -1L : SystemClock.uptimeMillis() - stageWake;
+    }
+
+    static boolean staticWithoutScene() {
+        return lockType != TYPE_UNKNOWN && !rotating(lockType);
+    }
+
     static int wakeEpoch() {
         return wakeEpoch;
     }
