@@ -224,4 +224,19 @@ public class DepthModeTest {
         assertTrue(NotificationAnchor.needsHead("s", "other", PERSON, null));
         assertTrue(!NotificationAnchor.needsHead("s", "s", null, null));
     }
+
+    @Test public void autoWaitsForProvisionalForegroundButAcceptsConfirmedLandscape() {
+        float[] probe = new float[24 * 52];
+        DepthSource.Frame first = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                new DepthSource.Choices(null, GROUND), "capture:scene", "ready", "noSubject",
+                1000, "producer", 1000, "producer", probe);
+        assertTrue(DepthSource.pendingForeground(first));
+        DepthSource.Frame checked = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                first.choices(), "capture:scene", "ready", "noSubject",
+                3000, "producer", 3000, "paired", probe);
+        assertTrue(!DepthSource.pendingForeground(checked));
+        DepthSource.Frame staticPhoto = new DepthSource.Frame("id", "s", W, H, 0, 7,
+                first.choices(), "native", "ready", "noSubject");
+        assertTrue(!DepthSource.pendingForeground(staticPhoto));
+    }
 }
