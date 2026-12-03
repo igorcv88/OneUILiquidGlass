@@ -2,6 +2,7 @@ package io.github.igorcv88.oneuiliquidglass.clock;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -84,5 +85,19 @@ public class DepthModeTest {
         assertEquals("objectCapture+native", c.subject().route());
         assertEquals("sky+native", c.landscape().route());
         assertEquals(250, c.landscape().bounds().top);
+
+        b.putByteArray("mask", new byte[] {1});
+        DepthSource.Choices landscapeOnly = DepthSource.choices(b, "id", "s", W, H);
+        assertNotNull(landscapeOnly);
+        assertNull(landscapeOnly.subject());
+        assertNotNull(landscapeOnly.landscape());
+
+        b.putByteArray("mask", SubjectMask.deflate(subject));
+        border[0] = Float.NaN;
+        b.putFloatArray("skyBorder", border);
+        DepthSource.Choices subjectOnly = DepthSource.choices(b, "id", "s", W, H);
+        assertNotNull(subjectOnly);
+        assertNotNull(subjectOnly.subject());
+        assertNull(subjectOnly.landscape());
     }
 }

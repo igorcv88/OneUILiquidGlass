@@ -393,25 +393,26 @@ final class DepthSource {
     static Choices choices(Bundle reply, String identity, String scene, int width, int height) {
         if (reply == null || reply.containsKey("error")) return null;
         int w = reply.getInt("width"), h = reply.getInt("height");
-        if (w <= 0 || h <= 0 || reply.getInt("displayWidth") != width || reply.getInt("displayHeight") != height) {
-            return null;
-        }
-        byte[] mask = SubjectMask.inflate(reply.getByteArray("mask"), w * h);
-        if (mask == null) return null;
+        if (w <= 0 || h <= 0 || (long) w * h > 16L << 20
+                || reply.getInt("displayWidth") != width || reply.getInt("displayHeight") != height) return null;
         String route = reply.getString("route", "objectCapture");
         float[] border = reply.getFloatArray("skyBorder");
         Mask landscape = border != null && border.length == w
                 ? landscape(border, w, h, identity, scene, width, height, reply.getString("skyRoute", "sky")) : null;
+        byte[] mask = SubjectMask.inflate(reply.getByteArray("mask"), w * h);
         Mask subject = null;
-        if (!route.startsWith("sky")) {
+        if (mask != null && !route.startsWith("sky")) {
             Region r = SubjectMask.region(mask, w, h, width, height);
             if (!r.isEmpty()) subject = new Mask(identity, scene, r, r.getBoundaryPath(), r.getBounds(), width, height, route);
-        } else if (landscape == null) {
-            // R21 replies: the ground mask only.
+        } else if (mask != null && landscape == null) {
+            // R21 replies used a bitmap for the ground layer.
             Region r = SubjectMask.region(mask, w, h, width, height);
             if (!r.isEmpty()) landscape = new Mask(identity, scene, r, r.getBoundaryPath(), r.getBounds(), width, height, route);
         }
-        if (subject == null && landscape == null) return null;
+        if (subject == null && landscape == null
+                && !("noSubject".equals(reply.getString("subjectStatus")) && "noSky".equals(reply.getString("skyStatus")))) {
+            return null;
+        }
         semantics(identity, reply, width / (float) w, height / (float) h);
         return new Choices(subject, landscape);
     }
@@ -422,6 +423,7 @@ final class DepthSource {
      */
     static Mask landscape(float[] border, int w, int h, String identity, String scene, int width, int height,
             String route) {
+        for (float y : border) if (!Float.isFinite(y)) return null;
         float sx = width / (float) w, sy = height / (float) h;
         Path path = new Path();
         path.moveTo(0, height);
@@ -430,14 +432,10 @@ final class DepthSource {
         path.lineTo(width, Math.max(0, Math.min(height, border[w - 1] * sy)));
         path.lineTo(width, height);
         path.close();
-        // The region (coverage tests) per display column span, rounded to display rows.
         Region region = new Region();
-        for (int x = 0; x < w; x++) {
-            int left = Math.round(x * sx), right = Math.round((x + 1) * sx);
-            int top = Math.max(0, Math.min(height, Math.round(border[x] * sy)));
-            if (right > left && top < height) region.op(left, top, right, height, Region.Op.UNION);
-        }
-        if (region.isEmpty()) return null;
+        region.setPath(path, new Region(0, 0, width, height));
+        float coverage = DepthMask.area(region) / (float) ((long) width * height);
+        if (coverage < .05f || coverage > .95f) return null;
         return new Mask(identity, scene, region, path, region.getBounds(), width, height, route);
     }
 
