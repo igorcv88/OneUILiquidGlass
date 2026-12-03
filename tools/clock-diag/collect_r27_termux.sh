@@ -81,6 +81,21 @@ finish() {
         signal_remote live TERM
         wait "$live_job" 2>/dev/null || :
     fi
+    # Split only after the reader has drained; awk and logcat may buffer live input.
+    local stage_name start end
+    for stage_name in WAKE AUTO EDITOR; do
+        [[ -f $work/timeline.txt ]] || break
+        start=$(awk -v name="$stage_name" '$1 == name && $2 == "START" {print $3; exit}' "$work/timeline.txt")
+        [[ -n $start ]] || continue
+        end=$(awk -v name="$stage_name" '$1 == name && $2 == "END" {print $3; exit}' "$work/timeline.txt")
+        [[ -n $end ]] || end=$(date +%s.%N)
+        awk -v start="$start" -v end="$end" '$1 + 0 >= start + 0 && $1 + 0 <= end + 0' "$work/live.log" \
+            | gzip -c > "$work/$stage_name.log.gz"
+        if [[ $(gzip -dc "$work/$stage_name.log.gz" | awk 'END {print NR}') == 0 ]]; then
+            empty=yes
+            echo "$stage_name sem eventos no intervalo" | tee -a "$work/status.txt"
+        fi
+    done
     gzip -c "$work/live.log" > "$work/live.log.gz"
     printf 'etapas_concluidas=%s logs_vazios=%s\n' "$complete" "$empty" >> "$work/status.txt"
     [[ $complete == yes && $empty == no ]] || out="${out%.zip}_INCOMPLETO.zip"
@@ -151,12 +166,6 @@ stage() {
     end=$(date +%s.%N)
     printf '%s END %s\n' "$name" "$end" >> "$work/timeline.txt"
     stop_video || :
-    awk -v start="$start" -v end="$end" '$1 + 0 >= start && $1 + 0 <= end' "$work/live.log" \
-        | gzip -c > "$work/$name.log.gz"
-    if [[ $(gzip -dc "$work/$name.log.gz" | awk 'END {print NR}') == 0 ]]; then
-        empty=yes
-        echo "$name sem eventos no intervalo" | tee -a "$work/status.txt"
-    fi
 }
 stage WAKE '1/3 — Foto estática. Luz 100%, topo 100%, data 70%, expansão 100%, cadeado oculto. Apague e acenda a tela duas vezes enquanto grava. Depois repita após 3 minutos apagada (vídeo opcional à parte). Observe o tamanho e a posição desde o primeiro frame.'
 stage AUTO '2/3 — Rotativo mar/obelisco em Automático. Passe duas vezes por cada foto. No mar, observe crista e terminais. No obelisco, observe a pessoa diante do relógio. Use uma notificação de teste e Now Bar e veja a posição em repouso.'
