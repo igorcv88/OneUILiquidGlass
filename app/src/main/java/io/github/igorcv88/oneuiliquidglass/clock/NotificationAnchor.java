@@ -61,8 +61,11 @@ public final class NotificationAnchor {
     private static String frozenScene;
     private static DepthSource.Mask frozenMask, headMask;
     private static float headHeight = -1;
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static boolean refreshPosted;
+
+    private static Handler mainHandler() {
+        return new Handler(Looper.getMainLooper());
+    }
 
     static boolean needsHead(String frozen, String scene, DepthSource.Mask previous, DepthSource.Mask current) {
         return frozen == null || !frozen.equals(scene) || previous != current;
@@ -71,10 +74,10 @@ public final class NotificationAnchor {
     /** A late current-scene subject is a real layout change, not a new optical preference. */
     static void subjectChanged() {
         if (!installed || mode() != ADAPTIVE) return;
-        MAIN.post(() -> {
+        mainHandler().post(() -> {
             if (refreshPosted) return;
             refreshPosted = true;
-            MAIN.post(() -> {
+            mainHandler().post(() -> {
                 refreshPosted = false;
                 View stack = lastStack.get();
                 if (stack == null || !stack.isAttachedToWindow()) return;
@@ -338,7 +341,7 @@ public final class NotificationAnchor {
     }
 
     private static void auditRest(View stack, String scene, DepthSource.Mask subject) {
-        MAIN.postDelayed(() -> {
+        mainHandler().postDelayed(() -> {
             if (subject == null || subject != DepthSource.currentSubject()
                     || !scene.equals(WallpaperScene.last()) || !(stack instanceof android.view.ViewGroup group)) return;
             try {
