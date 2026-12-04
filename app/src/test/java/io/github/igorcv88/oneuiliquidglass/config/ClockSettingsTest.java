@@ -193,7 +193,9 @@ public class ClockSettingsTest {
         String key = ClockSettings.LANDSCAPE_EXPERIMENT;
         assertEquals("0", ClockSettings.param(key).defaultText());
         assertEquals("3", ClockSettings.validate(key, "3"));
-        assertThrows(IllegalArgumentException.class, () -> ClockSettings.validate(key, "4"));
+        assertEquals("4", ClockSettings.validate(key, "4"));
+        assertEquals("5", ClockSettings.validate(key, "5"));
+        assertThrows(IllegalArgumentException.class, () -> ClockSettings.validate(key, "6"));
         Map<String, String> before = Map.of("enabled", "1", "generation", "5", key, "0");
         Map<String, String> after = Map.of("enabled", "1", "generation", "6", key, "1");
         assertTrue(ConfigClient.landscapeOnly(before, after));
