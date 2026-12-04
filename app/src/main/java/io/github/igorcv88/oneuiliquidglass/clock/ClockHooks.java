@@ -1181,6 +1181,8 @@ public final class ClockHooks {
             glyph.depthLocal = local;
             glyph.depthMask = mask;
             glyph.depthExperiment = experiment;
+            if (experiment != null && experiment != LandscapeExperiment.B_REFERENCE && mask.matte() != null)
+                mask.matte().requestDiagnostic(view.getContext(), mask.identity(), mask.scene());
             if (frame != null && appliedDepth.put(owner, mask) != mask) {
                 trace("CLOCK_DEPTH_CLIP", "key=" + DepthSource.hash(mask.identity()),
                         "scene=" + mask.scene() + " applied=" + mask.route()
