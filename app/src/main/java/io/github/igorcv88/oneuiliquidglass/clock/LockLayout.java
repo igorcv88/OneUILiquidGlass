@@ -29,6 +29,8 @@ import java.lang.reflect.Method;
 public final class LockLayout {
     private static WeakReference<View> icon = new WeakReference<>(null);
     private static Field image;
+    private static WeakReference<android.graphics.drawable.RippleDrawable> iconRipple = new WeakReference<>(null);
+    private static boolean rippleHidden;
     private static Field statusBar;
     private static boolean iconInstalled, positionInstalled;
     private static volatile String lastLog;
@@ -56,6 +58,22 @@ public final class LockLayout {
             };
             XposedBridge.hookMethod(view.getDeclaredMethod("onFinishInflate"), hook);
             XposedBridge.hookMethod(view.getDeclaredMethod("setVisibility", int.class), hook);
+            XposedBridge.hookMethod(android.graphics.drawable.RippleDrawable.class.getMethod(
+                    "draw", android.graphics.Canvas.class), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (rippleHidden && p.thisObject == iconRipple.get()) p.setResult(null);
+                }
+            });
+            XposedBridge.hookMethod(View.class.getMethod("setBackground", android.graphics.drawable.Drawable.class),
+                    new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    View parent = icon.get();
+                    if (parent != null && ((View) p.thisObject).getParent() == parent
+                            && image.get(parent) == p.thisObject) {
+                        applyIcon();
+                    }
+                }
+            });
             ClockHooks.event("CLOCK_LOCK_ICON", "installed");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             ClockHooks.event("CLOCK_LOCK_ICON", "unavailable " + e.getClass().getSimpleName() + ":" + e.getMessage());
@@ -295,7 +313,18 @@ public final class LockLayout {
         if (v == null || image == null) return;
         try {
             if (!(image.get(v) instanceof ImageView img)) return;
-            int alpha = iconHidden() ? 0 : 255;
+            boolean hidden = iconHidden();
+            var background = img.getBackground();
+            var ripple = background instanceof android.graphics.drawable.RippleDrawable r ? r : null;
+            if (ripple != iconRipple.get() || hidden != rippleHidden) {
+                iconRipple = new WeakReference<>(ripple);
+                rippleHidden = hidden;
+                if (background != null) img.invalidateDrawable(background);
+                img.invalidate();
+                ClockHooks.event("CLOCK_LOCK_ICON_BACKGROUND", "background=" + drawableInfo(background)
+                        + " suppressDraw=" + (hidden && ripple != null));
+            }
+            int alpha = hidden ? 0 : 255;
             if (img.getImageAlpha() != alpha) {
                 img.setImageAlpha(alpha);
                 ClockHooks.event("CLOCK_LOCK_ICON", "alpha=" + alpha + " accessible=" + v.isImportantForAccessibility());
