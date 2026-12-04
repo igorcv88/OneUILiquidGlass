@@ -73,6 +73,13 @@ final class SkyCoverage {
         return clamp(1f - (r * r + g * g + blue * blue) / 432f);
     }
 
+    static int[] foregroundColors(int[] pixels, int width, int height, float[] border) {
+        int[] colors = new int[width];
+        for (int x = 0; x < width; x++)
+            colors[x] = reference(pixels, width, height, border, x, RADIUS + 2);
+        return colors;
+    }
+
     // Follow the ridge across neighbouring columns so foreground texture and isolated
     // bright rock pixels do not define a different colour model for every column.
     private static int reference(int[] pixels, int width, int height, float[] border, int x, int offset) {

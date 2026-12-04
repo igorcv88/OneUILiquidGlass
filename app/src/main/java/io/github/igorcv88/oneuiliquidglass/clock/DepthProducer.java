@@ -309,10 +309,12 @@ public final class DepthProducer {
             reply.remove("skyBorder");
             reply.remove("skyRoute");
             reply.remove("skyCoverage");
+            reply.remove("skyForegroundColors");
             if (result != null) {
                 reply.putFloatArray("skyBorder", result.border());
                 reply.putString("skyRoute", "sky+" + route);
                 reply.putByteArray("skyCoverage", SkyCoverage.estimate(px, w, h, result.border()));
+                reply.putIntArray("skyForegroundColors", SkyCoverage.foregroundColors(px, w, h, result.border()));
             }
             Log.i(TAG, "CLOCK_DEPTH_PRODUCER sky key=" + key + " route=" + route + " input=" + w + "x" + h
                     + (result == null ? " rejected=" : " accepted=") + detection.detail()

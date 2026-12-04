@@ -351,4 +351,47 @@ public class DepthMaskTest {
         assertEquals(LandscapeExperiment.A_MATTE, LandscapeExperiment.parse("1"));
         assertTrue(LandscapeExperiment.C_UNCUT_BLUR_PATH.uncutBlur());
     }
+    @Test public void refinedMatteRejectsAnIsolatedSpikeAndRetainsADefocusedSlope() {
+        int w = 32, h = 40;
+        byte[] alpha = new byte[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            float edge = 14f + x * .25f;
+            if (x == 15) edge -= 9f;
+            alpha[y * w + x] = (byte) Math.round(Math.max(0f, Math.min(1f, (y - edge + 3f) / 6f)) * 255f);
+        }
+        alpha[11 * w + 12] = (byte) 160;
+        var model = LandscapeCoverage.refine(alpha, w, h, w);
+        assertEquals(18f, model.edge()[15], 1f);
+        assertEquals("slope remains aligned", 20.5f, model.edge()[24], 1f);
+        assertTrue("partial photographic coverage retained", (model.alpha()[16 * w + 15] & 255) > 0);
+        for (int x = 0; x < w; x++) for (int y = 1; y < h; y++)
+            assertTrue((model.alpha()[y * w + x] & 255) >= (model.alpha()[(y - 1) * w + x] & 255));
+    }
+
+    @Test public void foregroundColourReachesOnlyVisibleGlassNearTheMatte() {
+        for (int foreground : new int[]{Color.RED, Color.GREEN}) {
+            float[] ridge = new float[64];
+            int[] photo = new int[64 * 64], colors = new int[64];
+            java.util.Arrays.fill(ridge, 30f);
+            java.util.Arrays.fill(photo, Color.BLUE);
+            java.util.Arrays.fill(photo, 30 * 64, photo.length, foreground);
+            java.util.Arrays.fill(colors, foreground);
+            var matte = LandscapeMatte.create(ridge, SkyCoverage.estimate(photo, 64, 64, ridge),
+                    64, 64, 64, 64, colors);
+            Path path = new Path();
+            path.addRect(0, 30, 64, 64, Path.Direction.CW);
+            Bitmap frame = HardwareRender.render(64, 64, canvas -> {
+                var cut = DepthMask.beginCut(canvas, path, true, matte, new Matrix(), LandscapeExperiment.F_FOREGROUND);
+                Paint glass = new Paint();
+                glass.setColor(Color.GRAY);
+                canvas.drawRect(16, 0, 48, 64, glass);
+                DepthMask.endCut(canvas, cut, true);
+            });
+            int near = frame.getPixel(32, 27);
+            assertTrue(foreground == Color.RED ? Color.red(near) > Color.green(near) : Color.green(near) > Color.red(near));
+            assertEquals(Color.GRAY, frame.getPixel(32, 6));
+            assertEquals(0, Color.alpha(frame.getPixel(6, 27)));
+            assertEquals(0, Color.alpha(frame.getPixel(32, 43)));
+        }
+    }
 }

@@ -630,7 +630,7 @@ public final class ClockHooks {
                                                         + " maskInstance=" + Integer.toHexString(System.identityHashCode(glyph.depthMask))
                                                         + " slot=" + glyph.slotTag()
                                                         + " blend=" + (cut.matte() != null
-                                                                ? (cut.contact() ? "contactSrcAtop+matteDstOut" : "matteDstOut")
+                                                                ? cut.blend()
                                                                 : cut.erase() != null ? "pathDstOut" : "clipOutPath")
                                                         + " hw=" + canvas.isHardwareAccelerated()
                                                         + " nativeBlur=" + glyph.nativeBlur + " moduleBlur=" + pathBlur.installed()

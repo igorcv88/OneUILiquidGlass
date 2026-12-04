@@ -661,7 +661,7 @@ final class DepthSource {
         if (fraction < .05f || fraction > .95f) return null;
         LandscapeMatte matte = null;
         try {
-            matte = LandscapeMatte.create(border, reply.getByteArray("skyCoverage"), w, h, width, height);
+            matte = LandscapeMatte.create(border, reply.getByteArray("skyCoverage"), w, h, width, height, reply.getIntArray("skyForegroundColors"));
         } catch (RuntimeException | OutOfMemoryError e) {
             report("matte", "fallback=" + e.getClass().getSimpleName());
         }

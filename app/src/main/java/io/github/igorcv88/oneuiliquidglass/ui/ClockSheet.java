@@ -97,7 +97,7 @@ final class ClockSheet extends Sheet {
         style.addView(Ui.divider(activity, t, 0));
         LinearLayout experiment = Ui.column(activity);
         experiment.setPadding(t.dp(14), t.dp(10), t.dp(14), t.dp(6));
-        experiment.addView(Ui.text(activity, t, "Diagnóstico de paisagem (R30)", Theme.BODY, t.ink, true));
+        experiment.addView(Ui.text(activity, t, "Diagnóstico de paisagem (R31)", Theme.BODY, t.ink, true));
         LinearLayout experimentChoices = Ui.column(activity);
         experiment.addView(experimentChoices, Ui.match());
         choices(m, experimentChoices, ClockSettings.LANDSCAPE_EXPERIMENT, LANDSCAPE_EXPERIMENTS);
@@ -260,7 +260,9 @@ final class ClockSheet extends Sheet {
             {"1", "A — Matte sem sombra", "Cobertura fotográfica; sem a sombra R29."},
             {"0", "B — R29 (referência)", "Mesmo matte com a sombra atual. Padrão."},
             {"2", "C — Sem recorte binário do blur", "Igual a A; deixa o caminho de blur original, para isolar a subtração binária."},
-            {"3", "D — Recorte como sujeito", "Contorno de paisagem pelo mesmo clipOutPath do sujeito; sem matte ou sombra."}};
+            {"3", "D — Recorte como sujeito", "Contorno de paisagem pelo mesmo clipOutPath do sujeito; sem matte ou sombra."},
+            {"4", "E — Matte regularizado", "Nova cobertura de paisagem, sem integração óptica."},
+            {"5", "F — Matte e óptica do foreground", "Nova cobertura com influência localizada da cor real da paisagem."}};
 
     private void anchorChoices(AppModel m, LinearLayout holder) {
         choices(m, holder, ClockSettings.NOTIF_ANCHOR, ANCHORS);

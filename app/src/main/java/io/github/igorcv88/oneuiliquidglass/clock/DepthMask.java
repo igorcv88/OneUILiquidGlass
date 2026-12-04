@@ -133,6 +133,13 @@ final class DepthMask {
      * slot transaction (native shadow, body and rim) before it is composited over wallpaper. */
     record Cut(int save, int contentSave, Path erase, LandscapeMatte matte, Matrix displayToLocal,
             LandscapeExperiment experiment) {
+        String blend() {
+            if (experiment != null && experiment.optical() && matte.hasForeground())
+                return "foregroundSrcAtop+refinedDstOut";
+            if (experiment != null && experiment.refined())
+                return experiment.optical() ? "refinedDstOut(noForegroundColors)" : "refinedDstOut";
+            return contact() ? "contactSrcAtop+matteDstOut" : "matteDstOut";
+        }
         boolean contact() { return experiment == null || experiment.contact(); }
     }
 
@@ -174,7 +181,8 @@ final class DepthMask {
             if (cut.erase() != null && drawn) {
                 canvas.restoreToCount(cut.contentSave());
                 if (cut.matte() != null) {
-                    cut.matte().composite(canvas, cut.displayToLocal(), cut.contact(), cut.experiment() != null && cut.experiment().refined());
+                    cut.matte().composite(canvas, cut.displayToLocal(), cut.contact(), cut.experiment() != null && cut.experiment().refined(),
+                            cut.experiment() != null && cut.experiment().optical());
                 } else {
                     android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(android.graphics.Color.BLACK);
