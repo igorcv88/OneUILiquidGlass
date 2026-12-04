@@ -322,7 +322,7 @@ public class DepthMaskTest {
         assertNotNull(matte);
         Path ground = new Path();
         ground.addRect(0, ridge, width, height, Path.Direction.CW);
-        Bitmap[] result = new Bitmap[4];
+        Bitmap[] result = new Bitmap[LandscapeExperiment.values().length];
         for (LandscapeExperiment mode : LandscapeExperiment.values()) {
             result[mode.code] = HardwareRender.render(width, height, c -> {
                 DepthMask.Cut cut = DepthMask.beginCut(c, ground, true, matte, new Matrix(), mode);

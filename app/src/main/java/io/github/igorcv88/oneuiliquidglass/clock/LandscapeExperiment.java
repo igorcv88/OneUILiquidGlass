@@ -5,7 +5,7 @@ import io.github.igorcv88.oneuiliquidglass.config.ConfigClient;
 
 /** Temporary physical comparison. B is the exact R29 reference. Never affects subjects or editor. */
 enum LandscapeExperiment {
-    B_REFERENCE(0), A_MATTE(1), C_UNCUT_BLUR_PATH(2), D_SUBJECT_CLIP(3);
+    B_REFERENCE(0), A_MATTE(1), C_UNCUT_BLUR_PATH(2), D_SUBJECT_CLIP(3), E_REFINED(4);
 
     final int code;
     LandscapeExperiment(int code) { this.code = code; }
@@ -27,4 +27,5 @@ enum LandscapeExperiment {
     boolean contact() { return this == B_REFERENCE; }
     boolean nativeClip() { return this == D_SUBJECT_CLIP; }
     boolean uncutBlur() { return this == C_UNCUT_BLUR_PATH; }
+    boolean refined() { return this == E_REFINED; }
 }

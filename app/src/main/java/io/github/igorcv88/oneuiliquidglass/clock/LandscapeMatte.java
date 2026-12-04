@@ -16,10 +16,10 @@ final class LandscapeMatte {
     private static final int MAX_PIXELS = 2 * 1024 * 1024;
     private final int width;
     private final int height;
-    private final Paint erase;
+    private final Paint erase, regularErase;
     private final Paint contact;
     // The paints already retain these textures; references add no duplicate pixel allocation.
-    private final Bitmap coverageTexture, contactTexture;
+    private final Bitmap coverageTexture, contactTexture, regularTexture;
     private final float[] ridge;
     private final int cropTop;
     private final float scaleX, scaleY;
@@ -89,9 +89,12 @@ final class LandscapeMatte {
             }
         }
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels));
+        var regular = LandscapeCoverage.refine(pixels, w, rows, stride);
+        Bitmap refined = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
+        refined.copyPixelsFromBuffer(ByteBuffer.wrap(regular.alpha()));
         Bitmap contactMask = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
         contactMask.copyPixelsFromBuffer(ByteBuffer.wrap(shade));
-        return new LandscapeMatte(bitmap, contactMask, top, sx, sy, width, height, blurBorder, partial, edge);
+        return new LandscapeMatte(bitmap, refined, contactMask, top, sx, sy, width, height, blurBorder, partial, edge);
     }
 
     static float contactAlpha(float distancePx) {
@@ -99,11 +102,12 @@ final class LandscapeMatte {
         return CONTACT_MAX_ALPHA * (1f - t * t * (3f - 2f * t));
     }
 
-    private LandscapeMatte(Bitmap bitmap, Bitmap contactMask, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial, float[] edge) {
+    private LandscapeMatte(Bitmap bitmap, Bitmap refined, Bitmap contactMask, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial, float[] edge) {
         this.width = width;
         this.height = height;
         this.blurBorder = blurBorder;
         coverageTexture = bitmap;
+        regularTexture = refined;
         contactTexture = contactMask;
         ridge = edge;
         cropTop = top;
@@ -117,6 +121,7 @@ final class LandscapeMatte {
         display.setScale(sx, sy);
         display.postTranslate(0f, top * sy);
         erase = paint(bitmap, display, Shader.TileMode.CLAMP, BlendMode.DST_OUT);
+        regularErase = paint(refined, display, Shader.TileMode.CLAMP, BlendMode.DST_OUT);
         // Decal outside the crop: a clamped penumbra could darken the entire sky.
         contact = paint(contactMask, display, Shader.TileMode.DECAL, BlendMode.SRC_ATOP);
     }
@@ -139,6 +144,7 @@ final class LandscapeMatte {
                     try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(
                             new java.io.BufferedOutputStream(new java.io.FileOutputStream(temp)))) {
                         pgm(out, "coverage.pgm", coverageTexture);
+                        pgm(out, "coverage_refined.pgm", regularTexture);
                         pgm(out, "contact.pgm", contactTexture);
                         StringBuilder csv = new StringBuilder("x_display,y50_display,blur_cut_display\n");
                         for (int x = 0; x < ridge.length; x++) {
@@ -196,10 +202,14 @@ final class LandscapeMatte {
     }
 
     void composite(Canvas canvas, Matrix displayToLocal, boolean withContact) {
+        composite(canvas, displayToLocal, withContact, false);
+    }
+
+    void composite(Canvas canvas, Matrix displayToLocal, boolean withContact, boolean refined) {
         canvas.concat(displayToLocal);
         // SRC_ATOP affects only the recorded clock. The subsequent occlusion removes
         // both the clock and its contact shade wherever the foreground is opaque.
         if (withContact) canvas.drawRect(0, 0, width, height, contact);
-        canvas.drawRect(0, 0, width, height, erase);
+        canvas.drawRect(0, 0, width, height, refined ? regularErase : erase);
     }
 }
