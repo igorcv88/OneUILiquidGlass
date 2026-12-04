@@ -612,7 +612,7 @@ public final class ClockHooks {
                                                 : cut.erase() != null ? "antialiasedLayer" : "nativeClip";
                                         trace("CLOCK_DEPTH_COMPOSE", "scene=" + glyph.depthMask.scene(),
                                                 "source=" + glyph.depthMask.route() + " route=" + route
-                                                        + " hw=" + canvas.isHardwareAccelerated()
+                                                        + " blend=" + (cut.matte() != null ? "contactSrcAtop+matteDstOut" : "clip") + " hw=" + canvas.isHardwareAccelerated()
                                                         + (cut.matte() == null ? "" : " " + cut.matte().diagnostics
                                                         + " inverse=" + cut.displayToLocal().toShortString()));
                                     }

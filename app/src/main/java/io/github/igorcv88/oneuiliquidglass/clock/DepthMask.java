@@ -165,7 +165,7 @@ final class DepthMask {
             if (cut.erase() != null && drawn) {
                 canvas.restoreToCount(cut.contentSave());
                 if (cut.matte() != null) {
-                    cut.matte().erase(canvas, cut.displayToLocal());
+                    cut.matte().composite(canvas, cut.displayToLocal());
                 } else {
                     android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(android.graphics.Color.BLACK);

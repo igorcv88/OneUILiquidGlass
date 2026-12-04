@@ -17,6 +17,9 @@ final class LandscapeMatte {
     private final int width;
     private final int height;
     private final Paint erase;
+    private final Paint contact;
+    static final float CONTACT_RANGE_PX = 8f;
+    static final float CONTACT_MAX_ALPHA = .18f;
     final float[] blurBorder;
     final String diagnostics;
 
@@ -36,47 +39,86 @@ final class LandscapeMatte {
         Bitmap bitmap = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
         int stride = bitmap.getRowBytes();
         byte[] pixels = new byte[stride * rows];
+        byte[] shade = new byte[stride * rows];
+        float[] edge = new float[w];
         float[] blurBorder = new float[w];
         int partial = 0;
         for (int x = 0; x < w; x++) {
             int start = SkyCoverage.firstRow(border[x]);
             int firstCovered = start + SkyCoverage.ROWS;
+            edge[x] = border[x];
+            boolean foundEdge = false;
             for (int y = Math.max(top, start); y < bottom; y++) {
                 int i = y - start;
                 byte coverage = i < SkyCoverage.ROWS ? strip[x * SkyCoverage.ROWS + i] : (byte) 255;
                 pixels[(y - top) * stride + x] = coverage;
                 if (coverage != 0 && coverage != (byte) 255) partial++;
                 if (coverage != 0 && y < firstCovered) firstCovered = y;
+                if (!foundEdge && (coverage & 255) >= 128 && i > 0 && i < SkyCoverage.ROWS) {
+                    int previous = strip[x * SkyCoverage.ROWS + i - 1] & 255;
+                    float crossing = (127.5f - previous) / Math.max(1, (coverage & 255) - previous);
+                    edge[x] = y - .5f + Math.max(0f, Math.min(1f, crossing));
+                    foundEdge = true;
+                }
             }
             // Prevent the underlying hard native blur edge from showing through the matte.
             // A half texel accounts for linear reconstruction beyond the first covered sample.
             blurBorder[x] = Math.max(0f, firstCovered - .5f);
         }
+        float sx = width / (float) w, sy = height / (float) h;
+        for (int x = 0; x < w; x++) {
+            int left = Math.max(0, x - 2), right = Math.min(w - 1, x + 2);
+            float slope = (edge[right] - edge[left]) * sy / Math.max(sx, (right - left) * sx);
+            float normalScale = sy / (float) Math.hypot(1f, slope);
+            int y0 = Math.max(top, (int) Math.floor(edge[x] - CONTACT_RANGE_PX / normalScale));
+            int y1 = Math.min(bottom, (int) Math.ceil(edge[x] + 1));
+            for (int y = y0; y < y1; y++) {
+                int index = (y - top) * stride + x;
+                shade[index] = (byte) Math.round(255f * contactAlpha((edge[x] - y - .5f) * normalScale));
+            }
+        }
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels));
-        return new LandscapeMatte(bitmap, top, width / (float) w, height / (float) h, width, height, blurBorder, partial);
+        Bitmap contactMask = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
+        contactMask.copyPixelsFromBuffer(ByteBuffer.wrap(shade));
+        return new LandscapeMatte(bitmap, contactMask, top, sx, sy, width, height, blurBorder, partial);
     }
 
-    private LandscapeMatte(Bitmap bitmap, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial) {
+    static float contactAlpha(float distancePx) {
+        float t = Math.max(0f, Math.min(1f, distancePx / CONTACT_RANGE_PX));
+        return CONTACT_MAX_ALPHA * (1f - t * t * (3f - 2f * t));
+    }
+
+    private LandscapeMatte(Bitmap bitmap, Bitmap contactMask, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial) {
         this.width = width;
         this.height = height;
         this.blurBorder = blurBorder;
         diagnostics = "texture=" + bitmap.getWidth() + "x" + bitmap.getHeight()
                 + " top=" + top + " projected=" + width + "x" + height + " scale=" + sx + "," + sy
                 + " partialTexels=" + partial;
-        BitmapShader coverage = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         Matrix display = new Matrix();
         display.setScale(sx, sy);
         display.postTranslate(0f, top * sy);
-        coverage.setLocalMatrix(display);
-        coverage.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-        erase = new Paint(Paint.FILTER_BITMAP_FLAG);
-        erase.setColor(Color.BLACK);
-        erase.setShader(coverage);
-        erase.setBlendMode(BlendMode.DST_OUT);
+        erase = paint(bitmap, display, Shader.TileMode.CLAMP, BlendMode.DST_OUT);
+        // Decal outside the crop: a clamped penumbra could darken the entire sky.
+        contact = paint(contactMask, display, Shader.TileMode.DECAL, BlendMode.SRC_ATOP);
     }
 
-    void erase(Canvas canvas, Matrix displayToLocal) {
+    private static Paint paint(Bitmap mask, Matrix display, Shader.TileMode vertical, BlendMode blend) {
+        BitmapShader coverage = new BitmapShader(mask, Shader.TileMode.CLAMP, vertical);
+        coverage.setLocalMatrix(display);
+        coverage.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setShader(coverage);
+        paint.setBlendMode(blend);
+        return paint;
+    }
+
+    void composite(Canvas canvas, Matrix displayToLocal) {
         canvas.concat(displayToLocal);
+        // SRC_ATOP affects only the recorded clock. The subsequent occlusion removes
+        // both the clock and its contact shade wherever the foreground is opaque.
+        canvas.drawRect(0, 0, width, height, contact);
         canvas.drawRect(0, 0, width, height, erase);
     }
 }
