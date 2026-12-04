@@ -131,7 +131,10 @@ final class DepthMask {
      * Isolate only the intersecting slot and remove the ground with an antialiased DST_OUT
      * paint. Subject depth keeps the original clip route. The restore erases the entire
      * slot transaction (native shadow, body and rim) before it is composited over wallpaper. */
-    record Cut(int save, int contentSave, Path erase, LandscapeMatte matte, Matrix displayToLocal) {}
+    record Cut(int save, int contentSave, Path erase, LandscapeMatte matte, Matrix displayToLocal,
+            LandscapeExperiment experiment) {
+        boolean contact() { return experiment == null || experiment.contact(); }
+    }
 
     static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape) {
         return beginCut(canvas, local, landscape, null, null);
@@ -139,11 +142,17 @@ final class DepthMask {
 
     static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape,
             LandscapeMatte matte, Matrix localToDisplay) {
-        if (!landscape) {
+        return beginCut(canvas, local, landscape, matte, localToDisplay,
+                landscape ? LandscapeExperiment.B_REFERENCE : null);
+    }
+
+    static Cut beginCut(android.graphics.Canvas canvas, Path local, boolean landscape,
+            LandscapeMatte matte, Matrix localToDisplay, LandscapeExperiment experiment) {
+        if (!landscape || (experiment != null && experiment.nativeClip())) {
             int save = canvas.save();
             try {
                 canvas.clipOutPath(local);
-                return new Cut(save, -1, null, null, null);
+                return new Cut(save, -1, null, null, null, landscape ? experiment : null);
             } catch (RuntimeException e) {
                 canvas.restoreToCount(save);
                 throw e;
@@ -153,7 +162,7 @@ final class DepthMask {
         boolean useMatte = matte != null && localToDisplay.invert(inverse);
         int save = canvas.saveLayer(null, null);
         try {
-            return new Cut(save, canvas.save(), local, useMatte ? matte : null, inverse);
+            return new Cut(save, canvas.save(), local, useMatte ? matte : null, inverse, experiment);
         } catch (RuntimeException e) {
             canvas.restoreToCount(save);
             throw e;
@@ -165,7 +174,7 @@ final class DepthMask {
             if (cut.erase() != null && drawn) {
                 canvas.restoreToCount(cut.contentSave());
                 if (cut.matte() != null) {
-                    cut.matte().composite(canvas, cut.displayToLocal());
+                    cut.matte().composite(canvas, cut.displayToLocal(), cut.contact());
                 } else {
                     android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(android.graphics.Color.BLACK);
