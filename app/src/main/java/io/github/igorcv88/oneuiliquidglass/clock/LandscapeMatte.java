@@ -20,7 +20,7 @@ final class LandscapeMatte {
     private final Paint contact, foreground;
     // The paints already retain these textures; references add no duplicate pixel allocation.
     private final Bitmap coverageTexture, contactTexture, regularTexture;
-    private final float[] ridge;
+    private final float[] ridge, refinedRidge;
     private final int cropTop;
     private final float scaleX, scaleY;
     private boolean exportQueued;
@@ -101,7 +101,7 @@ final class LandscapeMatte {
         refined.copyPixelsFromBuffer(ByteBuffer.wrap(regular.alpha()));
         Bitmap contactMask = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
         contactMask.copyPixelsFromBuffer(ByteBuffer.wrap(shade));
-        Bitmap optical = colors == null || colors.length != w ? null
+        Bitmap optical = colors == null || colors.length != w || (long) w * rows > 1024 * 1024 ? null
                 : foregroundTexture(regular.edge(), colors, w, rows, sx, sy);
         return new LandscapeMatte(bitmap, refined, contactMask, optical, top, sx, sy,
                 width, height, blurBorder, partial, edge, regular.edge(), android.os.SystemClock.uptimeMillis() - started);
@@ -152,6 +152,7 @@ final class LandscapeMatte {
         regularTexture = refined;
         contactTexture = contactMask;
         ridge = edge;
+        refinedRidge = regularEdge;
         cropTop = top;
         scaleX = sx;
         scaleY = sy;
@@ -200,10 +201,11 @@ final class LandscapeMatte {
                         pgm(out, "coverage.pgm", coverageTexture);
                         pgm(out, "coverage_refined.pgm", regularTexture);
                         pgm(out, "contact.pgm", contactTexture);
-                        StringBuilder csv = new StringBuilder("x_display,y50_display,blur_cut_display\n");
+                        StringBuilder csv = new StringBuilder("x_display,y50_display,blur_cut_display,refined_y50_display\n");
                         for (int x = 0; x < ridge.length; x++) {
                             csv.append((x + .5f) * scaleX).append(',').append(ridge[x] * scaleY)
-                                    .append(',').append(blurBorder[x] * scaleY).append('\n');
+                                    .append(',').append(blurBorder[x] * scaleY).append(',')
+                                    .append((cropTop + refinedRidge[x]) * scaleY).append('\n');
                         }
                         entry(out, "ridge.csv", csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         String meta = "scene=" + scene + "\nmaskKey=" + DepthSource.hash(identity)
