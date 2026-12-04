@@ -18,6 +18,16 @@ final class LandscapeMatte {
     private final int height;
     private final Paint erase;
     private final Paint contact;
+    // The paints already retain these textures; references add no duplicate pixel allocation.
+    private final Bitmap coverageTexture, contactTexture;
+    private final float[] ridge;
+    private final int cropTop;
+    private final float scaleX, scaleY;
+    private boolean exportQueued;
+    private static final java.util.concurrent.ThreadPoolExecutor EXPORT =
+            new java.util.concurrent.ThreadPoolExecutor(0, 1, 10L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(1),
+                    task -> new Thread(task, "oulg-landscape-diagnostic"));
     static final float CONTACT_RANGE_PX = 8f;
     static final float CONTACT_MAX_ALPHA = .18f;
     final float[] blurBorder;
@@ -81,7 +91,7 @@ final class LandscapeMatte {
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels));
         Bitmap contactMask = Bitmap.createBitmap(w, rows, Bitmap.Config.ALPHA_8);
         contactMask.copyPixelsFromBuffer(ByteBuffer.wrap(shade));
-        return new LandscapeMatte(bitmap, contactMask, top, sx, sy, width, height, blurBorder, partial);
+        return new LandscapeMatte(bitmap, contactMask, top, sx, sy, width, height, blurBorder, partial, edge);
     }
 
     static float contactAlpha(float distancePx) {
@@ -89,10 +99,16 @@ final class LandscapeMatte {
         return CONTACT_MAX_ALPHA * (1f - t * t * (3f - 2f * t));
     }
 
-    private LandscapeMatte(Bitmap bitmap, Bitmap contactMask, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial) {
+    private LandscapeMatte(Bitmap bitmap, Bitmap contactMask, int top, float sx, float sy, int width, int height, float[] blurBorder, int partial, float[] edge) {
         this.width = width;
         this.height = height;
         this.blurBorder = blurBorder;
+        coverageTexture = bitmap;
+        contactTexture = contactMask;
+        ridge = edge;
+        cropTop = top;
+        scaleX = sx;
+        scaleY = sy;
         diagnostics = "texture=" + bitmap.getWidth() + "x" + bitmap.getHeight()
                 + " top=" + top + " projected=" + width + "x" + height + " scale=" + sx + "," + sy
                 + " partialTexels=" + partial + " contactPx=" + CONTACT_RANGE_PX
@@ -103,6 +119,65 @@ final class LandscapeMatte {
         erase = paint(bitmap, display, Shader.TileMode.CLAMP, BlendMode.DST_OUT);
         // Decal outside the crop: a clamped penumbra could darken the entire sky.
         contact = paint(contactMask, display, Shader.TileMode.DECAL, BlendMode.SRC_ATOP);
+    }
+
+    /**
+     * One local, bounded diagnostic archive per explicit experimental matte. No RGB photograph,
+     * notification data or wallpaper path. The collector copies it only with --matte.
+     */
+    void requestDiagnostic(android.content.Context context, String identity, String scene) {
+        if (exportQueued) return;
+        exportQueued = true;
+        android.content.Context app = context.getApplicationContext();
+        try {
+            EXPORT.execute(() -> {
+                try {
+                    android.content.Context systemUi = (app == null ? context : app)
+                            .createPackageContext("com.android.systemui", 0);
+                    java.io.File target = new java.io.File(systemUi.getCacheDir(), "oulg-r30-matte.zip");
+                    java.io.File temp = new java.io.File(systemUi.getCacheDir(), "oulg-r30-matte.tmp");
+                    try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(
+                            new java.io.BufferedOutputStream(new java.io.FileOutputStream(temp)))) {
+                        pgm(out, "coverage.pgm", coverageTexture);
+                        pgm(out, "contact.pgm", contactTexture);
+                        StringBuilder csv = new StringBuilder("x_display,y50_display,blur_cut_display\n");
+                        for (int x = 0; x < ridge.length; x++) {
+                            csv.append((x + .5f) * scaleX).append(',').append(ridge[x] * scaleY)
+                                    .append(',').append(blurBorder[x] * scaleY).append('\n');
+                        }
+                        entry(out, "ridge.csv", csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        String meta = "scene=" + scene + "\nmaskKey=" + DepthSource.hash(identity)
+                                + "\nmaskInstance=" + Integer.toHexString(System.identityHashCode(this))
+                                + "\nprojection=" + width + "x" + height + "\noriginY=" + cropTop * scaleY
+                                + "\nscaleX=" + scaleX + "\nscaleY=" + scaleY + "\n" + diagnostics + "\n";
+                        entry(out, "projection.txt", meta.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    if (!temp.renameTo(target)) { temp.delete(); throw new java.io.IOException("rename"); }
+                    ClockHooks.trace("CLOCK_LANDSCAPE_EXPORT", "scene=" + scene,
+                            "maskKey=" + DepthSource.hash(identity) + " bytes=" + target.length());
+                } catch (Exception | LinkageError failure) {
+                    ClockHooks.event("CLOCK_LANDSCAPE_EXPORT", "unavailable=" + failure.getClass().getSimpleName());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            exportQueued = false;
+        }
+    }
+
+    private static void entry(java.util.zip.ZipOutputStream out, String name, byte[] data) throws java.io.IOException {
+        out.putNextEntry(new java.util.zip.ZipEntry(name));
+        out.write(data);
+        out.closeEntry();
+    }
+
+    private static void pgm(java.util.zip.ZipOutputStream out, String name, Bitmap bitmap) throws java.io.IOException {
+        int stride = bitmap.getRowBytes(), rows = bitmap.getHeight(), w = bitmap.getWidth();
+        ByteBuffer bytes = ByteBuffer.allocate(stride * rows);
+        bitmap.copyPixelsToBuffer(bytes);
+        out.putNextEntry(new java.util.zip.ZipEntry(name));
+        out.write(("P5\n" + w + " " + rows + "\n255\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        for (int y = 0; y < rows; y++) out.write(bytes.array(), y * stride, w);
+        out.closeEntry();
     }
 
     private static Paint paint(Bitmap mask, Matrix display, Shader.TileMode vertical, BlendMode blend) {
