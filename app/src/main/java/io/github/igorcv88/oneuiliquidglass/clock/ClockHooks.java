@@ -394,6 +394,17 @@ public final class ClockHooks {
         return "1".equals(ConfigClient.override("enabled")) && ConfigClient.flag(flag);
     }
 
+    /** R30: a composition-only switch must not request a new backdrop or native solve. */
+    public static void landscapeExperimentChanged() {
+        if (editorProcess || !installed) return;
+        trace("CLOCK_LANDSCAPE_EXPERIMENT", "config", "mode=" + LandscapeExperiment.current()
+                + " revision=" + ConfigClient.revision() + " scene=" + WallpaperScene.last());
+        GLYPHS.forEach((view, glyph) -> {
+            if (glyph.depthMask != null && glyph.depthMask.route().startsWith("sky")) view.invalidate();
+        });
+        SEEN.keySet().forEach(View::invalidate);
+    }
+
     public static void onConfigChanged() {
         if (editorProcess) {
             // Round 13: proof that the editor reads the user's flags (it ran on defaults before).
@@ -606,16 +617,25 @@ public final class ClockHooks {
                                 DepthMask.endCut(canvas, cut, !p.hasThrowable());
                                 if (!p.hasThrowable() && p.thisObject instanceof TextView slot) {
                                     Glyph glyph = GLYPHS.get(slot);
-                                    if (glyph != null && glyph.depthMask != null
-                                            && reportedDepth.put(slot, glyph.depthMask) != glyph.depthMask) {
+                                    DepthReport report = glyph == null || glyph.depthMask == null ? null
+                                            : new DepthReport(glyph.depthMask, cut.experiment(), cut.matte() != null,
+                                                    cut.erase() != null);
+                                    if (report != null && !report.equals(reportedDepth.put(slot, report))) {
                                         String route = cut.matte() != null ? "photoCoverage"
                                                 : cut.erase() != null ? "antialiasedLayer" : "nativeClip";
                                         trace("CLOCK_DEPTH_COMPOSE", "scene=" + glyph.depthMask.scene(),
                                                 "source=" + glyph.depthMask.route() + " route=" + route
-                                                        + " blend=" + (cut.matte() != null ? "contactSrcAtop+matteDstOut"
-                                                                : cut.erase() != null ? "pathDstOut" : "clipOutPath") + " hw=" + canvas.isHardwareAccelerated()
-                                                        + (cut.matte() == null ? "" : " " + cut.matte().diagnostics
-                                                        + " inverse=" + cut.displayToLocal().toShortString()));
+                                                        + " experiment=" + (cut.experiment() == null ? "subject" : cut.experiment())
+                                                        + " maskKey=" + DepthSource.hash(glyph.depthMask.identity())
+                                                        + " maskInstance=" + Integer.toHexString(System.identityHashCode(glyph.depthMask))
+                                                        + " slot=" + glyph.slotTag()
+                                                        + " blend=" + (cut.matte() != null
+                                                                ? (cut.contact() ? "contactSrcAtop+matteDstOut" : "matteDstOut")
+                                                                : cut.erase() != null ? "pathDstOut" : "clipOutPath")
+                                                        + " hw=" + canvas.isHardwareAccelerated()
+                                                        + " nativeBlur=" + glyph.nativeBlur + " moduleBlur=" + pathBlur.installed()
+                                                        + (cut.matte() == null ? "" : " " + cut.matte().diagnostics)
+                                                        + (cut.displayToLocal() == null ? "" : " inverse=" + cut.displayToLocal().toShortString()));
                                     }
                                 }
                             } catch (RuntimeException e) {
@@ -632,8 +652,18 @@ public final class ClockHooks {
                                 || !enabled(ProductFlags.CLOCK_DEPTH) || Looper.myLooper() != Looper.getMainLooper()) return;
                         Glyph glyph = GLYPHS.get((View) p.thisObject);
                         if (measuringDepth || glyph == null || glyph.depthLocal == null || !currentDepth((View) p.thisObject, glyph)) return;
+                        LandscapeExperiment experiment = glyph.depthExperiment;
+                        if (experiment != null && experiment.uncutBlur()) {
+                            event("CLOCK_DEPTH_BLUR_PROBE", "mode=" + experiment + " policy=originalPath nativeBlur="
+                                    + glyph.nativeBlur + " moduleBlur=" + pathBlur.installed());
+                            return;
+                        }
                         Path out = new Path(path);
-                        if (out.op(glyph.depthLocal, Path.Op.DIFFERENCE)) p.setResult(out);
+                        if (out.op(glyph.depthLocal, Path.Op.DIFFERENCE)) {
+                            p.setResult(out);
+                            if (experiment != null) event("CLOCK_DEPTH_BLUR_PROBE", "mode=" + experiment
+                                    + " policy=subtract nativeBlur=" + glyph.nativeBlur + " moduleBlur=" + pathBlur.installed());
+                        }
                     }
                 }));
                 hooks.add(XposedBridge.hookMethod(plainDraw, new XC_MethodHook() {
@@ -957,7 +987,8 @@ public final class ClockHooks {
         private record Occlusion(String geometry, DepthSource.Choices masks, int mode, DepthSource.Mask clip,
                 String status) {}
         private final Map<View, Occlusion> ownerDepth = new WeakHashMap<>();
-        private final Map<View, DepthSource.Mask> reportedDepth = new WeakHashMap<>();
+        private record DepthReport(DepthSource.Mask mask, LandscapeExperiment experiment, boolean matte, boolean layer) {}
+        private final Map<View, DepthReport> reportedDepth = new WeakHashMap<>();
         private final Map<View, DepthSource.Mask> appliedDepth = new WeakHashMap<>();
         private boolean measuringDepth;
 
@@ -1106,6 +1137,7 @@ public final class ClockHooks {
             // never outlive the draw that decided it (AOD, another scene, another transform).
             glyph.depthLocal = null;
             glyph.depthMask = null;
+            glyph.depthExperiment = null;
             // AOD: the wallpaper (and its subject) is not what the AOD shows; nothing to occlude.
             if (ClockGate.AOD.equals(glyph.phase)) return null;
             android.view.Display display = view.getDisplay();
@@ -1139,12 +1171,16 @@ public final class ClockHooks {
                 mask = ownerClip(owner, frame.choices(), DepthSource.mode(), frame);
             }
             if (mask == null || !android.graphics.Rect.intersects(box, mask.bounds())) return null;
-            Path local = DepthMask.local(mask.blurPath(), depthMatrix);
-            if (local == null) return null;
             boolean landscape = !editorProcess && mask.route().startsWith("sky");
-            DepthMask.Cut cut = DepthMask.beginCut(canvas, local, landscape, mask.matte(), depthMatrix);
+            LandscapeExperiment experiment = landscape ? LandscapeExperiment.current() : null;
+            // D uses the original selection contour, not the expanded matte support path.
+            Path local = DepthMask.local(experiment != null && experiment.nativeClip() ? mask.path() : mask.blurPath(),
+                    depthMatrix);
+            if (local == null) return null;
+            DepthMask.Cut cut = DepthMask.beginCut(canvas, local, landscape, mask.matte(), depthMatrix, experiment);
             glyph.depthLocal = local;
             glyph.depthMask = mask;
+            glyph.depthExperiment = experiment;
             if (frame != null && appliedDepth.put(owner, mask) != mask) {
                 trace("CLOCK_DEPTH_CLIP", "key=" + DepthSource.hash(mask.identity()),
                         "scene=" + mask.scene() + " applied=" + mask.route()
@@ -2000,6 +2036,7 @@ public final class ClockHooks {
         final float[] viewValues = new float[9];
         boolean depthTracked;
         Path depthLocal;
+        LandscapeExperiment depthExperiment;
         String hiddenKey;
         float hidden;
         long hiddenArea, paintedArea;
