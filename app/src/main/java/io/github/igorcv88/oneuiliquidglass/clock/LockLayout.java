@@ -64,7 +64,7 @@ public final class LockLayout {
                     if (rippleHidden && p.thisObject == iconRipple.get()) p.setResult(null);
                 }
             });
-            XposedBridge.hookMethod(View.class.getMethod("setBackground", android.graphics.drawable.Drawable.class),
+            XposedBridge.hookMethod(View.class.getMethod("setBackgroundDrawable", android.graphics.drawable.Drawable.class),
                     new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                     View parent = icon.get();

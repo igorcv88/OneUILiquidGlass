@@ -285,4 +285,21 @@ public class DepthMaskTest {
         assertEquals(0, Color.alpha(out.getPixel(32, ridge - 7)));
         assertEquals(0, Color.alpha(out.getPixel(32, height - 9)));
     }
+    @Test public void matteRetainsPhotographicTransitionBeyondTheOldFourRowBand() {
+        int width = 48, height = 64, ridge = 32;
+        int[] pixels = new int[width * height];
+        for (int y = 0; y < height; y++) {
+            float light = Math.max(0f, Math.min(1f, (42f - y) / 20f));
+            int encoded = Math.round(255f * (float) Math.pow(light, 1f / 2.2f));
+            java.util.Arrays.fill(pixels, y * width, (y + 1) * width, Color.rgb(encoded, encoded, encoded));
+        }
+        float[] border = new float[width];
+        java.util.Arrays.fill(border, ridge);
+        byte[] alpha = SkyCoverage.estimate(pixels, width, height, border);
+        int start = SkyCoverage.firstRow(ridge);
+        int upper = alpha[24 * SkyCoverage.ROWS + ridge - 6 - start] & 255;
+        int lower = alpha[24 * SkyCoverage.ROWS + ridge + 6 - start] & 255;
+        assertTrue("partially covered above the ridge", upper > 10 && upper < 100);
+        assertTrue("partially covered below the ridge", lower > 155 && lower < 245);
+    }
 }
