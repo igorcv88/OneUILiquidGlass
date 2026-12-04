@@ -2,7 +2,7 @@ package io.github.igorcv88.oneuiliquidglass.clock;
 
 /** Fractional foreground coverage in a narrow strip around the detected ridge. */
 final class SkyCoverage {
-    static final int RADIUS = 4;
+    static final int RADIUS = 12;
     static final int ROWS = 2 * RADIUS + 1;
     private static final float[] LINEAR = new float[256];
 
@@ -21,9 +21,9 @@ final class SkyCoverage {
     static byte[] estimate(int[] pixels, int width, int height, float[] border) {
         byte[] coverage = new byte[width * ROWS];
         for (int x = 0; x < width; x++) {
-            int start = firstRow(border[x]), end = start + ROWS;
-            int sky = pixels[Math.max(0, Math.min(height - 1, start - 1)) * width + x];
-            int ground = pixels[Math.max(0, Math.min(height - 1, end)) * width + x];
+            int start = firstRow(border[x]);
+            int sky = reference(pixels, width, height, border, x, -RADIUS - 2);
+            int ground = reference(pixels, width, height, border, x, RADIUS + 2);
             int offset = x * ROWS;
             for (int i = 0; i < ROWS; i++) {
                 int y = start + i;
@@ -31,13 +31,33 @@ final class SkyCoverage {
                 if (y >= 0 && y < height && i > 0 && i < ROWS - 1) {
                     // Constrain recovery to the immediate ridge. The strip can keep disconnected
                     // partial pixels (branches, haze) that a one-y-per-column contour discards.
-                    float proximity = clamp((4f - Math.abs(y + .5f - border[x])) * .5f);
+                    float distance = Math.abs(y + .5f - border[x]);
+                    float proximity = clamp((RADIUS - distance) / 3f);
                     geometric = alpha(pixels[y * width + x], sky, ground, geometric, proximity);
                 }
                 coverage[offset + i] = (byte) Math.round(255 * geometric);
             }
         }
         return coverage;
+    }
+
+    // Follow the ridge across neighbouring columns so foreground texture and isolated
+    // bright rock pixels do not define a different colour model for every column.
+    private static int reference(int[] pixels, int width, int height, float[] border, int x, int offset) {
+        int red = 0, green = 0, blue = 0, count = 0;
+        for (int dx = -2; dx <= 2; dx++) {
+            int xx = Math.max(0, Math.min(width - 1, x + dx));
+            int center = (int) Math.floor(border[xx]) + offset;
+            for (int dy = -1; dy <= 1; dy++) {
+                int y = Math.max(0, Math.min(height - 1, center + dy));
+                int rgb = pixels[y * width + xx];
+                red += (rgb >> 16) & 255;
+                green += (rgb >> 8) & 255;
+                blue += rgb & 255;
+                count++;
+            }
+        }
+        return (red / count) << 16 | (green / count) << 8 | blue / count;
     }
 
     static float alpha(int pixel, int sky, int ground, float geometric, float proximity) {

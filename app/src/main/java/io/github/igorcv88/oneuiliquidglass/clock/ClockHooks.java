@@ -602,7 +602,21 @@ public final class ClockHooks {
                     @Override protected void afterHookedMethod(MethodHookParam p) {
                         if (p.getObjectExtra(DEPTH) instanceof DepthMask.Cut cut) {
                             try {
-                                DepthMask.endCut((Canvas) p.args[0], cut, !p.hasThrowable());
+                                Canvas canvas = (Canvas) p.args[0];
+                                DepthMask.endCut(canvas, cut, !p.hasThrowable());
+                                if (!p.hasThrowable() && p.thisObject instanceof TextView slot) {
+                                    Glyph glyph = GLYPHS.get(slot);
+                                    if (glyph != null && glyph.depthMask != null
+                                            && reportedDepth.put(slot, glyph.depthMask) != glyph.depthMask) {
+                                        String route = cut.matte() != null ? "photoCoverage"
+                                                : cut.erase() != null ? "antialiasedLayer" : "nativeClip";
+                                        trace("CLOCK_DEPTH_COMPOSE", "scene=" + glyph.depthMask.scene(),
+                                                "source=" + glyph.depthMask.route() + " route=" + route
+                                                        + " hw=" + canvas.isHardwareAccelerated()
+                                                        + (cut.matte() == null ? "" : " " + cut.matte().diagnostics
+                                                        + " inverse=" + cut.displayToLocal().toShortString()));
+                                    }
+                                }
                             } catch (RuntimeException e) {
                                 event("CLOCK_DEPTH_FALLBACK_NATIVE", "reason=cutFinish:" + e.getClass().getSimpleName());
                             }
@@ -942,6 +956,7 @@ public final class ClockHooks {
         private record Occlusion(String geometry, DepthSource.Choices masks, int mode, DepthSource.Mask clip,
                 String status) {}
         private final Map<View, Occlusion> ownerDepth = new WeakHashMap<>();
+        private final Map<View, DepthSource.Mask> reportedDepth = new WeakHashMap<>();
         private final Map<View, DepthSource.Mask> appliedDepth = new WeakHashMap<>();
         private boolean measuringDepth;
 
@@ -1132,7 +1147,7 @@ public final class ClockHooks {
             if (frame != null && appliedDepth.put(owner, mask) != mask) {
                 trace("CLOCK_DEPTH_CLIP", "key=" + DepthSource.hash(mask.identity()),
                         "scene=" + mask.scene() + " applied=" + mask.route()
-                                + " edge=" + (mask.matte() != null ? "photoCoverage" : landscape ? "antialiasedLayer" : "nativeClip"));
+                                + " edge=" + (cut.matte() != null ? "photoCoverage" : landscape ? "antialiasedLayer" : "nativeClip"));
             }
             return cut;
         }
