@@ -26,12 +26,14 @@ final class LandscapeMatte {
     static LandscapeMatte create(float[] border, byte[] strip, int w, int h, int width, int height) {
         if (strip == null || strip.length != (long) w * SkyCoverage.ROWS) return null;
         int top = h - 1, bottom = 0;
+        float sx = width / (float) w, sy = height / (float) h;
         for (float y : border) {
             int start = SkyCoverage.firstRow(y);
             top = Math.min(top, start);
             bottom = Math.max(bottom, start + SkyCoverage.ROWS);
         }
-        top = Math.max(0, top);
+        // Allow the penumbra to extend above the first alpha texel, including on a slope.
+        top = Math.max(0, top - (int) Math.ceil(3f * CONTACT_RANGE_PX / sy));
         bottom = Math.min(h, bottom);
         int rows = bottom - top;
         if (rows <= 0 || (long) rows * w > MAX_PIXELS) return null;
@@ -65,11 +67,10 @@ final class LandscapeMatte {
             // A half texel accounts for linear reconstruction beyond the first covered sample.
             blurBorder[x] = Math.max(0f, firstCovered - .5f);
         }
-        float sx = width / (float) w, sy = height / (float) h;
         for (int x = 0; x < w; x++) {
             int left = Math.max(0, x - 2), right = Math.min(w - 1, x + 2);
             float slope = (edge[right] - edge[left]) * sy / Math.max(sx, (right - left) * sx);
-            float normalScale = sy / (float) Math.hypot(1f, slope);
+            float normalScale = sy / Math.min(3f, (float) Math.hypot(1f, slope));
             int y0 = Math.max(top, (int) Math.floor(edge[x] - CONTACT_RANGE_PX / normalScale));
             int y1 = Math.min(bottom, (int) Math.ceil(edge[x] + 1));
             for (int y = y0; y < y1; y++) {
@@ -94,7 +95,8 @@ final class LandscapeMatte {
         this.blurBorder = blurBorder;
         diagnostics = "texture=" + bitmap.getWidth() + "x" + bitmap.getHeight()
                 + " top=" + top + " projected=" + width + "x" + height + " scale=" + sx + "," + sy
-                + " partialTexels=" + partial;
+                + " partialTexels=" + partial + " contactPx=" + CONTACT_RANGE_PX
+                + " contactAlpha=" + CONTACT_MAX_ALPHA;
         Matrix display = new Matrix();
         display.setScale(sx, sy);
         display.postTranslate(0f, top * sy);
