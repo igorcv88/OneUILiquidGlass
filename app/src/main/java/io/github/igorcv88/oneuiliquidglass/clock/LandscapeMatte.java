@@ -117,10 +117,14 @@ final class LandscapeMatte {
     }
 
     void composite(Canvas canvas, Matrix displayToLocal) {
+        composite(canvas, displayToLocal, true);
+    }
+
+    void composite(Canvas canvas, Matrix displayToLocal, boolean withContact) {
         canvas.concat(displayToLocal);
         // SRC_ATOP affects only the recorded clock. The subsequent occlusion removes
         // both the clock and its contact shade wherever the foreground is opaque.
-        canvas.drawRect(0, 0, width, height, contact);
+        if (withContact) canvas.drawRect(0, 0, width, height, contact);
         canvas.drawRect(0, 0, width, height, erase);
     }
 }
