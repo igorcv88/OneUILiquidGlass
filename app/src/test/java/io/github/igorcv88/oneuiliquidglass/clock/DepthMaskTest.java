@@ -308,4 +308,47 @@ public class DepthMaskTest {
         assertTrue("partially covered above the ridge", upper > 10 && upper < 100);
         assertTrue("partially covered below the ridge", lower > 155 && lower < 245);
     }
+
+    @Test public void r30ContactChangesRgbNotCoverageAndCUsesTheSameMatte() {
+        int width = 64, height = 64, ridge = 24;
+        int[] photo = new int[width * height];
+        for (int y = 0; y < height; y++)
+            java.util.Arrays.fill(photo, y * width, (y + 1) * width,
+                    y < ridge ? Color.WHITE : y == ridge ? 0xffbcbcbc : Color.BLACK);
+        float[] border = new float[width];
+        java.util.Arrays.fill(border, ridge);
+        LandscapeMatte matte = LandscapeMatte.create(border,
+                SkyCoverage.estimate(photo, width, height, border), width, height, width, height);
+        assertNotNull(matte);
+        Path ground = new Path();
+        ground.addRect(0, ridge, width, height, Path.Direction.CW);
+        Bitmap[] result = new Bitmap[4];
+        for (LandscapeExperiment mode : LandscapeExperiment.values()) {
+            result[mode.code] = HardwareRender.render(width, height, c -> {
+                DepthMask.Cut cut = DepthMask.beginCut(c, ground, true, matte, new Matrix(), mode);
+                assertEquals(mode, cut.experiment());
+                assertEquals(mode.nativeClip(), cut.erase() == null);
+                Paint p = new Paint();
+                p.setColor(Color.WHITE);
+                c.drawRect(8, 0, 56, height, p);
+                DepthMask.endCut(c, cut, true);
+            });
+        }
+        Bitmap b = result[0], a = result[1], c = result[2], d = result[3];
+        assertTrue(Color.red(b.getPixel(32, ridge - 1)) < Color.red(a.getPixel(32, ridge - 1)));
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            assertEquals(Color.alpha(a.getPixel(x, y)), Color.alpha(b.getPixel(x, y)));
+            assertEquals(a.getPixel(x, y), c.getPixel(x, y));
+        }
+        assertEquals(Color.WHITE, a.getPixel(32, 4));
+        assertEquals(Color.WHITE, d.getPixel(32, 4));
+        assertEquals(0, Color.alpha(d.getPixel(32, ridge + 2)));
+        assertEquals(0, Color.alpha(a.getPixel(32, ridge + 2)));
+        assertEquals(128, Color.alpha(a.getPixel(32, ridge)), 3);
+        assertEquals(0, Color.alpha(d.getPixel(32, ridge)));
+        assertEquals(LandscapeExperiment.B_REFERENCE, LandscapeExperiment.parse(null));
+        assertEquals(LandscapeExperiment.B_REFERENCE, LandscapeExperiment.parse("invalid"));
+        assertEquals(LandscapeExperiment.A_MATTE, LandscapeExperiment.parse("1"));
+        assertTrue(LandscapeExperiment.C_UNCUT_BLUR_PATH.uncutBlur());
+    }
 }
