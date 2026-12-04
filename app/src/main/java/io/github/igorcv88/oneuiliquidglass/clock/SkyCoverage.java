@@ -38,7 +38,39 @@ final class SkyCoverage {
                 coverage[offset + i] = (byte) Math.round(255 * geometric);
             }
         }
-        return coverage;
+        return filterTransition(coverage, pixels, width, height, border);
+    }
+
+    // Work in image rows, even when adjacent columns encode their strips at different
+    // offsets. A colour edge gates the filter so a detail in the photograph stays sharp.
+    private static byte[] filterTransition(byte[] raw, int[] pixels, int width, int height, float[] border) {
+        byte[] out = raw.clone();
+        for (int x = 1; x + 1 < width; x++) {
+            int start = firstRow(border[x]);
+            for (int i = 1; i < ROWS - 1; i++) {
+                int y = start + i;
+                if (y < 0 || y >= height) continue;
+                int index = x * ROWS + i;
+                float sum = 2f * (raw[index] & 255), total = 2f;
+                for (int dx = -1; dx <= 1; dx += 2) {
+                    int neighbor = x + dx;
+                    int row = y - firstRow(border[neighbor]);
+                    if (row <= 0 || row >= ROWS - 1) continue;
+                    float weight = similarity(pixels[y * width + x], pixels[y * width + neighbor]);
+                    sum += weight * (raw[neighbor * ROWS + row] & 255);
+                    total += weight;
+                }
+                out[index] = (byte) Math.round(sum / total);
+            }
+        }
+        return out;
+    }
+
+    private static float similarity(int a, int b) {
+        int r = ((a >> 16) & 255) - ((b >> 16) & 255);
+        int g = ((a >> 8) & 255) - ((b >> 8) & 255);
+        int blue = (a & 255) - (b & 255);
+        return clamp(1f - (r * r + g * g + blue * blue) / 432f);
     }
 
     // Follow the ridge across neighbouring columns so foreground texture and isolated

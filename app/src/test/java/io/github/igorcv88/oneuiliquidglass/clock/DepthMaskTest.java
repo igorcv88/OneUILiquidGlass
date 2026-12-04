@@ -277,10 +277,16 @@ public class DepthMaskTest {
         fallback.addRect(0, ridge - 8, width, height, Path.Direction.CW);
         Bitmap out = HardwareRender.render(width, height - 8, c -> {
             DepthMask.Cut cut = DepthMask.beginCut(c, fallback, true, matte, localToDisplay);
-            c.drawColor(Color.WHITE);
+            Paint body = new Paint();
+            body.setColor(Color.WHITE);
+            c.drawRect(8, 0, width - 8, height, body);
             DepthMask.endCut(c, cut, true);
         });
-        assertEquals(255, Color.alpha(out.getPixel(32, ridge - 9)));
+        int contact = out.getPixel(32, ridge - 9);
+        assertEquals(255, Color.alpha(contact));
+        assertTrue("contact shade is visible on the glass", Color.red(contact) < 240);
+        assertEquals("clock outside the contact band is unchanged", Color.WHITE, out.getPixel(32, 4));
+        assertEquals("contact shade cannot paint outside the clock", 0, Color.alpha(out.getPixel(2, ridge - 9)));
         assertEquals(128, Color.alpha(out.getPixel(32, ridge - 8)), 3);
         assertEquals(0, Color.alpha(out.getPixel(32, ridge - 7)));
         assertEquals(0, Color.alpha(out.getPixel(32, height - 9)));
