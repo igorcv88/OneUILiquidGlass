@@ -113,7 +113,7 @@ final class LandscapeMatte {
         int reachY = (int) Math.ceil(FOREGROUND_RANGE_PX * 3f / sy);
         for (int x = 0; x < w; x++) {
             int start = Math.max(0, (int) Math.floor(edge[x]) - reachY);
-            int end = Math.min(rows, (int) Math.ceil(edge[x]) + 1);
+            int end = Math.min(rows, (int) Math.ceil(edge[x] + FOREGROUND_RANGE_PX / sy));
             int left = Math.max(0, x - reachX), right = Math.min(w - 1, x + reachX);
             for (int y = start; y < end; y++) {
                 float nearest = FOREGROUND_RANGE_PX * FOREGROUND_RANGE_PX;

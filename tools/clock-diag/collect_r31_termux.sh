@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# R31 diagnostics. Root via Termux; --video records B, --matte includes the local alpha archive.
+# R31 diagnostics. Root via Termux; --video records F, --matte includes the local alpha archive.
 set -u -o pipefail
 umask 077
 
