@@ -6,8 +6,6 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.util.Objects;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
@@ -19,6 +17,10 @@ import io.github.igorcv88.oneuiliquidglass.glass.ShadeTone;
  */
 final class NowBarGroupTone {
     private static final long SAMPLE_MS = 1000L;
+    // Now Bar only: prefer white ink; black is an exception for a nearly white backdrop.
+    // The full scene-bound, paired-layout decision is a separate follow-up.
+    private static final double ENTER_BLACK_LUMA = 0.90;
+    private static final double EXIT_BLACK_LUMA = 0.85;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ToastTone.Ink ink = new ToastTone.Ink();
     private final NowBarIconLease compact, expanded, other, info;
@@ -49,8 +51,8 @@ final class NowBarGroupTone {
             root = new WeakReference<>(card);
             host = new WeakReference<>(fill);
             pkg = packageName;
-            TextView label = firstText(card);
-            light = label != null && !ink.nativeLight(label);
+            // Do not inherit Samsung's initial dark ink before a valid measurement.
+            light = false;
         }
         // A native bind may replace text/color independently of the icon. Repair both in
         // the same traversal, before the new glyph is published with this same decision.
@@ -98,7 +100,7 @@ final class NowBarGroupTone {
                 main.post(tick);
                 return;
             }
-            boolean next = ShadeTone.lightBackdrop((float) luma, scene);
+            boolean next = blackInkForLuma(luma, Boolean.TRUE.equals(scene));
             boolean changed = scene == null || next != light;
             scene = next;
             apply(card, next);
@@ -140,16 +142,9 @@ final class NowBarGroupTone {
         nextSample = 0;
     }
 
-    private static TextView firstText(View v) {
-        if (v.getVisibility() != View.VISIBLE) return null;
-        if (v instanceof TextView) return (TextView) v;
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                TextView label = firstText(g.getChildAt(i));
-                if (label != null) return label;
-            }
-        }
-        return null;
+    /** Dedicated conservative policy, independent of global shade/pop-up tuning. */
+    static boolean blackInkForLuma(double luma, boolean wasBlack) {
+        if (!Double.isFinite(luma) || luma < 0.0 || luma > 1.0) return wasBlack;
+        return luma >= (wasBlack ? EXIT_BLACK_LUMA : ENTER_BLACK_LUMA);
     }
 }
