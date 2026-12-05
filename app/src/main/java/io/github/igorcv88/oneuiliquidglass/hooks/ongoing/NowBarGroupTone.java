@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
@@ -103,7 +104,7 @@ final class NowBarGroupTone {
         final java.util.concurrent.Executor worker =
                 Executors.newSingleThreadExecutor(r -> new Thread(r, "oulg-nowbar-wallpaper"));
         final Map<NowBarGroupTone, Projection> visible = new WeakHashMap<>();
-        final Map<Projection, Boolean> decisions = new LinkedHashMap<>();
+        final Map<Projection, Sample> decisions = new LinkedHashMap<>();
         final Map<Projection, Integer> requested = new HashMap<>();
         KeyguardManager keyguard;
         Context wallpaperContext;
@@ -128,57 +129,66 @@ final class NowBarGroupTone {
                         String action = intent.getAction();
                         if (Intent.ACTION_SCREEN_OFF.equals(action)) asleep = true;
                         if (Intent.ACTION_SCREEN_ON.equals(action)) asleep = false;
-                        invalidate();
+                        invalidate(Intent.ACTION_WALLPAPER_CHANGED.equals(action));
                     }
                 }, filter, Context.RECEIVER_EXPORTED);
                 WallpaperManager.getInstance(context).addOnColorsChangedListener((colors, which) -> {
-                    if ((which & (WallpaperManager.FLAG_LOCK | WallpaperManager.FLAG_SYSTEM)) != 0) invalidate();
+                    if ((which & (WallpaperManager.FLAG_LOCK | WallpaperManager.FLAG_SYSTEM)) != 0) invalidate(true);
                 }, main);
             } catch (RuntimeException | LinkageError e) {
                 Probe.error("NOWBAR_SCENE_LISTENER_FAILED", e);
             }
         }
 
-        void invalidate() {
+        void invalidate(boolean wallpaperChanged) {
             generation++;
-            decisions.clear();
+            if (wallpaperChanged) decisions.clear();
+            else decisions.values().removeIf(sample -> !sample.identity().staticImage());
             requested.clear();
             for (NowBarGroupTone tone : new ArrayList<>(visible.keySet())) {
                 View card = tone.root.get();
                 if (card != null && card.isAttachedToWindow()) {
-                    tone.apply(card, false);
+                    tone.apply(card, black(tone.projection));
                     card.invalidate();
                 }
             }
         }
 
         boolean black(Projection p) {
-            return Boolean.TRUE.equals(decisions.get(p));
+            Sample cached = decisions.get(p);
+            return cached != null && blackInkForLuma(cached.luma(), false);
         }
 
         boolean active(Projection p) {
             return !asleep && p != null && visible.containsValue(p) && keyguard != null && keyguard.isKeyguardLocked();
         }
 
-        private double settledLuma(Projection p, int epoch) {
-            Object before = wallpaperIdentity(wallpaperContext);
-            double first = backdropLuma(p);
-            if (generation != epoch || !blackInkForLuma(first, false)) return first;
-            // Before committing black, confirm that the new wallpaper has settled across
-            // two submissions. A failed confirmation retains the white default.
-            try {
-                Thread.sleep(250L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return Double.NaN;
+        private Sample settledLuma(Projection p, int epoch, Sample cached) {
+            WallpaperIdentity before = wallpaperIdentity(wallpaperContext);
+            if (before == null || generation != epoch) return null;
+            if (before.staticImage() && cached != null && before.equals(cached.identity())) return cached;
+            double lower = backdropLuma(p);
+            if (generation != epoch || !Double.isFinite(lower)) return null;
+            // Only the exceptional black result requires two bright submissions.
+            if (blackInkForLuma(lower, false)) {
+                try {
+                    Thread.sleep(250L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+                if (generation != epoch) return null;
+                lower = Math.min(lower, backdropLuma(p));
             }
-            if (generation != epoch) return Double.NaN;
-            double second = backdropLuma(p);
-            return java.util.Objects.equals(before, wallpaperIdentity(wallpaperContext))
-                    ? Math.min(first, second) : Double.NaN;
+            return Double.isFinite(lower) && before.equals(wallpaperIdentity(wallpaperContext))
+                    ? new Sample(before, lower) : null;
         }
 
         void request(Projection p) {
+            request(p, false);
+        }
+
+        private void request(Projection p, boolean retry) {
             if (!active(p) || requested.containsKey(p)) return;
             if (requested.size() >= 8) {
                 requested.clear();
@@ -186,32 +196,45 @@ final class NowBarGroupTone {
             }
             int epoch = generation;
             requested.put(p, epoch);
+            Sample cached = decisions.get(p);
             // Let the lockscreen/wallpaper transaction settle, including multipack on wake.
             main.postDelayed(() -> {
-                if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
+                if (generation != epoch || !Objects.equals(requested.get(p), epoch)) return;
                 if (!active(p)) { requested.remove(p); return; }
                 worker.execute(() -> {
                     if (generation != epoch) return;
-                    double lower = settledLuma(p, epoch);
+                    Sample sample = settledLuma(p, epoch, cached);
                     main.post(() -> {
-                        if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
+                        if (generation != epoch || !Objects.equals(requested.get(p), epoch)) return;
                         if (!active(p)) { requested.remove(p); return; }
-                        boolean darkInk = blackInkForLuma(lower, false);
-                        decisions.put(p, darkInk);
+                        if (sample == null) decisions.remove(p);
+                        else decisions.put(p, sample);
+                        boolean darkInk = black(p);
                         for (NowBarGroupTone tone : new ArrayList<>(visible.keySet())) {
                             View card = tone.root.get();
                             if (p.equals(tone.projection) && card != null && card.isAttachedToWindow())
                                 tone.apply(card, darkInk);
                         }
                         Probe.log("NOWBAR_GROUP_CONTRAST", "sceneGeneration=" + epoch + " light="
-                                + darkInk + " display=" + p.display() + " lowerLuma=" + lower);
+                                + darkInk + " display=" + p.display() + " outcome="
+                                + (sample == null ? "invalid" : sample == cached ? "cache" : "capture")
+                                + " attempt=" + (retry ? 2 : 1)
+                                + " lowerLuma=" + (sample == null ? "-" : sample.luma()));
+                        if (sample == null && !retry) {
+                            requested.remove(p);
+                            request(p, true);
+                        }
                     });
                 });
             }, 650L);
         }
     }
 
-    private record WallpaperIdentity(int lock, int system, String scene) {}
+    private record Sample(WallpaperIdentity identity, double luma) {}
+
+    private record WallpaperIdentity(int lock, int system, String scene, int type) {
+        boolean staticImage() { return type == 0 && (lock >= 0 || system >= 0); }
+    }
 
     private static WallpaperIdentity wallpaperIdentity(Context context) {
         try {
@@ -224,8 +247,17 @@ final class NowBarGroupTone {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 // Wake and wallpaper callbacks fence providers without Samsung's scene API.
             }
-            return new WallpaperIdentity(wm.getWallpaperId(WallpaperManager.FLAG_LOCK),
-                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM), scene);
+            int lock = wm.getWallpaperId(WallpaperManager.FLAG_LOCK);
+            int system = wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM);
+            int type = -1;
+            try {
+                int which = lock >= 0 ? WallpaperManager.FLAG_LOCK : WallpaperManager.FLAG_SYSTEM;
+                type = (int) WallpaperManager.class.getMethod("semGetWallpaperType", int.class)
+                        .invoke(wm, which | 4);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // Unknown providers are revalidated at wake.
+            }
+            return new WallpaperIdentity(lock, system, scene, type);
         } catch (RuntimeException | LinkageError e) {
             return null;
         }
