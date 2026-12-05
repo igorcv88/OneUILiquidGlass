@@ -95,6 +95,7 @@ final class ClockPathBlur {
             // Retain ownership even if the setter partially succeeds and throws.
             container = host;
             this.owner = owner;
+            appliedInfo = null;
             View.class.getMethod("semSetBlurInfo", info).invoke(host, built);
             appliedInfo = io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
             installedKey = key;
