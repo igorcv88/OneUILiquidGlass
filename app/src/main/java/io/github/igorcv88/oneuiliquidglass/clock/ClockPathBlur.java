@@ -23,6 +23,39 @@ final class ClockPathBlur {
     static final String CONTAINER_TAG = "lock_clock_blur";
     private static final String INFO = "android.view.SemBlurInfo";
 
+    // Injectable only to exercise lifecycle with the real owner/view logic on the host JVM.
+    interface NativeAccess {
+        Object build(Path union, int radius) throws ReflectiveOperationException;
+        void set(View host, Object info) throws ReflectiveOperationException;
+        Object held(View host);
+    }
+    private static final NativeAccess FRAMEWORK = new NativeAccess() {
+        @Override public Object build(Path union, int radius) throws ReflectiveOperationException {
+            Class<?> builderClass = Class.forName(INFO + "$Builder");
+            Constructor<?> ctor = builderClass.getConstructor(int.class);
+            Object builder = ctor.newInstance(0);
+            Method radiusSetter;
+            try {
+                radiusSetter = builderClass.getMethod("setRadius", int.class);
+            } catch (NoSuchMethodException e) {
+                radiusSetter = builderClass.getMethod("setBlurRadius", int.class);
+            }
+            builderClass.getMethod("setBackgroundClipPath", Path.class).invoke(builder, union);
+            radiusSetter.invoke(builder, radius);
+            return builderClass.getMethod("build").invoke(builder);
+        }
+        @Override public void set(View host, Object info) throws ReflectiveOperationException {
+            View.class.getMethod("semSetBlurInfo", Class.forName(INFO)).invoke(host, info);
+        }
+        @Override public Object held(View host) {
+            return io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
+        }
+    };
+    private final NativeAccess nativeAccess;
+
+    ClockPathBlur() { this(FRAMEWORK); }
+    ClockPathBlur(NativeAccess nativeAccess) { this.nativeAccess = nativeAccess; }
+
     private View container;
     private View owner;
     private long generation;
@@ -66,24 +99,14 @@ final class ClockPathBlur {
     /** Main thread, outside a draw. Returns a reason when the body cannot be installed, else null. */
     String install(View owner, Path union, int radius) {
         View host = owner.getRootView() == null ? null : owner.getRootView().findViewWithTag(CONTAINER_TAG);
-        if (host == null || !host.isAttachedToWindow()) return "noContainer";
-        if (union.isEmpty()) return "emptyPath";
+        if (host == null || !host.isAttachedToWindow() || union.isEmpty()) {
+            if (this.owner == owner) clear();
+            return host == null || !host.isAttachedToWindow() ? "noContainer" : "emptyPath";
+        }
         String key = key(union, radius);
         if (host == container && owner == this.owner && key.equals(installedKey)) return null;
         try {
-            Class<?> info = Class.forName(INFO);
-            Class<?> builderClass = Class.forName(INFO + "$Builder");
-            Constructor<?> ctor = builderClass.getConstructor(int.class);
-            Object builder = ctor.newInstance(0);
-            Method radiusSetter;
-            try {
-                radiusSetter = builderClass.getMethod("setRadius", int.class);
-            } catch (NoSuchMethodException e) {
-                radiusSetter = builderClass.getMethod("setBlurRadius", int.class);
-            }
-            builderClass.getMethod("setBackgroundClipPath", Path.class).invoke(builder, union);
-            radiusSetter.invoke(builder, radius);
-            Object built = builderClass.getMethod("build").invoke(builder);
+            Object built = nativeAccess.build(union, radius);
             if (container != null && (container != host || this.owner != owner)) {
                 clear();
                 if (container != null) return "previousClearFailed";
@@ -96,8 +119,8 @@ final class ClockPathBlur {
             container = host;
             this.owner = owner;
             appliedInfo = null;
-            View.class.getMethod("semSetBlurInfo", info).invoke(host, built);
-            appliedInfo = io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
+            nativeAccess.set(host, built);
+            appliedInfo = nativeAccess.held(host);
             installedKey = key;
             android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_INSTALL host="
                     + Integer.toHexString(System.identityHashCode(host)) + " radius=" + radius);
@@ -115,11 +138,11 @@ final class ClockPathBlur {
         installedKey = null;
         if (host == null) return;
         try {
-            Object held = io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
+            Object held = nativeAccess.held(host);
             // If a different non-null native request has replaced our known request, do not erase it.
             boolean replaced = appliedInfo != null && held != null && held != appliedInfo;
             if (!replaced) {
-                View.class.getMethod("semSetBlurInfo", Class.forName(INFO)).invoke(host, (Object) null);
+                nativeAccess.set(host, null);
                 if (host.getVisibility() == View.VISIBLE && restoreVisibility >= 0)
                     host.setVisibility(restoreVisibility);
                 host.invalidate();
