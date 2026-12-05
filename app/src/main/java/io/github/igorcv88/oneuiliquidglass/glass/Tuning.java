@@ -679,7 +679,7 @@ public final class Tuning {
     public static boolean quickToolsCompositorReady() {
         try {
             return "1".equals(systemProp("sfrefract", ""))
-                    && Integer.parseInt(systemProp("sf.optics", "0")) >= 19;
+                    && Integer.parseInt(systemProp("sf.optics", "0")) >= 20;
         } catch (NumberFormatException e) {
             return false;
         }

@@ -74,3 +74,33 @@ Headless GLES replays resource rounding, the captured scale and bounds, addition
 and scales, independent bounds rounding, paint alpha where supplied, and return to rest.
 It verifies the Quick Tools field against an explicit profile-1 reference and checks stock
 inputs against the same shaders with the Quick Tools branch disabled.
+
+## Optics 20 · body and edge
+
+The Optics 19 physical image shows the outer and media backgrounds as dark panes with cyan
+outlines. The native 128 px blur predates the module. The image contains no shader attribution
+marker, so it cannot establish whether the shader did not run or whether it sampled a texture
+whose contrast had already been blurred away. The previous `DEVICE (hybrid)` dump is consistent
+with the panel buffer being device-composited while the underlying blur is handled separately.
+It does not establish which program supplies its pixels.
+
+The verified native builder now requests a 32 px input blur only for the tagged region. The
+Quick Tools branch keeps the Now Bar's profile-1 bevel and light, uses 0.50 refraction strength,
+adds a 7% body lens, and ramps its own blur from 4 px at the rim to 27 px inside. The decoder
+still uses the scaled carrier/width ratio. No global HWC or compositor property changes.
+
+A drawable overlay on `controller_container` draws the same AGSL optical edge as the Now Bar.
+It follows the host bounds, transform and fade without affecting input. The original stroke
+drawable is set to alpha zero. The outer and media fills retain their GradientDrawables,
+with alpha capped at 46/255 and 109/255 respectively. The media group shares the outer
+region, so it keeps a subdued grouping fill and does not get a second blur. Original
+drawable opacity is restored when the lease is dropped or the view detaches.
+
+Device validation: capture the same high-contrast scene in motion with Optics 20. Look for
+`QUICK_TOOLS_REGION` (tag and requested radius), `QUICK_TOOLS_FILLS` (native to effective
+alpha), `QUICK_TOOLS_EDGE_DRAW` (app-side optical draw), and actual submitted SF radius 32.
+These signals are independent of the compositor's debug color. If refraction is still absent,
+use `sf.debug=1` to identify the RenderEngine program and compare the same scene with hardware
+overlays enabled and temporarily disabled. A tint present only with overlays disabled would
+isolate a composition-routing difference. The app-side edge alone is not evidence of backdrop
+displacement.

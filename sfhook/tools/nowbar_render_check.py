@@ -281,7 +281,7 @@ for family, vertex, directory, frag_name in families:
     # Samsung's presentation scale and the compositor's independent rect rounding.
     if family == "fill":
         panel_vertex = vertex.replace("voulg_vp = vertexpos;",
-            "voulg_tag = vec4(2.4, -oulg_nb_r * 8.0 / 9.0, oulg_hs);\n"
+            "voulg_tag = vec4(3.25, -oulg_nb_r * 8.0 / 9.0, oulg_hs);\n"
             "voulg_nb_stretch = oulg_nb_stretch;\n"
             "voulg_vp = vertexpos;")
         panel_reference = program(panel_vertex, fragment)

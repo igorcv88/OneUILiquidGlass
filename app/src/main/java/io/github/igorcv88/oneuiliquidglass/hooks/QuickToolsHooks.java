@@ -16,7 +16,7 @@ import io.github.igorcv88.oneuiliquidglass.Config;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
 import io.github.igorcv88.oneuiliquidglass.glass.Tuning;
 
-/** Changes only the corner carrier built by Quick Tools' native blur update. */
+/** Admits the native blur region and scopes the optical material to the verified panel. */
 public final class QuickToolsHooks {
     private static final String PANEL = Config.QUICK_TOOLS_PACKAGE + ".controlpanel.SGPControlPanelView";
     private static final long SUPPORTED_VERSION = 942300000L;
@@ -26,6 +26,8 @@ public final class QuickToolsHooks {
     private static final int STROKE = 0x7f090081;
     private static final int WINDOW_TYPE = 2280;
     private static final String TAGGED = QuickToolsHooks.class.getName() + ".tagged";
+    private static final String MATERIAL = QuickToolsHooks.class.getName() + ".material";
+    static final int INPUT_BLUR_PX = 32;
     private static final String REPORT = QuickToolsHooks.class.getName() + ".report";
     private static final ThreadLocal<Update> UPDATING = new ThreadLocal<>();
 
@@ -52,6 +54,10 @@ public final class QuickToolsHooks {
             Method open = panel.getDeclaredMethod("c", int.class, Point.class, Point.class);
             Method attach = panel.getDeclaredMethod("onAttachedToWindow");
             Method corner = builder.getDeclaredMethod("setBackgroundCornerRadius", float.class);
+            Method blurRadius;
+            try { blurRadius = builder.getMethod("setRadius", int.class); }
+            catch (NoSuchMethodException ignored) { blurRadius = builder.getMethod("setBlurRadius", int.class); }
+            Method setRadius = blurRadius;
             if (update.getReturnType() != void.class || open.getReturnType() != void.class
                     || corner.getReturnType() != builder) {
                 Probe.log("QUICK_TOOLS_ABI", "unsupported method signatures");
@@ -64,8 +70,15 @@ public final class QuickToolsHooks {
                     if (state == null) return;
                     float input = (float) p.args[0];
                     float tagged = carrier(input, state.corners);
-                    state.tagged = tagged != input;
-                    if (state.tagged) p.args[0] = tagged;
+                    if (tagged == input) return;
+                    try {
+                        // Smaller preblur keeps detail available for the real compositor lens.
+                        setRadius.invoke(p.thisObject, INPUT_BLUR_PX);
+                        p.args[0] = tagged;
+                        state.tagged = true;
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        Probe.error("QUICK_TOOLS_INPUT_BLUR_FAILED", e);
+                    }
                 }
             });
             XposedBridge.hookMethod(update, new XC_MethodHook() {
@@ -88,6 +101,7 @@ public final class QuickToolsHooks {
                     View root = (View) p.thisObject;
                     XposedHelpers.setAdditionalInstanceField(root, TAGGED, tagged);
                     report(root, (String) p.getObjectExtra(REPORT), state, tagged);
+                    applyMaterial(root, tagged);
                 }
             });
             XposedBridge.hookMethod(attach, new XC_MethodHook() {
@@ -106,11 +120,50 @@ public final class QuickToolsHooks {
                             XposedHelpers.getAdditionalInstanceField(p.thisObject, TAGGED));
                     if (enabled != tagged) refresh(update, p.thisObject);
                 }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    View root = (View) p.thisObject;
+                    applyMaterial(root, !p.hasThrowable()
+                            && Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(root, TAGGED)));
+                }
             });
-            Probe.log("QUICK_TOOLS_INSTALL", "Optics 19: e/c/attach/builder hooks registered");
+            Probe.log("QUICK_TOOLS_INSTALL", "Optics 20: e/c/attach/builder hooks registered");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Probe.error("QUICK_TOOLS_INSTALL_FAILED", e);
         }
+    }
+
+    private static void applyMaterial(View root, boolean tagged) {
+        View host = root.findViewById(CONTAINER);
+        if (host == null) return;
+        QuickToolsMaterial current = (QuickToolsMaterial)
+                XposedHelpers.getAdditionalInstanceField(host, MATERIAL);
+        View stroke = root.findViewById(STROKE);
+        View media = root.findViewById(MEDIA);
+        if (current != null && (!tagged || !current.owns(host, stroke, media))) {
+            current.release();
+            clearMaterial(host, current);
+            current = null;
+        }
+        if (!tagged) return;
+        try {
+            int radius = root.getResources().getDimensionPixelSize(CORNER_RESOURCE);
+            float corner = carrier(radius, radius);
+            if (current != null) current.update(corner);
+            else XposedHelpers.setAdditionalInstanceField(host, MATERIAL,
+                    new QuickToolsMaterial(host, stroke, media, corner));
+        } catch (RuntimeException | LinkageError e) {
+            if (current != null) {
+                current.release();
+                clearMaterial(host, current);
+            }
+            Probe.error("QUICK_TOOLS_MATERIAL_FAILED", e);
+        }
+    }
+
+    static void clearMaterial(View host, QuickToolsMaterial material) {
+        if (XposedHelpers.getAdditionalInstanceField(host, MATERIAL) == material)
+            XposedHelpers.removeAdditionalInstanceField(host, MATERIAL);
     }
 
     private static void refresh(Method update, Object panel) {
@@ -155,6 +208,7 @@ public final class QuickToolsHooks {
         Probe.log("QUICK_TOOLS_REGION", "gate=" + gate + " tagged=" + tagged
                 + " radiusLocal=" + (state == null ? 0 : state.corners)
                 + " carrierLocal=" + (tagged ? carrier(state.corners, state.corners) : 0f)
+                + " inputBlur=" + (tagged ? INPUT_BLUR_PX : "native")
                 + " outer=" + fillInfo(outer) + " media=" + fillInfo(root.findViewById(MEDIA))
                 + " strokeVisibility=" + (stroke == null ? "missing" : stroke.getVisibility()));
     }

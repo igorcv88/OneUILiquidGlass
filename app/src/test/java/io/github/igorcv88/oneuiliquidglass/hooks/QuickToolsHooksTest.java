@@ -16,6 +16,13 @@ public final class QuickToolsHooksTest {
         assertEquals(74f, QuickToolsHooks.carrier(74f, 0), 0f);
     }
 
+    @Test public void materialAttenuatesWithoutRaisingNativeOpacity() {
+        assertEquals(46, QuickToolsMaterial.materialAlpha(255, 46));
+        assertEquals(16, QuickToolsMaterial.materialAlpha(16, 46));
+        assertEquals(0, QuickToolsMaterial.materialAlpha(128, 0));
+        assertEquals(109, QuickToolsMaterial.materialAlpha(255, 109));
+    }
+
     @Test public void admitsOnlyTheMainOneHandOperationProcess() {
         String pkg = Config.QUICK_TOOLS_PACKAGE;
         assertTrue(QuickToolsHooks.admits(pkg, pkg));
