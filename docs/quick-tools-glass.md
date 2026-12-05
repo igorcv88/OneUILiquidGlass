@@ -92,8 +92,10 @@ still uses the scaled carrier/width ratio. No global HWC or compositor property 
 A drawable overlay on `controller_container` draws the same AGSL optical edge as the Now Bar.
 It follows the host bounds, transform and fade without affecting input. The original stroke
 drawable is set to alpha zero. The outer and media fills retain their GradientDrawables,
-with alpha capped at 46/255 and 109/255 respectively. The media group shares the outer
-region, so it keeps a subdued grouping fill and does not get a second blur. Original
+with alpha capped at 46/255 and 109/255 respectively. Samsung's `c()` also writes strokes
+into the fill drawables. For those two exact drawable instances the draw hook zeroes their
+stroke paint alpha and restores it afterward; the native style setters remain in control. The
+media group shares the outer region, so it keeps a subdued grouping fill and does not get a second blur. Original
 drawable opacity is restored when the lease is dropped or the view detaches.
 
 Device validation: capture the same high-contrast scene in motion with Optics 20. Look for

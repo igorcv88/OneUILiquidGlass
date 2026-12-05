@@ -127,6 +127,7 @@ public final class QuickToolsHooks {
                             && Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(root, TAGGED)));
                 }
             });
+            QuickToolsMaterial.installStrokeHook();
             Probe.log("QUICK_TOOLS_INSTALL", "Optics 20: e/c/attach/builder hooks registered");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Probe.error("QUICK_TOOLS_INSTALL_FAILED", e);

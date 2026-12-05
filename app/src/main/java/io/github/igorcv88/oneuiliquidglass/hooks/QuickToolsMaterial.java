@@ -12,7 +12,12 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 
+import java.lang.reflect.Field;
 import java.util.Arrays;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
 
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
 import io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable;
@@ -20,13 +25,45 @@ import io.github.igorcv88.oneuiliquidglass.glass.GlassSpec;
 
 /** Keeps Samsung's drawable identities while rendering the shared optical edge above the panel. */
 final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAttachStateChangeListener {
+    private static final String STROKE_OWNER = QuickToolsMaterial.class.getName() + ".strokeOwner";
+    private static boolean strokeHookInstalled;
     private final View host;
     private final View stroke;
     private final View media;
     private final Edge edge;
-    private final Fill outerFill = new Fill(46);
-    private final Fill nativeStroke = new Fill(0);
-    private final Fill mediaFill = new Fill(109);
+    private final Fill outerFill = new Fill(46, true);
+    private final Fill nativeStroke = new Fill(0, false);
+    private final Fill mediaFill = new Fill(109, true);
+
+    static void installStrokeHook() {
+        try {
+            Field strokePaint = GradientDrawable.class.getDeclaredField("mStrokePaint");
+            if (strokePaint.getType() != Paint.class) return;
+            strokePaint.setAccessible(true);
+            XposedBridge.hookMethod(GradientDrawable.class.getDeclaredMethod("draw", Canvas.class),
+                    new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws IllegalAccessException {
+                    if (XposedHelpers.getAdditionalInstanceField(p.thisObject, STROKE_OWNER) == null) return;
+                    Paint original = (Paint) strokePaint.get(p.thisObject);
+                    if (original == null) return;
+                    p.setObjectExtra(STROKE_OWNER, original.getAlpha());
+                    // Keep the stroke geometry and suppress only its color in this draw.
+                    original.setAlpha(0);
+                }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) throws IllegalAccessException {
+                    Object original = p.getObjectExtra(STROKE_OWNER);
+                    if (original instanceof Integer) {
+                        Paint paint = (Paint) strokePaint.get(p.thisObject);
+                        if (paint != null) paint.setAlpha((Integer) original);
+                    }
+                }
+            });
+            strokeHookInstalled = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Probe.error("QUICK_TOOLS_STROKE_HOOK_FAILED", e);
+        }
+    }
 
     QuickToolsMaterial(View host, View stroke, View media, float corner) {
         this.host = host;
@@ -38,7 +75,8 @@ final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAt
         host.addOnAttachStateChangeListener(this);
         update(corner);
         Probe.log("QUICK_TOOLS_FILLS", "outer=" + outerFill.summary()
-                + " stroke=" + nativeStroke.summary() + " media=" + mediaFill.summary());
+                + " stroke=" + nativeStroke.summary() + " media=" + mediaFill.summary()
+                + " embeddedStrokeSuppression=" + strokeHookInstalled);
     }
 
     void update(float corner) {
@@ -80,11 +118,15 @@ final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAt
 
     private static final class Fill {
         private final int cap;
+        private final boolean suppressStroke;
         private GradientDrawable drawable;
         private int originalAlpha;
         private int appliedAlpha;
 
-        Fill(int cap) { this.cap = cap; }
+        Fill(int cap, boolean suppressStroke) {
+            this.cap = cap;
+            this.suppressStroke = suppressStroke;
+        }
 
         void apply(View view) {
             Drawable background = view == null ? null : view.getBackground();
@@ -93,6 +135,8 @@ final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAt
                 if (background instanceof GradientDrawable) {
                     drawable = (GradientDrawable) background.mutate();
                     originalAlpha = drawable.getAlpha();
+                    if (suppressStroke && strokeHookInstalled)
+                        XposedHelpers.setAdditionalInstanceField(drawable, STROKE_OWNER, this);
                 }
             }
             if (drawable == null) return;
@@ -107,6 +151,8 @@ final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAt
 
         void restore() {
             if (drawable == null) return;
+            if (XposedHelpers.getAdditionalInstanceField(drawable, STROKE_OWNER) == this)
+                XposedHelpers.removeAdditionalInstanceField(drawable, STROKE_OWNER);
             if (drawable.getAlpha() == appliedAlpha) drawable.setAlpha(originalAlpha);
             drawable = null;
         }
