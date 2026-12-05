@@ -111,6 +111,7 @@ final class ClockPathBlur {
                 clear();
                 if (container != null) return "previousClearFailed";
             }
+            boolean first = !owns(owner);
             if (host.getVisibility() != View.VISIBLE) {
                 restoreVisibility = host.getVisibility();
                 host.setVisibility(View.VISIBLE);
@@ -122,7 +123,7 @@ final class ClockPathBlur {
             nativeAccess.set(host, built);
             appliedInfo = nativeAccess.held(host);
             installedKey = key;
-            android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_INSTALL host="
+            if (first) android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_INSTALL host="
                     + Integer.toHexString(System.identityHashCode(host)) + " radius=" + radius);
             return null;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
