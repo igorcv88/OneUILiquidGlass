@@ -27,6 +27,16 @@ public class NowBarGroupToneTest {
         assertFalse(NowBarGroupTone.blackInkForLuma(0.849, true));
     }
 
+    @Test public void mixedWallpaperKeepsWhiteEvenWithABrightMajority() {
+        int[] pixels = new int[100];
+        java.util.Arrays.fill(pixels, 0xffffffff);
+        assertTrue(NowBarGroupTone.blackInkForLuma(NowBarGroupTone.lowerLuma(pixels), false));
+        java.util.Arrays.fill(pixels, 0, 6, 0xff30476a);
+        assertFalse(NowBarGroupTone.blackInkForLuma(NowBarGroupTone.lowerLuma(pixels), false));
+        pixels[0] = 0;
+        assertTrue(Double.isNaN(NowBarGroupTone.lowerLuma(pixels)));
+    }
+
     @Test public void invalidSamplesKeepCommittedInk() {
         for (double luma : new double[]{Double.NaN, Double.POSITIVE_INFINITY, -0.01, 1.01}) {
             assertFalse(NowBarGroupTone.blackInkForLuma(luma, false));
