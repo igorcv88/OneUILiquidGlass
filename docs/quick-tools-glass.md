@@ -34,3 +34,25 @@ User supplied OneHandOperationPlus.apk, SHA-256 80afae1bceaf4016bb95e07bd7c56464
 - onAttachedToWindow/onDraw only delegate to super. Hook actual e()/c() or the exact native builder/setter scope; prefer native region ownership and non-destructive background adjustments. Do not replace GradientDrawable types. Native border suppression, if necessary, must be coordinated with successful optical drawing and preserve native fallback.
 - SystemUIEntry currently rejects OHO+; arrays.xml xposed_scope contains only SystemUI and Dressroom. ConfigProvider authorizes SystemUI/app UID and a clock-only system-image Dressroom snapshot. OHO+ is a separate user-installed APK; use a narrowly authorized read path for master/Quick Tools config or LSPosed preferences, fail native if unreadable, no full SystemUI config/energy worker in OHO+. User must enable OHO+ in LSPosed and restart its process for tests.
 - The attached APK and prior dynamic collection are not committed (private installed app binary/logs). No runtime code yet. Proceed with isolated implementation in this draft, using these confirmed owners and the supplied APK.
+
+## PR implementation
+
+Optics 18 admits the Quick Tools carrier on the FillRRect, circular clip and elliptical clip paths.
+The app hook emits it only inside the verified `SGPControlPanelView.e()` builder call for
+`ThumbsUpControlPanel` type 2280, with package version 942300000 and a native radius of 81 px.
+The helper marker and the master switch must be active. LSPosed's One Hand Operation+ scope is
+the Quick Tools opt-in. The provider grants that package's UID access to the master switch through
+a single-purpose URI.
+
+The carrier is the fixed radius 81.75 px. The compositor selects the profile-1 material at
+strength 0.40 and uses 81 px for the refraction field. Its decode is independent of integral
+width/height rounding and has a tall-panel geometry guard. The native region keeps its
+tint, alpha, positioning and lifecycle. The existing Optics 17 capsule path still handles
+the Now Bar. Both native GradientDrawables and the separate Theme Park stroke stay installed.
+The media group uses its native drawable because the device capture shows one shared outer
+blur region.
+
+Headless GLES covers the recorded resting geometry, modeled opening/closing bounds with a fixed
+radius, fractional alpha on shader paths with a paint alpha input, and native fallback. Verify
+on the handset that RenderThread preserves the carrier during the actual transition and that
+the native tint and stroke work with the profile-1 lighting.

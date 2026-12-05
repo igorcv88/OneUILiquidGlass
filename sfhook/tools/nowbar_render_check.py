@@ -1,4 +1,4 @@
-"""Replay Now Bar geometry through the generated GLES shaders in a headless Mesa context."""
+"""Replay Now Bar and Quick Tools geometry through the generated GLES shaders in a headless Mesa context."""
 import ctypes as ct
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 egl = ct.CDLL("libEGL.so.1")
 gles = ct.CDLL("libGLESv2.so.2")
 ptr, i32, u32, f32 = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_float
-WIDTH, HEIGHT = 1440, 280
+WIDTH, HEIGHT = 1440, 1200
 
 
 def bind(lib, name, result, *args):
@@ -276,3 +276,34 @@ for family, vertex, directory, frag_name in families:
             assert abs(data[point + 3] - round(alpha * 255)) <= 1, (family, alpha)
             assert max(abs(data[point + c] - expected[point + c]) for c in range(3)) <= 10, (family, alpha)
     print(f"Now Bar {family}: actual GLES body, rails and caps match the profile-1 reference")
+
+    # The device capture supplies the resting size and native radius. Animation
+    # sizes below model independently rounded bounds while the radius stays fixed.
+    if family == "fill":
+        panel_vertex = vertex.replace("voulg_vp = vertexpos;",
+            "voulg_tag = vec4(2.4, -81.0, oulg_hs);\n"
+            "voulg_nb_stretch = oulg_nb_stretch;\n"
+            "voulg_vp = vertexpos;")
+        panel_reference = program(panel_vertex, fragment)
+    else:
+        panel_fragment = re.sub(r"bool oulg_qt = .*?;", "bool oulg_qt = true;", fragment)
+        assert panel_fragment != fragment
+        panel_reference = program(vertex, panel_fragment)
+    for width, height, alpha in [(510, 711, .32), (682, 948, .67),
+                                 (831, 1160, .96), (852, 1186, 1.0),
+                                 (839, 1169, .92), (640, 893, .54)]:
+        w, h = width / 2, height / 2
+        native_alpha = 1.0 if family == "clip" else alpha
+        data = render(normal, family, w, h, 81.75, True, alpha=native_alpha)
+        expected = render(panel_reference, family, w, h, 81.75, True, alpha=native_alpha)
+        baseline = render(original, family, w, h, 81.75, True, alpha=native_alpha)
+        positions = [(int(HEIGHT / 2 + y * h) * WIDTH + int(WIDTH / 2 + x * w)) * 4
+                     for x, y in [(0, 0), (.97, 0), (-.97, 0), (0, .98), (.86, -.95)]]
+        assert all(abs(data[p + 3] - round(native_alpha * 255)) <= 1 for p in positions), (
+            family, width, height, "native fade")
+        error = max(abs(data[p + c] - expected[p + c]) for p in positions for c in range(4))
+        delta = max(abs(baseline[p + c] - data[p + c]) for p in positions for c in range(3))
+        assert error <= 2 and delta >= 4, (family, width, height, alpha, error, delta)
+    for w, h, radius in [(426., 593., 81.), (426., 593., 81.5), (300., 300., 81.75)]:
+        assert render(normal, family, w, h, radius)[:] == render(original, family, w, h, radius)[:]
+    print(f"Quick Tools {family}: native fallback, profile-1 optics and animation fade passed")
