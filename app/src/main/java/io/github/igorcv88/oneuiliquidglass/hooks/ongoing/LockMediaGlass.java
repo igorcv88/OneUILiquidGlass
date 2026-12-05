@@ -226,6 +226,7 @@ final class LockMediaGlass {
             View k = card.get();
             GlassLayer l = layer.get();
             boolean on = shown && k != null && l != null && l.getVisibility() == View.VISIBLE
+                    && l.getWidth() > 0 && l.getHeight() > 0
                     && compact(k) && glass.syncNowBarMediaFade(l);
             boolean changed = fill.sync(on) | stroke.sync(on);
             boolean bridging = shown && !on && l != null && l.getVisibility() == View.INVISIBLE
