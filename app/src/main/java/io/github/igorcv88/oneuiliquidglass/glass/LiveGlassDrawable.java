@@ -275,15 +275,6 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
     /** Effective compositor-region fade, exposed read-only to the optional draw probe. */
     public float regionFadeForTrace() { return regionFade; }
     /** Whether the glass is what would be drawn now. */
-    private float nowBarScaleX = 1f, nowBarScaleY = 1f;
-
-    public void setNowBarPresentationScale(float sx, float sy) {
-        if (nowBarScaleX == sx && nowBarScaleY == sy) return;
-        nowBarScaleX = sx;
-        nowBarScaleY = sy;
-        invalidateSelf();
-    }
-
     public boolean showsGlass() { return glass && (blur != null || regionless); }
 
     public boolean showsGlassBehindMedia() {
@@ -370,7 +361,7 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
         }
         int tint = contrastVeil != 0 ? contrastVeil : currentTint();
         boolean newTagGeometry = "NOWBAR".equals(renderSurface)
-                && blur.setNowBarPresentation(b.width(), b.height(), nowBarScaleX, nowBarScaleY);
+                && blur.setNowBarProfileBounds(b.width(), b.height());
         if (newTagGeometry || tint != lastTint || spec.blurPx != lastPx || !java.util.Arrays.equals(clamped, lastRadii)) {
             try {
                 blur.update(spec.blurPx, tint, clamped);
