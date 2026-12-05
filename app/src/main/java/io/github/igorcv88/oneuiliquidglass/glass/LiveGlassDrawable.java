@@ -275,16 +275,6 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
     /** Effective compositor-region fade, exposed read-only to the optional draw probe. */
     public float regionFadeForTrace() { return regionFade; }
     /** Whether the glass is what would be drawn now. */
-    public void setNowBarScale(float sx, float sy) {
-        if (nowBarScaleX == sx && nowBarScaleY == sy) return;
-        nowBarScaleX = sx;
-        nowBarScaleY = sy;
-        invalidateSelf();
-    }
-
-    private float nowBarScaleX = 1f, nowBarScaleY = 1f;
-    private boolean nowBarMotionRim;
-
     public boolean showsGlass() { return glass && (blur != null || regionless); }
 
     public boolean showsGlassBehindMedia() {
@@ -402,15 +392,9 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
             optics.setP3EdgeCompatibility(p3EdgeCompatibility);
             applyContrastEdge();
         }
-        boolean motionRim = "NOWBAR".equals(renderSurface) && blur.tagSent == 1
-                && (nowBarScaleX != 1f || nowBarScaleY != 1f)
-                && !blur.acceptsNowBarProfile(b, nowBarScaleX, nowBarScaleY);
-        if (motionRim || !optics.drawOptics(canvas, b, clamped, alpha)) drawRim(canvas, b);
-        if (Probe.trace && motionRim != nowBarMotionRim) {
-            Probe.log("NOWBAR_OPTICAL_ROUTE", "motionRim=" + motionRim + " lens=" + traceId(this)
-                    + " region=" + traceId(blur.drawable) + " scale=" + nowBarScaleX + "," + nowBarScaleY);
-        }
-        nowBarMotionRim = motionRim;
+        // Keep the same optical shader even when a transformed compositor region can
+        // no longer carry the profile tag. The Java edge follows the card's display list.
+        if (!optics.drawOptics(canvas, b, clamped, alpha)) drawRim(canvas, b);
         drawToastSeparation(canvas, b);
         drawReport("OWN_REGION", canvas, b, "blurDrawReturned");
         } finally { Perf.end(Perf.LIVE_DRAW, token); }
