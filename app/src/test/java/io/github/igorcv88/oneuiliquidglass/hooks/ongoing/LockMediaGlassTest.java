@@ -152,7 +152,7 @@ public class LockMediaGlassTest {
         assertEquals("no new layer, no new offer", regions, env.regions.size());
     }
 
-    @Test public void collapseHidesOpaqueFillWithoutDrawingAnOversizedGlassBubble() {
+    @Test public void collapseBridgesWithTranslucentNativeShellUntilGlassFits() {
         build();
         lens.watch(card);
         show();
@@ -163,14 +163,16 @@ public class LockMediaGlassTest {
         GlassLayer layer = layerOf(capsule);
         assertEquals("no huge blur region at collapse start", View.INVISIBLE, layer.getVisibility());
         frame();
-        assertEquals("opaque native fill hidden during collapse", View.INVISIBLE, fill.getVisibility());
-        assertEquals(View.INVISIBLE, stroke.getVisibility());
+        assertEquals(View.VISIBLE, fill.getVisibility());
+        assertEquals(.35f, fill.getAlpha(), .001f);
+        assertEquals(View.VISIBLE, stroke.getVisibility());
         card.layout(0, 0, 848, 520); // transitional width, still much taller than capsule
         frame();
         assertEquals(View.INVISIBLE, layer.getVisibility());
         card.layout(0, 0, 848, 242); // approaches the previously measured 224px capsule
         frame();
         assertEquals("lens restored only near compact bounds", View.VISIBLE, layer.getVisibility());
+        assertEquals(1f, fill.getAlpha(), .001f);
         assertEquals(View.INVISIBLE, fill.getVisibility());
         assertEquals(View.INVISIBLE, stroke.getVisibility());
     }
