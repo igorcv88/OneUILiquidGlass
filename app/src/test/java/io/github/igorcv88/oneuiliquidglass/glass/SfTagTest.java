@@ -76,4 +76,27 @@ public final class SfTagTest {
         assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, 1f, 112f, .4f), 0f);
         assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, .95f, 81f, .4f), 0f);
     }
+    @Test public void nowBarMotionKeepsTheStaticFieldAtBothRailsAndCaps() {
+        final float k = .40f;
+        final float staticRadius = SemBlurBridge.sfTag(112f, k, 1);
+        for (float scale : new float[]{.95f, .99916905f, .99934685f, 1.0053182f}) {
+            float carrier = BackgroundBlurBridge.nowBarMotionRadius(848, 224, scale, 112f, k) * scale;
+            final float halfW = 424f * scale, halfH = 112f * scale;
+            for (boolean fp16Clip : new boolean[]{false, true}) {
+                float sent = fp16Clip ? Math.round((carrier + .5f) * 16f) / 16f - .5f : carrier;
+                float gpuHalfW = halfW + sent - carrier;
+                float gpuHalfH = halfH + sent - carrier;
+                float aspectKey = gpuHalfW / gpuHalfH * 1.7f;
+                float code = sent / gpuHalfH
+                        - (.978f + .004f * (aspectKey - (float) Math.floor(aspectKey)));
+                assertTrue(code >= -.0008f && code <= .0068f);
+                float fraction = Math.max(0f, Math.min(1f, code / .006f));
+                assertEquals(k, .1f + 1.1f * fraction, .06f);
+                float fieldRadius = gpuHalfH - (.70f - .15f * fraction);
+                assertEquals(staticRadius * scale, fieldRadius, .08f);
+                assertEquals((112f - staticRadius) * scale, gpuHalfH - fieldRadius, .05f);
+                assertEquals((424f - staticRadius) * scale, gpuHalfW - fieldRadius, .05f);
+            }
+        }
+    }
 }
