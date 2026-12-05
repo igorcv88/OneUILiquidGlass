@@ -212,13 +212,19 @@ public final class HeadsUpHooks {
             if (android.os.Build.VERSION.SDK_INT >= 34 && d != null) installHdrEdgeListener(d);
         } catch (RuntimeException | LinkageError e) { Probe.error("KG_WAKE_LISTENER_FAILED", e); }
     }
+    private boolean hdrEdgeDisplayActive;
+
     @android.annotation.TargetApi(34)
     private void installHdrEdgeListener(android.view.Display display) {
         try {
             if (!display.isHdrSdrRatioAvailable()) return;
             display.registerHdrSdrRatioChangedListener(main::post, changed -> {
                 float ratio = currentHdrRatio(changed);
-                if (Probe.trace) Probe.log("HDR_EDGE_DISPLAY", "ratio=" + ratio);
+                boolean active = ratio > 1.01f;
+                if (active != hdrEdgeDisplayActive) {
+                    hdrEdgeDisplayActive = active;
+                    if (Probe.trace) Probe.log("HDR_EDGE_DISPLAY", "ratio=" + ratio);
+                }
                 for (State state : stateSnapshot()) {
                     View host = state.background.get();
                     android.view.Display current = host == null ? null : host.getDisplay();
@@ -2868,10 +2874,7 @@ public final class HeadsUpHooks {
         void applyHdrEdge(float ratio) {
             boolean enabled = !pill && Integer.valueOf(Eligibility.BAR_SHADE).equals(barState)
                     && Float.isFinite(ratio) && ratio > 1.01f;
-            if (glass != null && glass.setHdrEdgeContrast(enabled)) {
-                invalidate();
-                if (Probe.trace) Probe.log("HDR_EDGE_ROUTE", "enabled=" + enabled + " ratio=" + ratio);
-            }
+            if (glass != null && glass.setHdrEdgeRatio(enabled ? ratio : 1f)) invalidate();
         }
         void applyP3Mode(int mode, String phase, boolean p3Enabled) {
             if (glass == null) return;
