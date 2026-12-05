@@ -105,9 +105,9 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
     private LiveRenderProbe renderProbe;
     private String renderSurface;
     private WeakReference<View> materialTraceHost = new WeakReference<>(null);
-    /** Read-only host association for the optional CARD paint/region timeline. */
+    /** Weak association for optional CARD and Now Bar submission diagnostics. */
     public void setMaterialTraceHost(View host) {
-        if ("CARD".equals(renderSurface)) materialTraceHost = new WeakReference<>(host);
+        if ("CARD".equals(renderSurface) || "NOWBAR".equals(renderSurface)) materialTraceHost = new WeakReference<>(host);
     }
     private void traceMaterial(String phase, Canvas canvas) {
         if ("CARD".equals(renderSurface))
@@ -237,7 +237,10 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
         drawnHidden = false;
         optics = null;
         lastPx = -1;
-        if (b != null) b.setRegionFade(regionFade);
+        if (b != null) {
+            if ("NOWBAR".equals(renderSurface)) b.drawable.setCallback(this);
+            b.setRegionFade(regionFade);
+        }
         traceMaterial(b == null ? "BLUR_RELEASED" : "BLUR_ASSIGNED", null);
         invalidateSelf();
     }
@@ -272,6 +275,16 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
     /** Effective compositor-region fade, exposed read-only to the optional draw probe. */
     public float regionFadeForTrace() { return regionFade; }
     /** Whether the glass is what would be drawn now. */
+    public void setNowBarScale(float sx, float sy) {
+        if (nowBarScaleX == sx && nowBarScaleY == sy) return;
+        nowBarScaleX = sx;
+        nowBarScaleY = sy;
+        invalidateSelf();
+    }
+
+    private float nowBarScaleX = 1f, nowBarScaleY = 1f;
+    private boolean nowBarMotionRim;
+
     public boolean showsGlass() { return glass && (blur != null || regionless); }
 
     public boolean showsGlassBehindMedia() {
@@ -389,7 +402,15 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
             optics.setP3EdgeCompatibility(p3EdgeCompatibility);
             applyContrastEdge();
         }
-        if (!optics.drawOptics(canvas, b, clamped, alpha)) drawRim(canvas, b);
+        boolean motionRim = "NOWBAR".equals(renderSurface) && blur.tagSent == 1
+                && (nowBarScaleX != 1f || nowBarScaleY != 1f)
+                && !blur.acceptsNowBarProfile(b, nowBarScaleX, nowBarScaleY);
+        if (motionRim || !optics.drawOptics(canvas, b, clamped, alpha)) drawRim(canvas, b);
+        if (Probe.trace && motionRim != nowBarMotionRim) {
+            Probe.log("NOWBAR_OPTICAL_ROUTE", "motionRim=" + motionRim + " lens=" + traceId(this)
+                    + " region=" + traceId(blur.drawable) + " scale=" + nowBarScaleX + "," + nowBarScaleY);
+        }
+        nowBarMotionRim = motionRim;
         drawToastSeparation(canvas, b);
         drawReport("OWN_REGION", canvas, b, "blurDrawReturned");
         } finally { Perf.end(Perf.LIVE_DRAW, token); }
@@ -423,6 +444,7 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
                         + " mode=" + mode + " bounds=" + b.width() + "x" + b.height()
                         + " fade=" + regionFade + " drawableAlpha=" + alpha
                         + ("OWN_REGION".equals(mode) ? " submittedRadius=" + clamped[0] : ""));
+                if ("OWN_REGION".equals(mode) && regionVisible) traceNowBarCommit(region);
             }
         }
         if (renderProbe == null || !renderProbe.changed(mode)) return;
@@ -435,6 +457,15 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
         } catch (RuntimeException | LinkageError ignored) {
             // Telemetry must never turn a working live surface into a SystemUI draw crash.
         }
+    }
+    private void traceNowBarCommit(int region) {
+        View host = materialTraceHost.get();
+        if (host == null || !host.isAttachedToWindow()) return;
+        android.view.ViewTreeObserver observer = host.getViewTreeObserver();
+        if (!observer.isAlive()) return;
+        String lensId = traceId(this);
+        observer.registerFrameCommitCallback(() -> Probe.log("NOWBAR_FRAME_COMMIT",
+                "lens=" + lensId + " region=" + Integer.toHexString(region)));
     }
     private static String traceId(Object value) {
         return value == null ? "null" : Integer.toHexString(System.identityHashCode(value));
