@@ -529,7 +529,7 @@ struct oulg_profile { float core; int taps; float ramp; float sat; float tone; f
 // The optics this library implements, announced to the module (debug.oulg.sf.optics). 10: profile 3.
 // 11: profile 3 refraction and the edge light on every profile. 12: the library knows Clear Glass
 // (below); it does not mean Clear Glass is compiled: see debug.oulg.sf.clear.
-#define OULG_OPTICS_VERSION "14"
+#define OULG_OPTICS_VERSION "15"
 static const struct oulg_profile OULG_PROFILES_DEFAULT[OULG_PROFILES] = {
     {OULG_CORE_DEFAULT, OULG_HU_TAPS_DEFAULT, OULG_HU_RAMP_DEFAULT, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 1.0f, 0.0f, 1.0f,
      OULG_HU_BLOOM_DEFAULT, 0.0f, 0.0f, OULG_HU_BODYLENS_DEFAULT, 1.0f, OULG_HU_EDGE_DEFAULT,
@@ -579,7 +579,7 @@ static void oulg_kg_fixed_rim(struct oulg_profile *kg, float enabled) {
     " : " f " > " lo2 " && " f " < " hi2 " ? 4.0 + " OULG_STRENGTH(f, base2) \
     " : " f " > " lo3 " && " f " < " hi3 " ? 6.0 + " OULG_STRENGTH(f, base3) " : 0.0)"
 
-// Now Bar motion tag. Keep the shape carrier and material radius separate: the
+// Now Bar capsule tag, independent of animation state. Keep the shape carrier and material radius separate: the
 // former must survive half-precision and device-space rounding, while the latter
 // places the normal and bevel at the same near-capsule outline as the static path.
 #ifdef OULG_NOWBAR_MOTION
