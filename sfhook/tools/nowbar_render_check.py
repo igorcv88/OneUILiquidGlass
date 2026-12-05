@@ -105,7 +105,7 @@ def texture():
         0x0DE1, 0, 0x1908, width, height, 0, 0x1908, 0x1401, ct.c_char_p(pixels))
 
 
-def render(p, family, half_w, half_h, radius, fp16=False):
+def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0):
     gl("UseProgram", None, u32)(p)
     gl("Clear", None, u32)(0x4000)
     if family == "fill":
@@ -113,7 +113,7 @@ def render(p, family, half_w, half_h, radius, fp16=False):
         attribute(p, "radii_selector", 1, 0, 0, 0)
         attribute(p, "skew", half_w, 0, 0, half_h)
         attribute(p, "translate", WIDTH / 2, HEIGHT / 2)
-        attribute(p, "radii_x", *([radius / half_w] * 4))
+        attribute(p, "radii_x", *([radius * stretch / half_w] * 4))
         attribute(p, "radii_y", *([radius / half_h] * 4))
         attribute(p, "color", 1, 1, 1, 1)
         attribute(p, "local_rect", 0, 0, 1, 1)
@@ -128,13 +128,19 @@ def render(p, family, half_w, half_h, radius, fp16=False):
         gl("DrawArrays", None, u32, i32, i32)(0x0005, 0, 4)
         gl("DisableVertexAttribArray", None, u32)(corner)
     else:
-        inner_w, inner_h = half_w - radius, half_h - radius
+        inner_w, inner_h = half_w - radius * stretch, half_h - radius
         uniform(p, "uinnerRect_S2", WIDTH / 2 - inner_w, HEIGHT / 2 - inner_h,
                 WIDTH / 2 + inner_w, HEIGHT / 2 + inner_h)
         rph = radius + .5
         if fp16:
             rph = struct.unpack("e", struct.pack("e", rph))[0]
-        uniform(p, "uradiusPlusHalf_S2", rph, rph)
+        if family == "ellipse":
+            # The real DZIF clip scales dxy before evaluating the implicit ellipse.
+            unit = 1.7
+            uniform(p, "uscale_S2", 1 / unit, unit)
+            uniform(p, "uinvRadiiXY_S2", (unit * radius * stretch) ** -2, (unit * radius) ** -2)
+        else:
+            uniform(p, "uradiusPlusHalf_S2", rph, rph)
         uniform(p, "u_skRTFlip", 0, 1)
         gl("DrawArrays", None, u32, i32, i32)(0x0004, 0, 3)
     pixels = (ct.c_ubyte * (WIDTH * HEIGHT * 4))()
@@ -153,6 +159,10 @@ void main() {
     gl_Position = vec4(p, 0.0, 1.0);
     vTransformedCoords_2_S0 = (p + 1.0) * 0.5;
 }"""
+ellipse_vertex = clip_vertex.replace("out highp vec2 vTransformedCoords_2_S0;",
+    "out highp vec2 vTransformedCoords_3_S0; out mediump vec4 vcolor_S0;").replace(
+    "vTransformedCoords_2_S0 = (p + 1.0) * 0.5;",
+    "vTransformedCoords_3_S0 = (p + 1.0) * 0.5; vcolor_S0 = vec4(1.0);")
 gl("Viewport", None, i32, i32, i32, i32)(0, 0, WIDTH, HEIGHT)
 texture()
 quad = (f32 * 16)(-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0)
@@ -167,15 +177,26 @@ cases = [(1.0, 1.0), (.95, .95), (.99916905, .99916905), (.99934685, .99934685),
 # with the previous presentation scale. No Java layout or radius refresh is simulated.
 samples = [(-.8, 0), (.8, 0), (0, 0), (-.4, .5), (.4, -.5),
            (-.35, .93), (.35, -.93), (.97, 0), (-.97, 0)]
-for family, vertex, frag_name in (("fill", fill_vertex, "mod_002.frag"),
-                                  ("clip", clip_vertex, "mod_004.frag")):
-    fragment = (root / frag_name).read_text()
+families = [("fill", fill_vertex, root, "mod_002.frag"),
+            ("clip", clip_vertex, root, "mod_004.frag")]
+if len(sys.argv) > 2:
+    families.append(("ellipse", ellipse_vertex, Path(sys.argv[2]), "mod_044.frag"))
+for family, vertex, directory, frag_name in families:
+    fragment = (directory / frag_name).read_text()
+    if family == "ellipse":
+        # Match the real dump's GLES 3.2 fragment, rather than emulating its coverage.
+        vertex = vertex.replace("#version 300 es", "#version 320 es")
     if family == "fill":
         ref_vertex = vertex.replace("voulg_vp = vertexpos;",
                                     "voulg_tag = vec4(2.4, oulg_hs.y - .6590909, oulg_hs);\n"
                                     "voulg_vp = vertexpos;")
         assert ref_vertex != vertex
         ref_fragment = fragment
+    elif family == "ellipse":
+        ref_vertex = vertex
+        ref_fragment = re.sub(r"if \(oulg_xstretch > 0.8 .*?\) \{", "if (true) {", fragment)
+        ref_fragment = re.sub(r"highp float oulg_nb = .*?;", "highp float oulg_nb = 0.001636364;", ref_fragment)
+        assert ref_fragment != fragment
     else:
         ref_vertex = vertex
         ref_fragment = fragment.replace("if (oulg_nb_ok) oulg_kp = ", "oulg_kp = 2.4;\nif (false) oulg_kp = ")
@@ -185,21 +206,32 @@ for family, vertex, frag_name in (("fill", fill_vertex, "mod_002.frag"),
         assert ref_fragment != fragment
     normal, reference = program(vertex, fragment), program(ref_vertex, ref_fragment)
     original = program((root / "orig_001.vert").read_text() if family == "fill" else vertex,
-                       (root / frag_name.replace("mod_", "orig_")).read_text())
-    for scale, old_scale in cases + [(1.0, .99916905), (.99916905, 1.0)]:
+                       (directory / frag_name.replace("mod_", "orig_")).read_text())
+    transforms = [(scale, old_scale, 1.) for scale, old_scale in
+                  cases + [(1.0, .99916905), (.99916905, 1.0)]]
+    if family != "clip":
+        transforms += [(.94, .94, 1.06), (.98, .98, .91), (.999, 1., 1.015)]
+    for scale, old_scale, stretch in transforms:
         for snap in (False, True):
-            w, h = 424 * scale, 112 * scale
+            w, h = 424 * scale * stretch, 112 * scale
             if snap:
                 w, h = round(2 * w) / 2, round(2 * h) / 2
             r = carrier * old_scale
-            data = render(normal, family, w, h, r, True)
-            expected = render(reference, family, w, h, r, True)
-            baseline = render(original, family, w, h, r, True)
+            data = render(normal, family, w, h, r, True, stretch)
+            expected = render(reference, family, w, h, r, True, stretch)
+            baseline = render(original, family, w, h, r, True, stretch)
             positions = [(int(HEIGHT / 2 + y * h) * WIDTH + int(WIDTH / 2 + x * w)) * 4
                          for x, y in samples]
             assert all(expected[p + 3] > 240 for p in positions), (family, scale, snap, "coverage")
             error = max(abs(data[p + c] - expected[p + c]) for p in positions for c in range(3))
             original_diff = max(abs(baseline[p + c] - expected[p + c]) for p in positions for c in range(3))
             assert original_diff >= 8, (family, scale, snap, "optical effect is absent from reference")
-            assert error <= 10, (family, scale, old_scale, snap, error)
+            # Independent device-pixel rounding after a deliberately anisotropic
+            # transform perturbs the recovered strength. Keep this bound well below
+            # the 80+ level delta observed when the optical body is actually bypassed.
+            limit = 24 if snap and stretch != 1. else 10
+            assert error <= limit, (family, scale, old_scale, snap, error)
+    if family == "ellipse":
+        for w, h, r in [(89., 89., 85.), (424., 112., 112.), (424., 112., 100.)]:
+            assert render(normal, family, w, h, r)[:] == render(original, family, w, h, r)[:]
     print(f"Now Bar {family}: actual GLES body, rails and caps match the profile-1 reference")
