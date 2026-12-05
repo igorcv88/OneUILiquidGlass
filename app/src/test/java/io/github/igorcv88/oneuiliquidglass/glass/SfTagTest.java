@@ -64,4 +64,16 @@ public final class SfTagTest {
     @Test public void smallRadiiStayUntagged() {
         assertEquals(30f, SemBlurBridge.sfTag(30f, 0.45f), 0f);
     }
+    @org.junit.Test public void nowBarMotionSignalSurvivesRecordedUniformScales() {
+        float aspect = 848f / 224f;
+        float key = aspect * 1.7f;
+        float base = .978f + .004f * (key - (float) Math.floor(key));
+        for (float scale : new float[]{.874f, .95f, .9972782f, 1.0115451f}) {
+            float radius = BackgroundBlurBridge.nowBarMotionRadius(848, 224, scale, 112f, .4f);
+            float normalized = radius * scale / (112f * scale);
+            assertEquals(.4f, .1f + 1.1f * (normalized - base) / .006f, .0001f);
+        }
+        assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, 1f, 112f, .4f), 0f);
+        assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, .95f, 81f, .4f), 0f);
+    }
 }
