@@ -243,6 +243,23 @@ public class LockMediaGlassTest {
         assertEquals(View.VISIBLE, layer.getVisibility());
     }
 
+    @Test public void mediaSyncPublishesFadeBeforeHidingTheNativeShell() {
+        build();
+        lens.watch(card);
+        show();
+        GlassLayer layer = layerOf(capsule);
+        FakeBlurDrawable region = (FakeBlurDrawable) glass.glassOf(layer).blur().drawable;
+        card.setAlpha(0f);
+        lens.cardForTest(card).sync();
+        assertEquals(0, region.alpha);
+        assertEquals(View.VISIBLE, fill.getVisibility());
+
+        card.setAlpha(.6f);
+        lens.cardForTest(card).sync();
+        assertEquals(153, region.alpha);
+        assertEquals(View.INVISIBLE, fill.getVisibility());
+    }
+
     @Test public void parkedLensRefreshesNativeRadiusOnCompactReturn() throws Exception {
         build();
         lens.watch(card);
