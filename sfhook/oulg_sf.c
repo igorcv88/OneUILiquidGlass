@@ -22,6 +22,7 @@
 #include <sys/system_properties.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
+#define OULG_NOWBAR_MOTION 1
 #include "refract.h"
 #include "relocs.h"
 #include "health.h"
