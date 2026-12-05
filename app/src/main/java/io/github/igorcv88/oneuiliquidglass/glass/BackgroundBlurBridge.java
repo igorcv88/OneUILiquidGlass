@@ -109,6 +109,7 @@ public final class BackgroundBlurBridge implements Backdrop {
     }
     private boolean nowBar, nowBarMotionEncoded;
     private float nowBarScale = 1f;
+    private boolean nowBarFractional;
     private int nowBarWidth, nowBarHeight;
 
     public void useNowBarMotionTag() { nowBar = true; }
@@ -118,16 +119,19 @@ public final class BackgroundBlurBridge implements Backdrop {
         if (!nowBar) return false;
         float screenHalf = height * sy * .5f;
         float scale = sx != 1f && screenHalf >= 42f && screenHalf <= 170f
-                && Math.abs(sx - sy) < .0002f
-                && (fractional(width * sx) || fractional(height * sy)) ? sx : 1f;
-        if ((scale == 1f) == (nowBarScale == 1f) && width == nowBarWidth && height == nowBarHeight) {
-            nowBarScale = scale;
-            return false;
-        }
+                && Math.abs(sx - sy) < .0002f ? sx : 1f;
+        boolean fractional = scale != 1f
+                && (fractional(width * sx) || fractional(height * sy));
+        // The relative marker is constant throughout fractional motion. Whole-pixel
+        // motion keeps the legacy marker, but computes it in device pixels.
+        boolean changed = width != nowBarWidth || height != nowBarHeight
+                || fractional != nowBarFractional
+                || (!fractional && scale != nowBarScale);
         nowBarWidth = width;
         nowBarHeight = height;
         nowBarScale = scale;
-        return true;
+        nowBarFractional = fractional;
+        return changed;
     }
 
     private static boolean fractional(float px) {
@@ -169,8 +173,11 @@ public final class BackgroundBlurBridge implements Backdrop {
             boolean motionEncoded = false;
             if (nowBar && profile == 1 && t.sfOptics >= 13
                     && radii[0] == radii[2] && radii[0] == radii[4] && radii[0] == radii[6]) {
-                float encoded = nowBarMotionRadius(nowBarWidth, nowBarHeight, nowBarScale,
-                        radii[0], SemBlurBridge.strength(1));
+                float encoded = nowBarFractional
+                        ? nowBarMotionRadius(nowBarWidth, nowBarHeight, nowBarScale, radii[0],
+                                SemBlurBridge.strength(1))
+                        : nowBarScale == 1f ? 0f
+                        : SemBlurBridge.cornerTag(radii[0] * nowBarScale, 1) / nowBarScale;
                 if (encoded > 0f) {
                     tl = tr = bl = br = encoded;
                     motionEncoded = true;
@@ -180,6 +187,7 @@ public final class BackgroundBlurBridge implements Backdrop {
                 nowBarMotionEncoded = motionEncoded;
                 if (Probe.trace) Probe.log("NOWBAR_PROFILE_ENCODING", "motion=" + motionEncoded
                         + " region=" + Integer.toHexString(System.identityHashCode(drawable))
+                        + " mode=" + (nowBarFractional ? "relative" : "devicePixels")
                         + " scale=" + nowBarScale + " radius=" + tl);
             }
             // A whole-pixel radius cannot fall in a tag band by accident.
