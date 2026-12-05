@@ -392,11 +392,25 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
         drawReport("OWN_REGION", canvas, b, "blurDrawReturned");
         } finally { Perf.end(Perf.LIVE_DRAW, token); }
     }
+    private String lastNowBarSubmission;
+    private boolean lastNowBarRegionVisible;
+
     private void drawReport(String mode, Canvas canvas, Rect b, String reason) {
         // Unlike LIVE_RENDER_DRAW's change-only mode, this samples successive draw submissions
         // during a bounded stackprobe window; never changes a drawable or the rendering path.
         if ("CARD".equals(renderSurface) && LiveMaterialTrace.isArmed())
             traceMaterial("DRAW_" + mode, canvas);
+        if ("NOWBAR".equals(renderSurface) && Probe.trace) {
+            boolean regionVisible = blur != null && regionAlpha(regionFade) > 0;
+            if (!mode.equals(lastNowBarSubmission) || regionVisible != lastNowBarRegionVisible) {
+                lastNowBarSubmission = mode;
+                lastNowBarRegionVisible = regionVisible;
+                Probe.log("NOWBAR_DRAW_SUBMISSION", "lens=" + traceId(this)
+                        + " region=" + traceId(blur == null ? null : blur.drawable)
+                        + " mode=" + mode + " bounds=" + b.width() + "x" + b.height()
+                        + " fade=" + regionFade + " drawableAlpha=" + alpha);
+            }
+        }
         if (renderProbe == null || !renderProbe.changed(mode)) return;
         try {
             Probe.log("LIVE_RENDER_DRAW", "surface=" + renderSurface + " mode=" + mode + " reason=" + reason
@@ -408,6 +422,10 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
             // Telemetry must never turn a working live surface into a SystemUI draw crash.
         }
     }
+    private static String traceId(Object value) {
+        return value == null ? "null" : Integer.toHexString(System.identityHashCode(value));
+    }
+
     /**
      * The native drawable at the glass alpha over the native blur layer. Its alpha is changed only
      * for this draw with its callback detached, so the change cannot invalidate (no redraw loop).
