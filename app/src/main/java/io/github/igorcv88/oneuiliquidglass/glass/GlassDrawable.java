@@ -279,7 +279,7 @@ public final class GlassDrawable extends Drawable {
                         + " nativeAlpha=" + alpha);
             }
             drawPressed(canvas);
-            if (shader != null && !compositorLit) {
+            if (!drawHdrEdge(canvas, bounds) && shader != null && !compositorLit) {
                 edgeUniforms(shader, bounds);
                 canvas.drawRect(rect, paint);
                 if (!reportedEdgeDraw && Probe.trace) {
@@ -293,7 +293,6 @@ public final class GlassDrawable extends Drawable {
                             + " source=" + backdrop.name() + " hardware=" + canvas.isHardwareAccelerated());
                 }
             }
-            drawHdrSeparation(canvas, bounds);
         } catch (RuntimeException e) {
             failed = true; backdrop.release(); Probe.error("GLASS_DRAW_FAILED", e);
         } finally { canvas.restoreToCount(save); }
@@ -301,46 +300,43 @@ public final class GlassDrawable extends Drawable {
             nativeDrawable.setBounds(getBounds()); nativeDrawable.draw(canvas);
         }
     }
-    private boolean hdrEdgeContrast;
-    private final Paint hdrEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path hdrEdgePath = new Path();
-    private final Rect hdrEdgeBounds = new Rect();
-    private final RectF hdrEdgeRect = new RectF();
-    private final float[] hdrEdgeRadii = new float[8], hdrEdgeInsetRadii = new float[8];
-    private boolean hdrEdgeReported;
+    private float hdrLightGain;
+    private RuntimeShader hdrShader;
+    private boolean hdrShaderFailed, hdrEdgeReported;
 
-    public boolean setHdrEdgeContrast(boolean enabled) {
-        if (hdrEdgeContrast == enabled) return false;
-        hdrEdgeContrast = enabled;
-        hdrEdgeReported = false;
+    public boolean setHdrEdgeRatio(float ratio) {
+        float gain = backdrop instanceof BackgroundBlurBridge ? LiquidGlassShader.hdrEdgeGain(ratio) : 0f;
+        if (hdrLightGain == gain) return false;
+        if (hdrLightGain == 0f || gain == 0f) {
+            hdrEdgeReported = false;
+            reportedEdgeDraw = false;
+        }
+        hdrLightGain = gain;
         invalidateSelf();
         return true;
     }
 
-    /** A dark inner contour remains distinguishable when the additive highlight clips. */
-    private void drawHdrSeparation(Canvas canvas, Rect bounds) {
-        if (!hdrEdgeContrast || !(backdrop instanceof BackgroundBlurBridge) || !edgeEnabled) return;
-        float width = Math.max(1f, density);
-        float inset = 1.5f * width;
-        if (bounds.width() <= 2f * inset || bounds.height() <= 2f * inset) return;
-        if (!bounds.equals(hdrEdgeBounds) || !java.util.Arrays.equals(radii, hdrEdgeRadii)) {
-            hdrEdgeBounds.set(bounds);
-            System.arraycopy(radii, 0, hdrEdgeRadii, 0, 8);
-            for (int i = 0; i < 8; i++) hdrEdgeInsetRadii[i] = Math.max(0f, radii[i] - inset);
-            hdrEdgeRect.set(bounds);
-            hdrEdgeRect.inset(inset, inset);
-            hdrEdgePath.reset();
-            hdrEdgePath.addRoundRect(hdrEdgeRect, hdrEdgeInsetRadii, Path.Direction.CW);
-        }
-        hdrEdgePaint.setStyle(Paint.Style.STROKE);
-        hdrEdgePaint.setStrokeWidth(width);
-        hdrEdgePaint.setColor(android.graphics.Color.BLACK);
-        hdrEdgePaint.setAlpha(Math.round(.28f * alpha));
-        canvas.drawPath(hdrEdgePath, hdrEdgePaint);
-        if (Probe.trace && !hdrEdgeReported) {
-            hdrEdgeReported = true;
-            Probe.log("HDR_EDGE_DRAWN", "source=" + backdrop.name() + " blend=SRC_OVER alpha="
-                    + hdrEdgePaint.getAlpha() + " hardware=" + canvas.isHardwareAccelerated());
+    private boolean drawHdrEdge(Canvas canvas, Rect bounds) {
+        if (hdrLightGain == 0f || !edgeEnabled || hdrShaderFailed) return false;
+        try {
+            if (hdrShader == null) hdrShader = new RuntimeShader(LiquidGlassShader.HDR_EDGE_SOURCE);
+            edgeUniforms(hdrShader, bounds);
+            hdrShader.setFloatUniform("hdrLightGain", hdrLightGain);
+            paint.setShader(hdrShader);
+            paint.setBlendMode(android.graphics.BlendMode.SRC_OVER);
+            canvas.drawRect(rect, paint);
+            if (Probe.trace && !hdrEdgeReported) {
+                hdrEdgeReported = true;
+                Probe.log("HDR_EDGE_DRAWN", "source=" + backdrop.name() + " path=linearLighting gain="
+                        + hdrLightGain + " hardware=" + canvas.isHardwareAccelerated());
+            }
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            hdrShaderFailed = true;
+            Probe.error("HDR_EDGE_SHADER_FAILED", e);
+            return false;
+        } finally {
+            paint.setShader(shader);
         }
     }
 
