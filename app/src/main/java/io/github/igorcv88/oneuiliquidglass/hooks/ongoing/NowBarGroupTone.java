@@ -106,7 +106,8 @@ final class NowBarGroupTone {
         final Map<Projection, Boolean> decisions = new LinkedHashMap<>();
         final Map<Projection, Integer> requested = new HashMap<>();
         KeyguardManager keyguard;
-        int generation;
+        Context wallpaperContext;
+        volatile int generation;
         boolean registered;
         boolean asleep;
 
@@ -116,6 +117,7 @@ final class NowBarGroupTone {
             Context application = context.getApplicationContext();
             if (application != null) context = application;
             keyguard = context.getSystemService(KeyguardManager.class);
+            wallpaperContext = context;
             IntentFilter filter = new IntentFilter(Intent.ACTION_WALLPAPER_CHANGED);
             filter.addAction(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_SCREEN_OFF);
@@ -158,6 +160,24 @@ final class NowBarGroupTone {
             return !asleep && p != null && visible.containsValue(p) && keyguard != null && keyguard.isKeyguardLocked();
         }
 
+        private double settledLuma(Projection p, int epoch) {
+            Object before = wallpaperIdentity(wallpaperContext);
+            double first = backdropLuma(p);
+            if (generation != epoch || !blackInkForLuma(first, false)) return first;
+            // Before committing black, confirm that the new wallpaper has settled across
+            // two submissions. A failed confirmation retains the white default.
+            try {
+                Thread.sleep(250L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Double.NaN;
+            }
+            if (generation != epoch) return Double.NaN;
+            double second = backdropLuma(p);
+            return java.util.Objects.equals(before, wallpaperIdentity(wallpaperContext))
+                    ? Math.min(first, second) : Double.NaN;
+        }
+
         void request(Projection p) {
             if (!active(p) || requested.containsKey(p)) return;
             if (requested.size() >= 8) {
@@ -171,7 +191,8 @@ final class NowBarGroupTone {
                 if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
                 if (!active(p)) { requested.remove(p); return; }
                 worker.execute(() -> {
-                    double lower = backdropLuma(p);
+                    if (generation != epoch) return;
+                    double lower = settledLuma(p, epoch);
                     main.post(() -> {
                         if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
                         if (!active(p)) { requested.remove(p); return; }
@@ -187,6 +208,26 @@ final class NowBarGroupTone {
                     });
                 });
             }, 650L);
+        }
+    }
+
+    private record WallpaperIdentity(int lock, int system, String scene) {}
+
+    private static WallpaperIdentity wallpaperIdentity(Context context) {
+        try {
+            WallpaperManager wm = WallpaperManager.getInstance(context);
+            String scene = null;
+            try {
+                Object reply = WallpaperManager.class.getMethod("semGetWallpaperSceneId", int.class, int.class)
+                        .invoke(wm, WallpaperManager.FLAG_LOCK | 4, android.os.Process.myUserHandle().hashCode());
+                if (reply instanceof String) scene = (String) reply;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // Wake and wallpaper callbacks fence providers without Samsung's scene API.
+            }
+            return new WallpaperIdentity(wm.getWallpaperId(WallpaperManager.FLAG_LOCK),
+                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM), scene);
+        } catch (RuntimeException | LinkageError e) {
+            return null;
         }
     }
 
