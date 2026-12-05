@@ -281,11 +281,13 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
     public boolean setRegionFade(float f) {
         f = Math.max(0f, Math.min(1f, f));
         if (Math.abs(f - regionFade) < 0.004f) return false;
+        boolean revealingNowBar = "NOWBAR".equals(renderSurface)
+                && regionAlpha(regionFade) == 0 && regionAlpha(f) > 0;
         regionFade = f;
         boolean changed = blur != null && blur.setRegionFade(f);
         traceMaterial("REGION_FADE", null);
         // Re-record once when a region last drawn invisible becomes visible; never on other fades.
-        if (changed && drawnHidden && regionAlpha(f) > 0) {
+        if (changed && (drawnHidden || revealingNowBar) && regionAlpha(f) > 0) {
             drawnHidden = false;
             traceMaterial("REGION_REVEAL_REDRAW", null);
             invalidateSelf();
