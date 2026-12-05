@@ -192,6 +192,7 @@ final class LockMediaGlass {
             int want = parked ? View.INVISIBLE : View.VISIBLE;
             if (l.getVisibility() == want) return;
             l.setVisibility(want);
+            glass.syncNowBarMediaFade(l);
             Probe.log("LOCK_MEDIA_GLASS", "state=" + (parked ? "parked" : "unparked") + " card=" + id(card.get()));
         }
 
@@ -219,7 +220,7 @@ final class LockMediaGlass {
             View k = card.get();
             GlassLayer l = layer.get();
             boolean on = shown && k != null && l != null && l.getVisibility() == View.VISIBLE
-                    && compact(k) && LiveGlass.accumulatedAlpha(l) > 0f;
+                    && compact(k) && glass.syncNowBarMediaFade(l);
             boolean changed = fill.sync(on) | stroke.sync(on);
             boolean bridging = shown && !on && l != null && l.getVisibility() == View.INVISIBLE
                     && collapsing(k);
