@@ -37,9 +37,8 @@ import java.util.WeakHashMap;
  * is 0, so its blur region is not drawn) and fill and stroke get their visibility back. Collapse
  * follows Samsung's setExpandedCardState(false) at once. A full-size blur region during this
  * animation left a trailing oversized bubble on DZIF, so the layer remains parked until the
- * card approaches its last measured compact height. During collapse the native fill and stroke
- * are hidden if glass is available, avoiding an opaque intermediate frame without making a
- * full-height blur region. A card that is not attached is never synced. The layer is removed only
+ * card approaches its last measured compact height. During collapse the native shell stays visible with a translucent fill until the compact
+ * lens can take over. A card that is not attached is never synced. The layer is removed only
  * for gate off, detach, a missing container or an error. Per frame: geometry and reference
  * checks on cached views; the views are resolved by id once per attach.</p>
  */
@@ -90,6 +89,7 @@ final class LockMediaGlass {
         ViewTreeObserver observer;
         String lastNative;
         boolean lastShown;
+        final TransitionFill transition = new TransitionFill();
         /** Measured in the compact state, never guessed from the expanded CardView. */
         int compactHeight;
 
@@ -132,15 +132,10 @@ final class LockMediaGlass {
             if (!(c instanceof ViewGroup) || !NativeShape.cardLike(c)) { release("noContainer"); return; }
             GlassLayer l = layer(this, (ViewGroup) c);
             boolean compact = compact(k);
-            boolean collapsing = collapsing(k) && !compact;
             park(l, !compact);
             if (!glass.tracked(l)) offer(k, c, l);
-            // During collapse hide Samsung's opaque shell while the (still parked) lens awaits
-            // compact bounds. On expanded/unknown tall cards leave the shell native.
-            if (collapsing) {
-                LiveGlassDrawable g = glass.glassOf(l);
-                decorations(g != null && g.showsGlass());
-            } else if (!compact) decorations(false);
+            LiveGlassDrawable material = glass.glassOf(l);
+            decorations(material != null && material.showsGlass());
         }
 
         /** The expensive region is drawn only when its geometry is capsule-sized. */
@@ -173,11 +168,16 @@ final class LockMediaGlass {
         /** Fill and stroke hidden exactly while the lens is drawn. */
         void decorations(boolean shown) {
             View k = card.get();
-            boolean on = shown && k != null && (compact(k) || collapsing(k));
+            GlassLayer l = layer.get();
+            boolean on = shown && k != null && l != null && l.getVisibility() == View.VISIBLE
+                    && compact(k) && LiveGlass.accumulatedAlpha(l) > 0f;
             boolean changed = fill.sync(on) | stroke.sync(on);
+            boolean bridging = shown && !on && l != null && l.getVisibility() == View.INVISIBLE
+                    && collapsing(k);
+            changed |= transition.sync(bridging ? fill.target.get() : null);
             if (changed || on != lastShown) {
                 lastShown = on;
-                Probe.log("LOCK_MEDIA_GLASS", "state=" + (on ? "lens" : "native") + " fillHidden=" + fill.hidden
+                Probe.log("LOCK_MEDIA_GLASS", "state=" + (on ? "lens" : bridging ? "transition" : "native") + " fillHidden=" + fill.hidden
                         + " strokeHidden=" + stroke.hidden + " card=" + id(k));
             }
         }
@@ -190,6 +190,7 @@ final class LockMediaGlass {
                 if (l.getParent() instanceof ViewGroup) ((ViewGroup) l.getParent()).removeView(l);
                 layer = new WeakReference<>(null);
             }
+            transition.sync(null);
             fill.sync(false);
             stroke.sync(false);
             lastShown = false;
@@ -211,6 +212,28 @@ final class LockMediaGlass {
             // expanded animation, or the next collapse would redraw its oversized blur region.
             if (close && w > 0 && h > 0 && (compactHeight == 0 || h < compactHeight)) compactHeight = h;
             return close;
+        }
+    }
+
+    /** Keep the native stroke and a translucent fill while the oversized blur region is parked. */
+    static final class TransitionFill {
+        private static final float FILL_SCALE = .35f;
+        private WeakReference<View> target = new WeakReference<>(null);
+        private float nativeAlpha;
+        private float appliedAlpha;
+
+        boolean sync(View next) {
+            View old = target.get();
+            boolean changed = old != next;
+            if (changed) {
+                if (old != null && old.getAlpha() == appliedAlpha) old.setAlpha(nativeAlpha);
+                target = new WeakReference<>(next);
+            }
+            if (next == null || (!changed && next.getAlpha() == appliedAlpha)) return changed;
+            nativeAlpha = next.getAlpha();
+            appliedAlpha = nativeAlpha * FILL_SCALE;
+            next.setAlpha(appliedAlpha);
+            return true;
         }
     }
 
