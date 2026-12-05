@@ -288,7 +288,7 @@ public final class LiveGlass {
         glass.setRenderProbe(s.surface.name());
         // Bind only a weak host identity for the optional bounded stackprobe draw timeline.
         // No additional hook, draw operation or visual state is installed.
-        if (s.surface == LiveSurface.CARD) glass.setMaterialTraceHost(v);
+        if (s.surface == LiveSurface.CARD || s.surface == LiveSurface.NOWBAR) glass.setMaterialTraceHost(v);
         if (sem != null) nativeBlur.clear(v);
         writing = true;
         try {
@@ -689,7 +689,15 @@ public final class LiveGlass {
     }
     private void publishShown(State s, View host, LiveGlassDrawable material) {
         boolean nowBar = s.surface == LiveSurface.NOWBAR;
-        if (nowBar) fade(s);
+        if (nowBar) {
+            float sx = 1f, sy = 1f;
+            for (Object parent = host; parent instanceof View view; parent = view.getParent()) {
+                sx *= Math.abs(view.getScaleX());
+                sy *= Math.abs(view.getScaleY());
+            }
+            material.setNowBarScale(sx, sy);
+            fade(s);
+        }
         shown(s, host, material.showsGlass());
         if (s.onSync != null) s.onSync.accept(host, material.showsGlass());
         if (!nowBar) fade(s);
