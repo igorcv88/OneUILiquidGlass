@@ -69,18 +69,18 @@ public final class SfTagTest {
         float key = aspect * 1.7f;
         float base = .978f + .004f * (key - (float) Math.floor(key));
         for (float scale : new float[]{.874f, .95f, .9972782f, 1.0115451f}) {
-            float radius = BackgroundBlurBridge.nowBarMotionRadius(848, 224, scale, 112f, .4f);
+            float radius = BackgroundBlurBridge.nowBarProfileRadius(848, 224, 112f, .4f);
             float normalized = radius * scale / (112f * scale);
             assertEquals(.4f, .1f + 1.1f * (normalized - base) / .006f, .0001f);
         }
-        assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, 1f, 112f, .4f), 0f);
-        assertEquals(0f, BackgroundBlurBridge.nowBarMotionRadius(848, 224, .95f, 81f, .4f), 0f);
+        assertTrue(BackgroundBlurBridge.nowBarProfileRadius(848, 224, 112f, .4f) > 0f);
+        assertEquals(0f, BackgroundBlurBridge.nowBarProfileRadius(848, 224, 81f, .4f), 0f);
     }
     @Test public void nowBarMotionKeepsTheStaticFieldAtBothRailsAndCaps() {
         final float k = .40f;
         final float staticRadius = SemBlurBridge.sfTag(112f, k, 1);
         for (float scale : new float[]{.95f, .99916905f, .99934685f, 1.0053182f}) {
-            float carrier = BackgroundBlurBridge.nowBarMotionRadius(848, 224, scale, 112f, k) * scale;
+            float carrier = BackgroundBlurBridge.nowBarProfileRadius(848, 224, 112f, k) * scale;
             final float halfW = 424f * scale, halfH = 112f * scale;
             for (boolean fp16Clip : new boolean[]{false, true}) {
                 float sent = fp16Clip ? Math.round((carrier + .5f) * 16f) / 16f - .5f : carrier;
