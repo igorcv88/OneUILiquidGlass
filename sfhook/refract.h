@@ -529,7 +529,7 @@ struct oulg_profile { float core; int taps; float ramp; float sat; float tone; f
 // The optics this library implements, announced to the module (debug.oulg.sf.optics). 10: profile 3.
 // 11: profile 3 refraction and the edge light on every profile. 12: the library knows Clear Glass
 // (below); it does not mean Clear Glass is compiled: see debug.oulg.sf.clear.
-#define OULG_OPTICS_VERSION "12"
+#define OULG_OPTICS_VERSION "13"
 static const struct oulg_profile OULG_PROFILES_DEFAULT[OULG_PROFILES] = {
     {OULG_CORE_DEFAULT, OULG_HU_TAPS_DEFAULT, OULG_HU_RAMP_DEFAULT, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 1.0f, 0.0f, 1.0f,
      OULG_HU_BLOOM_DEFAULT, 0.0f, 0.0f, OULG_HU_BODYLENS_DEFAULT, 1.0f, OULG_HU_EDGE_DEFAULT,
@@ -578,6 +578,17 @@ static void oulg_kg_fixed_rim(struct oulg_profile *kg, float enabled) {
     " : " f " > " lo1 " && " f " < " hi1 " ? 2.0 + " OULG_STRENGTH(f, base1) \
     " : " f " > " lo2 " && " f " < " hi2 " ? 4.0 + " OULG_STRENGTH(f, base2) \
     " : " f " > " lo3 " && " f " < " hi3 " ? 6.0 + " OULG_STRENGTH(f, base3) " : 0.0)"
+
+// Now Bar motion tag: an aspect-keyed radius / half-height ratio on almost circular
+// landscape capsules. A uniform transform cancels in both ratios. Keep the legacy guard
+// and decoder first for whole-pixel geometry and all existing profiles.
+#ifdef OULG_NOWBAR_MOTION
+#define OULG_NOWBAR_RATIO(w, h, r) "(" r " / max(" h ", 1.0) - (0.978 + 0.004 * fract((" w " / max(" h ", 1.0)) * 1.7)))"
+#define OULG_NOWBAR_MATCH(w, h, r, code) \
+    "(" h " >= 42.0 && " h " <= 170.0 && " w " > 2.7 * " h " && " w " < 5.0 * " h \
+    " && " r " > 40.0 && " code " >= -0.0008 && " code " <= 0.0068)"
+#define OULG_NOWBAR_K(code) "(2.1 + 1.1 * clamp(" code " / 0.006, 0.0, 1.0))"
+#endif
 
 static int oulg_count(const char *src, const char *needle) {
     int n = 0;
@@ -639,6 +650,11 @@ static char *oulg_rewrite_vertex(const char *src, int full) {
             "highp vec2 oulg_d = abs(fract(oulg_hs * 2.0 + 0.5) - 0.5);\n"
             "bool oulg_ok = oulg_rpx > 40.0 && oulg_d.x < 0.02 && oulg_d.y < 0.02;\n"
             "voulg_tag = vec4(oulg_ok ? " OULG_DECODE("oulg_f", "0.54", "0.71", "0.55", "0.29", "0.46", "0.30", "0.04", "0.21", "0.05", "0.79", "0.96", "0.80") " : 0.0, oulg_rpx, oulg_hs);\n"
+#ifdef OULG_NOWBAR_MOTION
+            "highp float oulg_nb = " OULG_NOWBAR_RATIO("oulg_hs.x", "oulg_hs.y", "oulg_rpx") ";\n"
+            "if (!oulg_ok && " OULG_NOWBAR_MATCH("oulg_hs.x", "oulg_hs.y", "oulg_rpx", "oulg_nb") ") "
+            "voulg_tag.x = " OULG_NOWBAR_K("oulg_nb") ";\n"
+#endif
             "voulg_vp = vertexpos;\n"
             "}\n");
     } else {
@@ -1414,7 +1430,7 @@ static char *oulg_rewrite_clip_cl(const char *src, int debug, const struct oulg_
     struct oulg_clear cl = clear ? *clear : OULG_CLEAR_DEFAULT;
     oulg_fix_clear(&cl);
     int flip = strstr(src, "u_skRTFlip") != NULL;
-    char block[2048];
+    char block[3072];
     int n = snprintf(block, sizeof block,
         "highp vec2 oulg_tc = %s;\n"
         "highp vec2 oulg_dx = dFdx(%s);\n"
@@ -1430,7 +1446,17 @@ static char *oulg_rewrite_clip_cl(const char *src, int debug, const struct oulg_
         "highp vec2 oulg_full = (%s.zw - %s.xy) + vec2(2.0 * (oulg_rph - 0.5));\n"
         "highp vec2 oulg_d = abs(fract(oulg_full + 0.5) - 0.5);\n"
         "highp float oulg_kp = " OULG_DECODE("oulg_f", "0.04", "0.21", "0.05", "0.79", "0.96", "0.80", "0.54", "0.71", "0.55", "0.29", "0.46", "0.30") ";\n"
+#ifdef OULG_NOWBAR_MOTION
+        "highp vec2 oulg_hs = 0.5 * oulg_full;\n"
+        "highp float oulg_nb_r = oulg_rph - 0.5;\n"
+        "highp float oulg_nb = " OULG_NOWBAR_RATIO("oulg_hs.x", "oulg_hs.y", "oulg_nb_r") ";\n"
+        "bool oulg_nb_ok = (oulg_d.x >= 0.02 || oulg_d.y >= 0.02) && "
+             OULG_NOWBAR_MATCH("oulg_hs.x", "oulg_hs.y", "oulg_nb_r", "oulg_nb") ";\n"
+        "if (oulg_nb_ok) oulg_kp = " OULG_NOWBAR_K("oulg_nb") ";\n"
+        "if (oulg_rph > 40.5 && oulg_kp > 0.0 && (oulg_nb_ok || (oulg_d.x < 0.02 && oulg_d.y < 0.02))) {\n"
+#else
         "if (oulg_rph > 40.5 && oulg_kp > 0.0 && oulg_d.x < 0.02 && oulg_d.y < 0.02) {\n"
+#endif
         "  oulg_on = 1.0;\n"
         "  oulg_dbg = %s;\n"
         "  highp vec2 oulg_c = 0.5 * (%s.xy + %s.zw);\n"
