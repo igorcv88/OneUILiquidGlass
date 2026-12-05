@@ -704,15 +704,7 @@ public final class LiveGlass {
     }
     private void publishShown(State s, View host, LiveGlassDrawable material) {
         boolean nowBar = s.surface == LiveSurface.NOWBAR;
-        if (nowBar) {
-            float sx = 1f, sy = 1f;
-            for (Object parent = host; parent instanceof View view; parent = view.getParent()) {
-                sx *= Math.abs(view.getScaleX());
-                sy *= Math.abs(view.getScaleY());
-            }
-            material.setNowBarPresentationScale(sx, sy);
-            fade(s);
-        }
+        if (nowBar) fade(s);
         shown(s, host, material.showsGlass());
         if (s.onSync != null) s.onSync.accept(host, material.showsGlass());
         if (!nowBar) fade(s);
