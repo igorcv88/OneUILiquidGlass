@@ -1,5 +1,7 @@
 package io.github.igorcv88.oneuiliquidglass.hooks.ongoing;
 
+import android.graphics.Outline;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -8,6 +10,7 @@ import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
 import io.github.igorcv88.oneuiliquidglass.glass.LiveGlassDrawable;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -92,6 +95,9 @@ final class LockMediaGlass {
         final TransitionFill transition = new TransitionFill();
         /** Measured in the compact state, never guessed from the expanded CardView. */
         int compactHeight;
+        Float compactRadius;
+        String lastShape;
+        long lastShapeAt;
 
         Card(View card) { this.card = new WeakReference<>(card); }
 
@@ -125,17 +131,60 @@ final class LockMediaGlass {
             if (k == null || !k.isAttachedToWindow()) return;
             if (!glass.allows(LiveSurface.NOWBAR)) { release("gate"); return; }
             View c = container.get();
-            if (c == null || !c.isAttachedToWindow()) {
+            if (c == null || !c.isAttachedToWindow() || !LiveChipHooks.within(c, k)) {
+                release("containerChanged");
                 c = NativeIds.find(k, CONTAINER);
                 container = new WeakReference<>(c);
+                fill.target = new WeakReference<>(NativeIds.find(k, FILL));
+                stroke.target = new WeakReference<>(NativeIds.find(k, STROKE));
+                compactRadius = null;
             }
+            View currentStack = findStack(k);
+            if (stack.get() != currentStack) stack = new WeakReference<>(currentStack);
             if (!(c instanceof ViewGroup) || !NativeShape.cardLike(c)) { release("noContainer"); return; }
             GlassLayer l = layer(this, (ViewGroup) c);
-            boolean compact = compact(k);
+            boolean compact = compact(k) && compactEnough(c.getWidth(), c.getHeight(), compactHeight)
+                    && compactEnough(l.getWidth(), l.getHeight(), compactHeight);
+            boolean wasParked = l.getVisibility() != View.VISIBLE;
+            if (compact && glass.tracked(l)) {
+                Object value = NativeShape.call(c, "getRadius");
+                Float radius = value instanceof Float ? (Float) value : null;
+                if (wasParked || !java.util.Objects.equals(radius, compactRadius)) glass.rewrite(l);
+                compactRadius = radius;
+            }
             park(l, !compact);
             if (!glass.tracked(l)) offer(k, c, l);
             LiveGlassDrawable material = glass.glassOf(l);
             decorations(material != null && material.showsGlass());
+            if (Probe.trace) traceShape(k, c, l, material);
+        }
+
+        private void traceShape(View k, View c, GlassLayer l, LiveGlassDrawable material) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastShapeAt < 100L) return;
+            lastShapeAt = now;
+            Outline outline = new Outline();
+            try {
+                if (c.getOutlineProvider() != null) c.getOutlineProvider().getOutline(c, outline);
+            } catch (RuntimeException | LinkageError ignored) {
+                // A plugin outline provider is observational here.
+            }
+            String state = " card=" + id(k) + " stack=" + id(stack.get()) + " source=" + id(c)
+                    + " host=" + id(l) + " lens=" + id(material) + " region="
+                    + id(material == null || material.blur() == null ? null : material.blur().drawable)
+                    + " expanded=" + expandedStacks.get(stack.get())
+                    + " cardSize=" + k.getWidth() + "x" + k.getHeight()
+                    + " layerSize=" + l.getWidth() + "x" + l.getHeight()
+                    + " compactHeight=" + compactHeight + " radius="
+                    + Arrays.toString(NativeShape.radii(c.getBackground(), c))
+                    + " outlineRadius=" + outline.getRadius() + " outlineEmpty=" + outline.isEmpty()
+                    + " clip=" + c.getClipToOutline() + " visibility=" + l.getVisibility()
+                    + " alpha=" + LiveGlass.accumulatedAlpha(l)
+                    + " regionFade=" + (material == null ? "-" : material.regionFadeForTrace())
+                    + " drawnHidden=" + (material != null && material.drawnHiddenForTrace());
+            if (state.equals(lastShape)) return;
+            lastShape = state;
+            Probe.log("NOWBAR_MEDIA_SHAPE", state);
         }
 
         /** The expensive region is drawn only when its geometry is capsule-sized. */
@@ -300,7 +349,7 @@ final class LockMediaGlass {
         return null;
     }
 
-    private static String id(View v) { return v == null ? "null" : Integer.toHexString(System.identityHashCode(v)); }
+    private static String id(Object v) { return v == null ? "null" : Integer.toHexString(System.identityHashCode(v)); }
 
     // Tests.
     Card cardForTest(View card) { return cards.get(card); }
