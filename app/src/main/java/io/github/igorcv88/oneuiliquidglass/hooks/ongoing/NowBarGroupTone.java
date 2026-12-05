@@ -1,40 +1,41 @@
 package io.github.igorcv88.oneuiliquidglass.hooks.ongoing;
 
+import android.app.KeyguardManager;
+import android.app.WallpaperManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
-import android.os.SystemClock;
+import android.view.Display;
 import android.view.View;
 import java.lang.ref.WeakReference;
-import java.util.Objects;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.Executors;
 import io.github.igorcv88.oneuiliquidglass.diagnostics.Probe;
-import io.github.igorcv88.oneuiliquidglass.glass.LiveGlassDrawable;
-import io.github.igorcv88.oneuiliquidglass.glass.ShadeTone;
+import io.github.igorcv88.oneuiliquidglass.glass.LayerCapture;
 
 /** One committed ink polarity for the verified ongoing Now Bar card, across both layouts.
  * The card's existing glass body is unchanged. Individual glyphs never sample independently.
  */
 final class NowBarGroupTone {
-    private static final long SAMPLE_MS = 1000L;
-    // Now Bar only: prefer white ink; black is an exception for a nearly white backdrop.
-    // The full scene-bound, paired-layout decision is a separate follow-up.
     private static final double ENTER_BLACK_LUMA = 0.90;
     private static final double EXIT_BLACK_LUMA = 0.85;
-    private final Handler main = new Handler(Looper.getMainLooper());
     private final ToastTone.Ink ink = new ToastTone.Ink();
     private final NowBarIconLease compact, expanded, other, info;
     private final NowBarIconVisibilityBridge bridge;
     private WeakReference<View> root = new WeakReference<>(null);
-    private WeakReference<View> host = new WeakReference<>(null);
-    private String pkg;
-    private Boolean scene;
+    private Projection projection;
     private boolean light;
-    private long nextSample;
-    private int generation;
-    private Runnable cancelSample;
-    private final Runnable tick = this::sample;
-    private final int[] xy = new int[2];
 
     NowBarGroupTone(NowBarIconLease compact, NowBarIconLease expanded,
                     NowBarIconLease other, NowBarIconLease info, NowBarIconVisibilityBridge bridge) {
@@ -46,68 +47,16 @@ final class NowBarGroupTone {
 
     void sync(View card, View fill, boolean shown, String packageName) {
         if (!shown || card == null || fill == null) { stop(); return; }
-        if (root.get() != card || host.get() != fill || !Objects.equals(pkg, packageName)) {
+        if (root.get() != card) {
             stop();
             root = new WeakReference<>(card);
-            host = new WeakReference<>(fill);
-            pkg = packageName;
-            // Do not inherit Samsung's initial dark ink before a valid measurement.
-            light = false;
         }
-        // A native bind may replace text/color independently of the icon. Repair both in
-        // the same traversal, before the new glyph is published with this same decision.
-        apply(card, light);
-        if (SystemClock.uptimeMillis() >= nextSample) sample();
-    }
-
-    private boolean active(View v) {
-        View card = root.get();
-        if (v == null || card == null || !v.isAttachedToWindow() || !v.isShown()
-                || LiveGlass.accumulatedAlpha(v) < .05f
-                || !(v.getBackground() instanceof LiveGlassDrawable)
-                || !((LiveGlassDrawable) v.getBackground()).showsGlass()) return false;
-        PowerManager pm = v.getContext().getSystemService(PowerManager.class);
-        return pm == null || pm.isInteractive();
-    }
-
-    private void sample() {
-        main.removeCallbacks(tick);
-        View v = host.get();
-        if (!active(v)) {
-            cancel();
-            nextSample = 0;
-            return;
-        }
-        if (v.getWidth() <= 0 || v.getHeight() <= 0) {
-            nextSample = SystemClock.uptimeMillis() + 80;
-            main.postDelayed(tick, 80);
-            return;
-        }
-        cancel();
-        nextSample = SystemClock.uptimeMillis() + SAMPLE_MS;
-        int epoch = generation;
-        v.getLocationOnScreen(xy);
-        final int x = xy[0], y = xy[1], w = v.getWidth(), h = v.getHeight();
-        cancelSample = ShadeTone.measureTransient(v, luma -> {
-            View current = host.get(), card = root.get();
-            if (epoch != generation || !active(current) || card == null || !Double.isFinite(luma)) return;
-            current.getLocationOnScreen(xy);
-            if (Math.abs(xy[0] - x) > 8 || Math.abs(xy[1] - y) > 8
-                    || Math.abs(current.getWidth() - w) > 8 || Math.abs(current.getHeight() - h) > 8) {
-                // Expansion/movement made this measurement obsolete; keep the committed tone.
-                nextSample = 0;
-                main.removeCallbacks(tick);
-                main.post(tick);
-                return;
-            }
-            boolean next = blackInkForLuma(luma, Boolean.TRUE.equals(scene));
-            boolean changed = scene == null || next != light;
-            scene = next;
-            apply(card, next);
-            if (changed) Probe.log("NOWBAR_GROUP_CONTRAST", "light=" + next
-                    + " luma=" + String.format(java.util.Locale.ROOT, "%.2f", luma));
-        });
-        main.postDelayed(tick, SAMPLE_MS);
+        Scene scene = Scene.INSTANCE;
+        scene.register(card.getContext());
+        projection = Projection.of(card);
+        scene.visible.put(this, projection);
+        apply(card, scene.black(projection));
+        scene.request(projection);
     }
 
     /** One main-thread commit for all text and all already eligible monochrome glyphs. */
@@ -125,21 +74,156 @@ final class NowBarGroupTone {
         bridge.applyGroupTone(expanded.currentTarget(), light ? Color.BLACK : Color.WHITE);
     }
 
-    private void cancel() {
-        generation++;
-        if (cancelSample != null) { cancelSample.run(); cancelSample = null; }
-    }
-
     void stop() {
-        main.removeCallbacks(tick);
-        cancel();
+        if (root.get() != null) Scene.INSTANCE.visible.remove(this);
         ink.restore();
         root.clear();
-        host.clear();
-        pkg = null;
-        scene = null;
+        projection = null;
         light = false;
-        nextSample = 0;
+    }
+
+    private record Projection(int display, int width, int height, int rotation, int density) {
+        @SuppressWarnings("deprecation")
+        static Projection of(View card) {
+            Display screen = card.getDisplay();
+            if (screen == null) return null;
+            Point size = new Point();
+            screen.getRealSize(size);
+            return size.x > 0 && size.y > 0
+                    ? new Projection(screen.getDisplayId(), size.x, size.y, screen.getRotation(),
+                            card.getResources().getConfiguration().densityDpi)
+                    : null;
+        }
+    }
+
+    /** One capture per event and projection. Per-view leases consume the same committed ink. */
+    private static final class Scene {
+        static final Scene INSTANCE = new Scene();
+        final Handler main = new Handler(Looper.getMainLooper());
+        final java.util.concurrent.Executor worker =
+                Executors.newSingleThreadExecutor(r -> new Thread(r, "oulg-nowbar-wallpaper"));
+        final Map<NowBarGroupTone, Projection> visible = new WeakHashMap<>();
+        final Map<Projection, Boolean> decisions = new LinkedHashMap<>();
+        final Map<Projection, Integer> requested = new HashMap<>();
+        KeyguardManager keyguard;
+        int generation;
+        boolean registered;
+        boolean asleep;
+
+        void register(Context context) {
+            if (registered) return;
+            registered = true;
+            Context application = context.getApplicationContext();
+            if (application != null) context = application;
+            keyguard = context.getSystemService(KeyguardManager.class);
+            IntentFilter filter = new IntentFilter(Intent.ACTION_WALLPAPER_CHANGED);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            try {
+                context.registerReceiver(new BroadcastReceiver() {
+                    @Override public void onReceive(Context c, Intent intent) {
+                        String action = intent.getAction();
+                        if (Intent.ACTION_SCREEN_OFF.equals(action)) asleep = true;
+                        if (Intent.ACTION_SCREEN_ON.equals(action)) asleep = false;
+                        invalidate();
+                    }
+                }, filter, Context.RECEIVER_EXPORTED);
+                WallpaperManager.getInstance(context).addOnColorsChangedListener((colors, which) -> {
+                    if ((which & (WallpaperManager.FLAG_LOCK | WallpaperManager.FLAG_SYSTEM)) != 0) invalidate();
+                }, main);
+            } catch (RuntimeException | LinkageError e) {
+                Probe.error("NOWBAR_SCENE_LISTENER_FAILED", e);
+            }
+        }
+
+        void invalidate() {
+            generation++;
+            decisions.clear();
+            requested.clear();
+            for (NowBarGroupTone tone : new ArrayList<>(visible.keySet())) {
+                View card = tone.root.get();
+                if (card != null && card.isAttachedToWindow()) {
+                    tone.apply(card, false);
+                    card.invalidate();
+                }
+            }
+        }
+
+        boolean black(Projection p) {
+            return Boolean.TRUE.equals(decisions.get(p));
+        }
+
+        boolean active(Projection p) {
+            return !asleep && p != null && visible.containsValue(p) && keyguard != null && keyguard.isKeyguardLocked();
+        }
+
+        void request(Projection p) {
+            if (!active(p) || requested.containsKey(p)) return;
+            if (requested.size() >= 8) {
+                requested.clear();
+                decisions.clear();
+            }
+            int epoch = generation;
+            requested.put(p, epoch);
+            // Let the lockscreen/wallpaper transaction settle, including multipack on wake.
+            main.postDelayed(() -> {
+                if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
+                if (!active(p)) { requested.remove(p); return; }
+                worker.execute(() -> {
+                    double lower = backdropLuma(p);
+                    main.post(() -> {
+                        if (generation != epoch || !java.util.Objects.equals(requested.get(p), epoch)) return;
+                        if (!active(p)) { requested.remove(p); return; }
+                        boolean darkInk = blackInkForLuma(lower, false);
+                        decisions.put(p, darkInk);
+                        for (NowBarGroupTone tone : new ArrayList<>(visible.keySet())) {
+                            View card = tone.root.get();
+                            if (p.equals(tone.projection) && card != null && card.isAttachedToWindow())
+                                tone.apply(card, darkInk);
+                        }
+                        Probe.log("NOWBAR_GROUP_CONTRAST", "sceneGeneration=" + epoch + " light="
+                                + darkInk + " display=" + p.display() + " lowerLuma=" + lower);
+                    });
+                });
+            }, 650L);
+        }
+    }
+
+    private static double backdropLuma(Projection p) {
+        Bitmap shot = null;
+        Bitmap pixels = null;
+        try {
+            float scale = 64f / Math.max(p.width(), p.height());
+            shot = LayerCapture.belowProcess(p.display(), new Rect(0, 0, p.width(), p.height()),
+                    scale, 600L).bitmap();
+            if (shot == null) return Double.NaN;
+            pixels = shot.copy(Bitmap.Config.ARGB_8888, false);
+            if (pixels == null) return Double.NaN;
+            int[] colors = new int[pixels.getWidth() * pixels.getHeight()];
+            pixels.getPixels(colors, 0, pixels.getWidth(), 0, 0, pixels.getWidth(), pixels.getHeight());
+            return lowerLuma(colors);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
+            return Double.NaN;
+        } finally {
+            if (pixels != null && pixels != shot) pixels.recycle();
+            if (shot != null) shot.recycle();
+        }
+    }
+
+    /** A conservative exception across both layout projections: even the darker tiles must
+     * be nearly white. Use encoded sRGB luma normalized to 0..1, matching the thresholds. */
+    static double lowerLuma(int[] colors) {
+        if (colors.length == 0) return Double.NaN;
+        double[] values = new double[colors.length];
+        for (int i = 0; i < colors.length; i++) {
+            int c = colors[i];
+            if ((c >>> 24) != 255) return Double.NaN;
+            values[i] = (.2126 * ((c >> 16) & 255) + .7152 * ((c >> 8) & 255)
+                    + .0722 * (c & 255)) / 255.0;
+        }
+        java.util.Arrays.sort(values);
+        return values[(values.length - 1) / 20];
     }
 
     /** Dedicated conservative policy, independent of global shade/pop-up tuning. */
