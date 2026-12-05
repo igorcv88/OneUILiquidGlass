@@ -258,15 +258,6 @@ public final class BackgroundBlurBridge implements Backdrop {
     }
     // Bounded, opt-in geometry attestation. No drawable state changes, no per-frame allocations
     // when trace is off. Bounds are local; this is not a measurement of SF pixel coverage.
-    /** The profile-1 vertex guard is evaluated on screen size and scaled corner radius. */
-    boolean acceptsNowBarProfile(Rect bounds, float sx, float sy) {
-        float width = bounds.width() * sx, height = bounds.height() * sy;
-        float r = geometrySent[0] * sx;
-        float fraction = r - (float) Math.floor(r);
-        return r > 40f && Math.abs(width - Math.round(width)) < .02f
-                && Math.abs(height - Math.round(height)) < .02f
-                && fraction > .29f && fraction < .46f;
-    }
     private final Rect geometryBounds = new Rect();
     private final float[] geometrySent = new float[4], geometryLogged = new float[4];
     private int geometryReports;
