@@ -24,6 +24,10 @@ final class ClockPathBlur {
     private static final String INFO = "android.view.SemBlurInfo";
 
     private View container;
+    private View owner;
+    private long generation;
+    // The framework can retain its own copy; remember the actual held object when readable.
+    private Object appliedInfo;
     private int restoreVisibility = -1;
     private String installedKey;
 
@@ -52,15 +56,20 @@ final class ClockPathBlur {
     }
 
     boolean installed() {
-        return installedKey != null;
+        return container != null;
     }
+
+    View owner() { return owner; }
+    boolean owns(View candidate) { return container != null && owner == candidate && installedKey != null; }
+    long generation() { return generation; }
 
     /** Main thread, outside a draw. Returns a reason when the body cannot be installed, else null. */
     String install(View owner, Path union, int radius) {
         View host = owner.getRootView() == null ? null : owner.getRootView().findViewWithTag(CONTAINER_TAG);
-        if (host == null) return "noContainer";
+        if (host == null || !host.isAttachedToWindow()) return "noContainer";
+        if (union.isEmpty()) return "emptyPath";
         String key = key(union, radius);
-        if (host == container && key.equals(installedKey)) return null;
+        if (host == container && owner == this.owner && key.equals(installedKey)) return null;
         try {
             Class<?> info = Class.forName(INFO);
             Class<?> builderClass = Class.forName(INFO + "$Builder");
@@ -75,33 +84,54 @@ final class ClockPathBlur {
             builderClass.getMethod("setBackgroundClipPath", Path.class).invoke(builder, union);
             radiusSetter.invoke(builder, radius);
             Object built = builderClass.getMethod("build").invoke(builder);
-            if (container != null && container != host) clear();
+            if (container != null && (container != host || this.owner != owner)) {
+                clear();
+                if (container != null) return "previousClearFailed";
+            }
             if (host.getVisibility() != View.VISIBLE) {
                 restoreVisibility = host.getVisibility();
                 host.setVisibility(View.VISIBLE);
             }
-            View.class.getMethod("semSetBlurInfo", info).invoke(host, built);
+            // Retain ownership even if the setter partially succeeds and throws.
             container = host;
+            this.owner = owner;
+            View.class.getMethod("semSetBlurInfo", info).invoke(host, built);
+            appliedInfo = io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
             installedKey = key;
+            android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_INSTALL host="
+                    + Integer.toHexString(System.identityHashCode(host)) + " radius=" + radius);
             return null;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            clear();
             return "semBlur:" + e.getClass().getSimpleName();
         }
     }
 
     /** Main thread: removes the module's body and restores the container. */
     void clear() {
+        generation++;
         View host = container;
-        container = null;
         installedKey = null;
         if (host == null) return;
         try {
-            View.class.getMethod("semSetBlurInfo", Class.forName(INFO)).invoke(host, (Object) null);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            // The view keeps no module state beyond this.
+            Object held = io.github.igorcv88.oneuiliquidglass.glass.SemBlurBridge.heldInfo(host);
+            // If a different non-null native request has replaced our known request, do not erase it.
+            boolean replaced = appliedInfo != null && held != null && held != appliedInfo;
+            if (!replaced) {
+                View.class.getMethod("semSetBlurInfo", Class.forName(INFO)).invoke(host, (Object) null);
+                if (host.getVisibility() == View.VISIBLE && restoreVisibility >= 0)
+                    host.setVisibility(restoreVisibility);
+                host.invalidate();
+            }
+            android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_CLEAR host="
+                    + Integer.toHexString(System.identityHashCode(host)) + " nativeReplacement=" + replaced);
+            container = null;
+            owner = null;
+            appliedInfo = null;
+            restoreVisibility = -1;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            // Retain the host and retry on the next relevant lifecycle/pre-draw callback.
+            android.util.Log.w("OULG_CLOCK", "CLOCK_PATH_BODY_CLEAR_FAILED", e);
         }
-        if (restoreVisibility == View.INVISIBLE) host.setVisibility(View.INVISIBLE);
-        else if (restoreVisibility == View.GONE) host.setVisibility(View.GONE);
-        restoreVisibility = -1;
     }
 }
