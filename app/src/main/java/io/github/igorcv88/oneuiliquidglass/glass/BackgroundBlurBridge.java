@@ -107,33 +107,24 @@ public final class BackgroundBlurBridge implements Backdrop {
     public static int lensPx(int kgBlurRadius, int semRadiusLens, boolean headsUpRoute) {
         return !headsUpRoute && kgBlurRadius >= 0 ? kgBlurRadius : semRadiusLens;
     }
-    private boolean nowBar, nowBarMotionEncoded;
-    private float nowBarScale = 1f;
+    private boolean nowBar, nowBarProfileEncoded;
     private int nowBarWidth, nowBarHeight;
 
-    public void useNowBarMotionTag() { nowBar = true; }
+    public void useNowBarProfileTag() { nowBar = true; }
 
-    /** Applied before updating the drawable: the signal uses the local capsule proportions. */
-    public boolean setNowBarPresentation(int width, int height, float sx, float sy) {
-        if (!nowBar) return false;
-        float screenHalf = height * sy * .5f;
-        float scale = sx != 1f && screenHalf >= 42f && screenHalf <= 170f
-                && Math.abs(sx - sy) < .0002f ? sx : 1f;
-        // Do not switch encodings when rounding makes the motion frame land on whole pixels.
-        boolean changed = width != nowBarWidth || height != nowBarHeight
-                || (scale == 1f) != (nowBarScale == 1f);
+    /** Profile identity depends on layout, independent of the RenderThread transform. */
+    public boolean setNowBarProfileBounds(int width, int height) {
+        if (!nowBar || (width == nowBarWidth && height == nowBarHeight)) return false;
         nowBarWidth = width;
         nowBarHeight = height;
-        nowBarScale = scale;
-        return changed;
+        return true;
     }
 
-    static float nowBarMotionRadius(int width, int height, float scale, float radius, float strength) {
-        if (scale == 1f || height <= 0) return 0f;
+    static float nowBarProfileRadius(int width, int height, float radius, float strength) {
+        if (height <= 0) return 0f;
         float aspect = width / (float) height;
         float half = height * .5f;
-        float screenHalf = half * scale;
-        if (aspect <= 2.7f || aspect >= 5f || screenHalf < 42f || screenHalf > 170f
+        if (aspect <= 2.7f || aspect >= 5f || half < 42f || half > 170f
                 || radius < .98f * half || radius > half) return 0f;
         float key = 1.7f * aspect;
         float k = Math.max(0f, Math.min(1f, (strength - .1f) / 1.1f));
@@ -160,22 +151,21 @@ public final class BackgroundBlurBridge implements Backdrop {
             if (veil != 0) tint = veil;
             tl = SemBlurBridge.cornerTag(tl, profile); tr = SemBlurBridge.cornerTag(tr, profile);
             bl = SemBlurBridge.cornerTag(bl, profile); br = SemBlurBridge.cornerTag(br, profile);
-            boolean motionEncoded = false;
-            if (nowBar && profile == 1 && t.sfOptics >= 14
+            boolean profileEncoded = false;
+            if (nowBar && profile == 1 && t.sfOptics >= 15
                     && radii[0] == radii[2] && radii[0] == radii[4] && radii[0] == radii[6]) {
-                float encoded = nowBarMotionRadius(nowBarWidth, nowBarHeight, nowBarScale,
+                float encoded = nowBarProfileRadius(nowBarWidth, nowBarHeight,
                         radii[0], SemBlurBridge.strength(1));
                 if (encoded > 0f) {
                     tl = tr = bl = br = encoded;
-                    motionEncoded = true;
+                    profileEncoded = true;
                 }
             }
-            if (motionEncoded != nowBarMotionEncoded) {
-                nowBarMotionEncoded = motionEncoded;
-                if (Probe.trace) Probe.log("NOWBAR_PROFILE_ENCODING", "motion=" + motionEncoded
+            if (profileEncoded != nowBarProfileEncoded) {
+                nowBarProfileEncoded = profileEncoded;
+                if (Probe.trace) Probe.log("NOWBAR_PROFILE_ENCODING", "stable=" + profileEncoded
                         + " region=" + Integer.toHexString(System.identityHashCode(drawable))
-                        + " mode=" + (motionEncoded ? "relative" : "static")
-                        + " scale=" + nowBarScale + " radius=" + tl);
+                        + " radius=" + tl);
             }
             // A whole-pixel radius cannot fall in a tag band by accident.
             if (pill) { tl = (float) Math.floor(tl); tr = (float) Math.floor(tr); bl = (float) Math.floor(bl); br = (float) Math.floor(br); }
