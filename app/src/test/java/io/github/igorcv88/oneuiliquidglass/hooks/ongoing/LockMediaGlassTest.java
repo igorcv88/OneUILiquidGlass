@@ -243,6 +243,33 @@ public class LockMediaGlassTest {
         assertEquals(View.VISIBLE, layer.getVisibility());
     }
 
+    @Test public void parkedLensRefreshesNativeRadiusOnCompactReturn() throws Exception {
+        build();
+        lens.watch(card);
+        show();
+        GlassLayer layer = layerOf(capsule);
+        LiveGlassDrawable material = (LiveGlassDrawable) layer.getBackground();
+        lens.expandedState(stack, true);
+        card.layout(0, 0, 1280, 1942);
+        frame();
+        capsule.setRadius(81f);
+        frame();
+        capsule.setRadius(112f);
+        lens.expandedState(stack, false);
+        card.layout(0, 0, 848, 224);
+        frame();
+
+        assertSame(material, layer.getBackground());
+        assertEquals(View.VISIBLE, layer.getVisibility());
+        java.lang.reflect.Field field = LiveGlassDrawable.class.getDeclaredField("radii");
+        field.setAccessible(true);
+        assertArrayEquals(NativeShape.uniform(112f), (float[]) field.get(material), 0f);
+
+        capsule.setRadius(106f);
+        frame();
+        assertArrayEquals(NativeShape.uniform(106f), (float[]) field.get(material), 0f);
+    }
+
     @Test public void gateOffAndDetachRestoreEverything() {
         build();
         lens.watch(card);
