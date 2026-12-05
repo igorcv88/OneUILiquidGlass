@@ -39,6 +39,7 @@ for source in "$OUT"/nb/mod_*.frag; do
     done
   fi
 done
+python3 nowbar_render_check.py "$OUT/nb"
 fail=0
 for f in "$OUT"/orig_* "$OUT"/mod_* "$OUT"/min_*; do
   [ -e "$f" ] || continue
