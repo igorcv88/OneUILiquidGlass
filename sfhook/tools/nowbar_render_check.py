@@ -1,0 +1,205 @@
+"""Replay Now Bar geometry through the generated GLES shaders in a headless Mesa context."""
+import ctypes as ct
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+
+os.environ.setdefault("EGL_PLATFORM", "surfaceless")
+os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+egl = ct.CDLL("libEGL.so.1")
+gles = ct.CDLL("libGLESv2.so.2")
+ptr, i32, u32, f32 = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_float
+WIDTH, HEIGHT = 900, 280
+
+
+def bind(lib, name, result, *args):
+    fn = getattr(lib, name)
+    fn.restype, fn.argtypes = result, args
+    return fn
+
+
+def ints(*values):
+    return (i32 * len(values))(*values)
+
+
+display = bind(egl, "eglGetDisplay", ptr, ptr)(None)
+assert bind(egl, "eglInitialize", u32, ptr, ptr, ptr)(display, None, None)
+assert bind(egl, "eglBindAPI", u32, u32)(0x30A0)  # GLES
+config, count = ptr(), i32()
+choose = bind(egl, "eglChooseConfig", u32, ptr, ptr, ptr, i32, ptr)
+assert choose(display, ints(0x3033, 1, 0x3040, 0x40, 0x3024, 8, 0x3023, 8,
+                            0x3022, 8, 0x3021, 8, 0x3038), ct.byref(config), 1, ct.byref(count))
+assert count.value == 1
+context = bind(egl, "eglCreateContext", ptr, ptr, ptr, ptr, ptr)(
+    display, config, None, ints(0x3098, 3, 0x3038))
+surface = bind(egl, "eglCreatePbufferSurface", ptr, ptr, ptr, ptr)(
+    display, config, ints(0x3057, WIDTH, 0x3056, HEIGHT, 0x3038))
+assert context and surface
+assert bind(egl, "eglMakeCurrent", u32, ptr, ptr, ptr, ptr)(display, surface, surface, context)
+
+
+def gl(name, result, *args):
+    return bind(gles, "gl" + name, result, *args)
+
+
+def compile_shader(source, stage):
+    # Shader sources use Samsung's NV extension. W is constant 1 for this replay,
+    # so ordinary interpolation gives identical coordinates on Mesa.
+    source = re.sub(r"^#extension GL_NV_shader_noperspective_interpolation.*\n", "", source, flags=re.M)
+    source = source.replace("noperspective ", "").encode()
+    shader = gl("CreateShader", u32, u32)(stage)
+    gl("ShaderSource", None, u32, i32, ptr, ptr)(shader, 1, ct.byref(ct.c_char_p(source)), None)
+    gl("CompileShader", None, u32)(shader)
+    return checked_object(shader, "Shader", 0x8B81)
+
+
+def checked_object(obj, kind, status):
+    ok = i32()
+    gl("Get" + kind + "iv", None, u32, u32, ptr)(obj, status, ct.byref(ok))
+    if not ok.value:
+        log = ct.create_string_buffer(16384)
+        gl("Get" + kind + "InfoLog", None, u32, i32, ptr, ptr)(obj, len(log), None, log)
+        raise AssertionError(log.value.decode())
+    return obj
+
+
+def program(vertex, fragment):
+    p = gl("CreateProgram", u32)()
+    for source, stage in ((vertex, 0x8B31), (fragment, 0x8B30)):
+        shader = compile_shader(source, stage)
+        gl("AttachShader", None, u32, u32)(p, shader)
+        gl("DeleteShader", None, u32)(shader)
+    gl("LinkProgram", None, u32)(p)
+    return checked_object(p, "Program", 0x8B82)
+
+
+def location(p, kind, name):
+    return gl("Get" + kind + "Location", i32, u32, ct.c_char_p)(p, name.encode())
+
+
+def uniform(p, name, *values):
+    gl(f"Uniform{len(values)}f", None, i32, *([f32] * len(values)))(
+        location(p, "Uniform", name), *values)
+
+
+def attribute(p, name, *values):
+    idx = location(p, "Attrib", name)
+    if idx >= 0:
+        gl("DisableVertexAttribArray", None, u32)(idx)
+        gl(f"VertexAttrib{len(values)}f", None, u32, *([f32] * len(values)))(idx, *values)
+
+
+def texture():
+    width = height = 192
+    pixels = bytes(v for y in range(height) for x in range(width) for v in
+                   (35 + x * 130 // width, 20 + y * 150 // height,
+                    35 + 110 * ((x // 24 + y // 24) % 2), 255))
+    name = u32()
+    gl("GenTextures", None, i32, ptr)(1, ct.byref(name))
+    gl("BindTexture", None, u32, u32)(0x0DE1, name)
+    for param, value in ((0x2800, 0x2601), (0x2801, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):
+        gl("TexParameteri", None, u32, u32, i32)(0x0DE1, param, value)
+    gl("TexImage2D", None, u32, i32, i32, i32, i32, i32, u32, u32, ptr)(
+        0x0DE1, 0, 0x1908, width, height, 0, 0x1908, 0x1401, ct.c_char_p(pixels))
+
+
+def render(p, family, half_w, half_h, radius, fp16=False):
+    gl("UseProgram", None, u32)(p)
+    gl("Clear", None, u32)(0x4000)
+    if family == "fill":
+        attribute(p, "aa_bloat_and_coverage", 0, 0, 0, 1)
+        attribute(p, "radii_selector", 1, 0, 0, 0)
+        attribute(p, "skew", half_w, 0, 0, half_h)
+        attribute(p, "translate", WIDTH / 2, HEIGHT / 2)
+        attribute(p, "radii_x", *([radius / half_w] * 4))
+        attribute(p, "radii_y", *([radius / half_h] * 4))
+        attribute(p, "color", 1, 1, 1, 1)
+        attribute(p, "local_rect", 0, 0, 1, 1)
+        uniform(p, "sk_RTAdjust", 2 / WIDTH, -1, 2 / HEIGHT, -1)
+        matrix = (f32 * 9)(1, 0, 0, 0, 1, 0, 0, 0, 1)
+        gl("UniformMatrix3fv", None, i32, i32, ct.c_ubyte, ptr)(
+            location(p, "Uniform", "umatrix_S1_c0"), 1, 0, matrix)
+        corner = location(p, "Attrib", "corner_and_radius_outsets")
+        gl("EnableVertexAttribArray", None, u32)(corner)
+        gl("VertexAttribPointer", None, u32, i32, u32, ct.c_ubyte, i32, ptr)(
+            corner, 4, 0x1406, 0, 0, None)
+        gl("DrawArrays", None, u32, i32, i32)(0x0005, 0, 4)
+        gl("DisableVertexAttribArray", None, u32)(corner)
+    else:
+        inner_w, inner_h = half_w - radius, half_h - radius
+        uniform(p, "uinnerRect_S2", WIDTH / 2 - inner_w, HEIGHT / 2 - inner_h,
+                WIDTH / 2 + inner_w, HEIGHT / 2 + inner_h)
+        rph = radius + .5
+        if fp16:
+            rph = struct.unpack("e", struct.pack("e", rph))[0]
+        uniform(p, "uradiusPlusHalf_S2", rph, rph)
+        uniform(p, "u_skRTFlip", 0, 1)
+        gl("DrawArrays", None, u32, i32, i32)(0x0004, 0, 3)
+    pixels = (ct.c_ubyte * (WIDTH * HEIGHT * 4))()
+    gl("ReadPixels", None, i32, i32, i32, i32, u32, u32, ptr)(
+        0, 0, WIDTH, HEIGHT, 0x1908, 0x1401, pixels)
+    assert gl("GetError", u32)() == 0
+    return pixels
+
+
+root = Path(sys.argv[1])
+fill_vertex = (root / "mod_001.vert").read_text()
+clip_vertex = """#version 300 es
+out highp vec2 vTransformedCoords_2_S0;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    gl_Position = vec4(p, 0.0, 1.0);
+    vTransformedCoords_2_S0 = (p + 1.0) * 0.5;
+}"""
+gl("Viewport", None, i32, i32, i32, i32)(0, 0, WIDTH, HEIGHT)
+texture()
+quad = (f32 * 16)(-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0)
+buf = u32()
+gl("GenBuffers", None, i32, ptr)(1, ct.byref(buf))
+gl("BindBuffer", None, u32, u32)(0x8892, buf)
+gl("BufferData", None, u32, ct.c_ssize_t, ptr, u32)(0x8892, ct.sizeof(quad), quad, 0x88E4)
+carrier = 109.914474
+cases = [(1.0, 1.0), (.95, .95), (.99916905, .99916905), (.99934685, .99934685),
+         (1.0053182, 1.0053182)]
+# Geometry can be rounded independently by the compositor. The carrier can also arrive
+# with the previous presentation scale. No Java layout or radius refresh is simulated.
+samples = [(-.8, 0), (.8, 0), (0, 0), (-.4, .5), (.4, -.5),
+           (-.35, .93), (.35, -.93), (.97, 0), (-.97, 0)]
+for family, vertex, frag_name in (("fill", fill_vertex, "mod_002.frag"),
+                                  ("clip", clip_vertex, "mod_004.frag")):
+    fragment = (root / frag_name).read_text()
+    if family == "fill":
+        ref_vertex = vertex.replace("voulg_vp = vertexpos;",
+                                    "voulg_tag = vec4(2.4, oulg_hs.y - .6590909, oulg_hs);\n"
+                                    "voulg_vp = vertexpos;")
+        assert ref_vertex != vertex
+        ref_fragment = fragment
+    else:
+        ref_vertex = vertex
+        ref_fragment = fragment.replace("if (oulg_nb_ok) oulg_kp = ", "oulg_kp = 2.4;\nif (false) oulg_kp = ")
+        ref_fragment = ref_fragment.replace("bool oulg_nb_ok = ", "bool oulg_nb_ok = true || ")
+        ref_fragment = re.sub(r"highp float oulg_field_r = .*?;", "highp float oulg_field_r = oulg_hs.y - .6590909;",
+                              ref_fragment)
+        assert ref_fragment != fragment
+    normal, reference = program(vertex, fragment), program(ref_vertex, ref_fragment)
+    original = program((root / "orig_001.vert").read_text() if family == "fill" else vertex,
+                       (root / frag_name.replace("mod_", "orig_")).read_text())
+    for scale, old_scale in cases + [(1.0, .99916905), (.99916905, 1.0)]:
+        for snap in (False, True):
+            w, h = 424 * scale, 112 * scale
+            if snap:
+                w, h = round(2 * w) / 2, round(2 * h) / 2
+            r = carrier * old_scale
+            data = render(normal, family, w, h, r, True)
+            expected = render(reference, family, w, h, r, True)
+            baseline = render(original, family, w, h, r, True)
+            positions = [(int(HEIGHT / 2 + y * h) * WIDTH + int(WIDTH / 2 + x * w)) * 4
+                         for x, y in samples]
+            assert all(expected[p + 3] > 240 for p in positions), (family, scale, snap, "coverage")
+            error = max(abs(data[p + c] - expected[p + c]) for p in positions for c in range(3))
+            original_diff = max(abs(baseline[p + c] - expected[p + c]) for p in positions for c in range(3))
+            assert original_diff >= 8, (family, scale, snap, "optical effect is absent from reference")
+            assert error <= 10, (family, scale, old_scale, snap, error)
+    print(f"Now Bar {family}: actual GLES body, rails and caps match the profile-1 reference")
