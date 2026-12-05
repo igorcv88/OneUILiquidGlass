@@ -149,7 +149,13 @@ final class LockMediaGlass {
             if (compact && glass.tracked(l)) {
                 Object value = NativeShape.call(c, "getRadius");
                 Float radius = value instanceof Float ? (Float) value : null;
-                if (wasParked || !java.util.Objects.equals(radius, compactRadius)) glass.rewrite(l);
+                if (wasParked || !java.util.Objects.equals(radius, compactRadius)) {
+                    // CardView may have queried an outline while the expanded layout had
+                    // not settled. Rebuild its render node outline from the compact layout.
+                    c.invalidateOutline();
+                    glass.rewrite(l);
+                    l.invalidate();
+                }
                 compactRadius = radius;
             }
             park(l, !compact);
