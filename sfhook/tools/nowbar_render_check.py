@@ -136,9 +136,10 @@ def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0):
             rph = struct.unpack("e", struct.pack("e", rph))[0]
         if family == "ellipse":
             # The real DZIF clip scales dxy before evaluating the implicit ellipse.
-            unit = 1.7
-            uniform(p, "uscale_S2", 1 / unit, unit)
-            uniform(p, "uinvRadiiXY_S2", (unit * radius * stretch) ** -2, (unit * radius) ** -2)
+            scale = radius * max(stretch, 1.0)
+            uniform(p, "uscale_S2", scale, 1 / scale)
+            uniform(p, "uinvRadiiXY_S2", (scale / (radius * stretch)) ** 2,
+                    (scale / radius) ** 2)
         else:
             uniform(p, "uradiusPlusHalf_S2", rph, rph)
         uniform(p, "u_skRTFlip", 0, 1)
@@ -175,6 +176,15 @@ cases = [(1.0, 1.0), (.95, .95), (.99916905, .99916905), (.99934685, .99934685),
          (1.0053182, 1.0053182)]
 # Geometry can be rounded independently by the compositor. The carrier can also arrive
 # with the previous presentation scale. No Java layout or radius refresh is simulated.
+# Ordered geometry from the alpha=1.00 press and release on DZIF. The radius
+# remained constant as RenderThread rounded the dimensions independently.
+recorded_press = [(848, 224), (846, 224), (842, 224), (840, 222),
+                  (838, 222), (836, 222), (834, 222), (832, 220),
+                  (832, 221), (833, 220), (832, 220), (833, 221),
+                  (834, 221), (836, 222), (840, 222), (842, 223),
+                  (844, 224), (846, 224), (848, 224)]
+recorded_swipe = [(848, 224), (852, 226), (856, 227), (866, 230),
+                  (902, 240), (866, 229), (860, 228), (852, 226), (848, 224)]
 samples = [(-.8, 0), (.8, 0), (0, 0), (-.4, .5), (.4, -.5),
            (-.35, .93), (.35, -.93), (.97, 0), (-.97, 0)]
 families = [("fill", fill_vertex, root, "mod_002.frag"),
@@ -189,6 +199,7 @@ for family, vertex, directory, frag_name in families:
     if family == "fill":
         ref_vertex = vertex.replace("voulg_vp = vertexpos;",
                                     "voulg_tag = vec4(2.4, oulg_hs.y - .6590909, oulg_hs);\n"
+                                    "voulg_nb_stretch = oulg_nb_stretch;\n"
                                     "voulg_vp = vertexpos;")
         assert ref_vertex != vertex
         ref_fragment = fragment
@@ -231,6 +242,15 @@ for family, vertex, directory, frag_name in families:
             # the 80+ level delta observed when the optical body is actually bypassed.
             limit = 24 if snap and stretch != 1. else 10
             assert error <= limit, (family, scale, old_scale, snap, error)
+    for width, height in recorded_press + recorded_swipe:
+        w, h = width / 2, height / 2
+        fixed_carrier = 109 + .22 + .06 * (.4 - .1) / 1.1
+        data = render(normal, family, w, h, fixed_carrier)
+        expected = render(reference, family, w, h, fixed_carrier)
+        positions = [(int(HEIGHT / 2 + y * h) * WIDTH + int(WIDTH / 2 + x * w)) * 4
+                     for x, y in samples]
+        error = max(abs(data[p + c] - expected[p + c]) for p in positions for c in range(3))
+        assert error <= 10, (family, width, height, "recorded fixed radius", error)
     if family == "ellipse":
         for w, h, r in [(89., 89., 85.), (424., 112., 112.), (424., 112., 100.)]:
             assert render(normal, family, w, h, r)[:] == render(original, family, w, h, r)[:]

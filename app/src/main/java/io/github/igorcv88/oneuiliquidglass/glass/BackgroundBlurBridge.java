@@ -131,6 +131,14 @@ public final class BackgroundBlurBridge implements Backdrop {
         return half * (.978f + .004f * (key - (float) Math.floor(key)) + .006f * k);
     }
 
+    // Optics 17: RenderThread can change the rectangle without scaling the corner
+    // radius. Use a reserved absolute phase between the existing profile bands.
+    static float nowBarFixedProfileRadius(int width, int height, float radius, float strength) {
+        if (nowBarProfileRadius(width, height, radius, strength) <= 0f) return 0f;
+        float strengthFraction = Math.max(0f, Math.min(1f, (strength - .1f) / 1.1f));
+        return (float) Math.floor(height * .5f - 2.5f) + .22f + .06f * strengthFraction;
+    }
+
     @Override public void update(int px, int tint, float[] radii) throws ReflectiveOperationException {
         lastPx = px; lastTint = tint; System.arraycopy(radii, 0, lastRadii, 0, 8); built = true;
         if (wakeParked) return; // setters may run while the display is off; never reactivate the region
@@ -154,8 +162,10 @@ public final class BackgroundBlurBridge implements Backdrop {
             boolean profileEncoded = false;
             if (nowBar && profile == 1 && t.sfOptics >= 15
                     && radii[0] == radii[2] && radii[0] == radii[4] && radii[0] == radii[6]) {
-                float encoded = nowBarProfileRadius(nowBarWidth, nowBarHeight,
-                        radii[0], SemBlurBridge.strength(1));
+                float strength = SemBlurBridge.strength(1);
+                float encoded = t.sfOptics >= 17
+                        ? nowBarFixedProfileRadius(nowBarWidth, nowBarHeight, radii[0], strength)
+                        : nowBarProfileRadius(nowBarWidth, nowBarHeight, radii[0], strength);
                 if (encoded > 0f) {
                     tl = tr = bl = br = encoded;
                     profileEncoded = true;
