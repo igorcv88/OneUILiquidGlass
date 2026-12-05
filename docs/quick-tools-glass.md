@@ -35,24 +35,42 @@ User supplied OneHandOperationPlus.apk, SHA-256 80afae1bceaf4016bb95e07bd7c56464
 - SystemUIEntry currently rejects OHO+; arrays.xml xposed_scope contains only SystemUI and Dressroom. ConfigProvider authorizes SystemUI/app UID and a clock-only system-image Dressroom snapshot. OHO+ is a separate user-installed APK; use a narrowly authorized read path for master/Quick Tools config or LSPosed preferences, fail native if unreadable, no full SystemUI config/energy worker in OHO+. User must enable OHO+ in LSPosed and restart its process for tests.
 - The attached APK and prior dynamic collection are not committed (private installed app binary/logs). No runtime code yet. Proceed with isolated implementation in this draft, using these confirmed owners and the supplied APK.
 
-## PR implementation
+## Optics 19 · physical failure and correction
 
-Optics 18 admits the Quick Tools carrier on the FillRRect, circular clip and elliptical clip paths.
-The app hook emits it only inside the verified `SGPControlPanelView.e()` builder call for
-`ThumbsUpControlPanel` type 2280, with package version 942300000 and a native radius of 81 px.
-The helper marker and the master switch must be active. LSPosed's One Hand Operation+ scope is
-the Quick Tools opt-in. The provider grants that package's UID access to the master switch through
-a single-purpose URI.
+The Optics 18 capture verifies the PR APK, compositor marker and library mapping. The final region
+was 852 × 1186 px with blur radius 128, alpha 1 and eight corners at 80.802307 px. In the native
+builder the 24.5 dp resource resolves to 74 local px. The logged presentation scale of 1.0919231
+explains the complete transaction. Comparing the local builder argument to 81 skipped the tag.
 
-The carrier is the fixed radius 81.75 px. The compositor selects the profile-1 material at
-strength 0.40 and uses 81 px for the refraction field. Its decode is independent of integral
-width/height rounding and has a tall-panel geometry guard. The native region keeps its
-tint, alpha, positioning and lifecycle. The existing Optics 17 capsule path still handles
-the Now Bar. Both native GradientDrawables and the separate Theme Park stroke stay installed.
-The media group uses its native drawable because the device capture shows one shared outer
-blur region.
+The window dump calls the layer `DEVICE (hybrid)` and also lists its blur region separately.
+Termux and the IME are client layers. CircularRRectClip rewrites 308 and 311 compiled in the same
+SurfaceFlinger generation. These lines describe layer composition and shader compilation, and
+cannot attribute a shader draw to the Quick Tools region.
 
-Headless GLES covers the recorded resting geometry, modeled opening/closing bounds with a fixed
-radius, fractional alpha on shader paths with a paint alpha input, and native fallback. Verify
-on the handset that RenderThread preserves the carrier during the actual transition and that
-the native tint and stroke work with the profile-1 lighting.
+The e() hook now checks the dimension resolved in the panel's current resources. The 9/8
+multiplier produces a local carrier of 83.25 px in the captured configuration and a submitted
+radius of about 90.90 px at rest. The native transform applies to both the radius and bounds.
+FillRRect, circular clip and elliptical clip recover the profile-1 field radius by multiplying
+the carrier by 8/9. The geometry guard uses the radius relative to the half-width and allows
+small independent dimension changes while the radius stays fixed. The mask uses the slightly
+larger carrier corners. The alpha, tint, blur radius, placement, and lifecycle remain native.
+
+The APK remains scoped to the verified version and exact Quick Tools window. Logcat reports
+`QUICK_TOOLS_INSTALL` when the hooks are registered and `QUICK_TOOLS_REGION` when the panel's
+eligibility or emitted carrier changes. That line includes gate, local sizes, outer/media
+drawable fill and stroke visibility. The supplied capture reported native tint 0x00234b60
+(alpha 0) and stroke 0x80489bc6 (alpha 128), with Theme Park off. The stroke can cover part of
+the rim. The independent media fill can cover the material locally. Both are kept for
+the first physical comparison with a verified carrier.
+
+For a physical comparison, load Optics 19 and confirm `tagged=true radiusLocal=74
+carrierLocal=83.25` at the captured density. Check the submitted radius and record the panel
+opening and closing over a high-contrast background. If attribution is still needed,
+the existing compile-time `sf.debug=1` colors tagged FillRRect magenta, circular clip cyan
+and the Quick Tools elliptical clip yellow. A visible debug color confirms a draw selected
+that branch. Shader compilation logs and HWC classification alone cannot do so.
+
+Headless GLES replays resource rounding, the captured scale and bounds, additional densities
+and scales, independent bounds rounding, paint alpha where supplied, and return to rest.
+It verifies the Quick Tools field against an explicit profile-1 reference and checks stock
+inputs against the same shaders with the Quick Tools branch disabled.

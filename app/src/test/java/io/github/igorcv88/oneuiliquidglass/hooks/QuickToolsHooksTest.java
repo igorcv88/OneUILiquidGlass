@@ -1,5 +1,6 @@
 package io.github.igorcv88.oneuiliquidglass.hooks;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -8,6 +9,13 @@ import org.junit.Test;
 import io.github.igorcv88.oneuiliquidglass.Config;
 
 public final class QuickToolsHooksTest {
+    @Test public void marksTheBuilderRadiusInLocalResourcePixels() {
+        assertEquals(83.25f, QuickToolsHooks.carrier(74f, 74), 0f);
+        assertEquals(55.125f, QuickToolsHooks.carrier(49f, 49), 0f);
+        assertEquals(81f, QuickToolsHooks.carrier(81f, 74), 0f);
+        assertEquals(74f, QuickToolsHooks.carrier(74f, 0), 0f);
+    }
+
     @Test public void admitsOnlyTheMainOneHandOperationProcess() {
         String pkg = Config.QUICK_TOOLS_PACKAGE;
         assertTrue(QuickToolsHooks.admits(pkg, pkg));
