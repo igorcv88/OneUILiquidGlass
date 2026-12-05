@@ -99,4 +99,21 @@ public final class SfTagTest {
             }
         }
     }
+    @Test public void fixedNowBarTagRoundTripsTheConfiguredStrengthAcrossLayoutSizes() {
+        for (int height : new int[]{84, 127, 223, 224, 340}) {
+            int width = height * 4;
+            for (float strength : new float[]{.1f, .4f, .55f, .8f, 1.2f}) {
+                float tag = BackgroundBlurBridge.nowBarFixedProfileRadius(
+                        width, height, height / 2f, strength);
+                float phase = tag - (float) Math.floor(tag);
+                assertEquals(strength, .1f + (phase - .22f) * 1.1f / .06f, .0003f);
+                assertTrue(tag < height / 2f);
+                assertEquals(0f, decodeProfile(tag), 0f);
+            }
+        }
+        assertEquals(0f, BackgroundBlurBridge.nowBarFixedProfileRadius(159, 159, 79.5f, .4f), 0f);
+        assertEquals(0f, BackgroundBlurBridge.nowBarFixedProfileRadius(1340, 216, 108f, .4f), 0f);
+        assertEquals(0f, BackgroundBlurBridge.nowBarFixedProfileRadius(848, 224, 81f, .4f), 0f);
+    }
+
 }

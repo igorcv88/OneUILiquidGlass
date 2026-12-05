@@ -11,7 +11,7 @@ os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 egl = ct.CDLL("libEGL.so.1")
 gles = ct.CDLL("libGLESv2.so.2")
 ptr, i32, u32, f32 = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_float
-WIDTH, HEIGHT = 900, 280
+WIDTH, HEIGHT = 1440, 280
 
 
 def bind(lib, name, result, *args):
@@ -105,7 +105,7 @@ def texture():
         0x0DE1, 0, 0x1908, width, height, 0, 0x1908, 0x1401, ct.c_char_p(pixels))
 
 
-def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0):
+def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0, alpha=1.0):
     gl("UseProgram", None, u32)(p)
     gl("Clear", None, u32)(0x4000)
     if family == "fill":
@@ -115,7 +115,7 @@ def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0):
         attribute(p, "translate", WIDTH / 2, HEIGHT / 2)
         attribute(p, "radii_x", *([radius * stretch / half_w] * 4))
         attribute(p, "radii_y", *([radius / half_h] * 4))
-        attribute(p, "color", 1, 1, 1, 1)
+        attribute(p, "color", alpha, alpha, alpha, alpha)
         attribute(p, "local_rect", 0, 0, 1, 1)
         uniform(p, "sk_RTAdjust", 2 / WIDTH, -1, 2 / HEIGHT, -1)
         matrix = (f32 * 9)(1, 0, 0, 0, 1, 0, 0, 0, 1)
@@ -137,6 +137,7 @@ def render(p, family, half_w, half_h, radius, fp16=False, stretch=1.0):
         if family == "ellipse":
             # The real DZIF clip scales dxy before evaluating the implicit ellipse.
             scale = radius * max(stretch, 1.0)
+            uniform(p, "testAlpha", alpha)
             uniform(p, "uscale_S2", scale, 1 / scale)
             uniform(p, "uinvRadiiXY_S2", (scale / (radius * stretch)) ** 2,
                     (scale / radius) ** 2)
@@ -161,9 +162,9 @@ void main() {
     vTransformedCoords_2_S0 = (p + 1.0) * 0.5;
 }"""
 ellipse_vertex = clip_vertex.replace("out highp vec2 vTransformedCoords_2_S0;",
-    "out highp vec2 vTransformedCoords_3_S0; out mediump vec4 vcolor_S0;").replace(
+    "out highp vec2 vTransformedCoords_3_S0; out mediump vec4 vcolor_S0; uniform float testAlpha;").replace(
     "vTransformedCoords_2_S0 = (p + 1.0) * 0.5;",
-    "vTransformedCoords_3_S0 = (p + 1.0) * 0.5; vcolor_S0 = vec4(1.0);")
+    "vTransformedCoords_3_S0 = (p + 1.0) * 0.5; vcolor_S0 = vec4(testAlpha);")
 gl("Viewport", None, i32, i32, i32, i32)(0, 0, WIDTH, HEIGHT)
 texture()
 quad = (f32 * 16)(-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0)
@@ -242,16 +243,36 @@ for family, vertex, directory, frag_name in families:
             # the 80+ level delta observed when the optical body is actually bypassed.
             limit = 24 if snap and stretch != 1. else 10
             assert error <= limit, (family, scale, old_scale, snap, error)
+    fixed_carrier = 109 + .22 + .06 * (.4 - .1) / 1.1
     for width, height in recorded_press + recorded_swipe:
         w, h = width / 2, height / 2
-        fixed_carrier = 109 + .22 + .06 * (.4 - .1) / 1.1
         data = render(normal, family, w, h, fixed_carrier)
         expected = render(reference, family, w, h, fixed_carrier)
         positions = [(int(HEIGHT / 2 + y * h) * WIDTH + int(WIDTH / 2 + x * w)) * 4
                      for x, y in samples]
         error = max(abs(data[p + c] - expected[p + c]) for p in positions for c in range(3))
         assert error <= 10, (family, width, height, "recorded fixed radius", error)
-    if family == "ellipse":
-        for w, h, r in [(89., 89., 85.), (424., 112., 112.), (424., 112., 100.)]:
-            assert render(normal, family, w, h, r)[:] == render(original, family, w, h, r)[:]
+    # Even a native affordance with an accidental matching radius must stay
+    # outside the capsule route. Exercise a real profile-1 notification too.
+    for w, h, r in [(79.5, 79.5, 79.5), (79.5, 79.5, 79.23636),
+                    (424., 112., 112.), (424., 112., 100.)]:
+        assert render(normal, family, w, h, r)[:] == render(original, family, w, h, r)[:]
+    if family == "fill":
+        legacy_vertex = re.sub(r"bool oulg_fixed_ok = .*?;", "bool oulg_fixed_ok = false;", vertex)
+        legacy = program(legacy_vertex, fragment)
+    elif family == "clip":
+        legacy_fragment = re.sub(r"if \(\(oulg_fixed_hs\.y .*?\) \{", "if (false) {", fragment)
+        assert legacy_fragment != fragment
+        legacy = program(vertex, legacy_fragment)
+    else:
+        legacy = original
+    assert render(normal, family, 670., 108., 107.34091)[:] == render(legacy, family, 670., 108., 107.34091)[:]
+    if family != "clip":  # the circular fixture has no paint alpha uniform
+        w, h = 433., 115.
+        point = (HEIGHT // 2 * WIDTH + WIDTH // 2) * 4
+        for alpha in (.41, .67, .98, 1.0):
+            data = render(normal, family, w, h, fixed_carrier, alpha=alpha)
+            expected = render(reference, family, w, h, fixed_carrier, alpha=alpha)
+            assert abs(data[point + 3] - round(alpha * 255)) <= 1, (family, alpha)
+            assert max(abs(data[point + c] - expected[point + c]) for c in range(3)) <= 10, (family, alpha)
     print(f"Now Bar {family}: actual GLES body, rails and caps match the profile-1 reference")
