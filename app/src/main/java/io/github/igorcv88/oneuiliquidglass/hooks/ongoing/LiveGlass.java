@@ -599,9 +599,7 @@ public final class LiveGlass {
         if (want && regionless(s, v)) {
             g.setRegionless(true);
             g.setGlass(true);
-            shown(s, v, g.showsGlass());
-            if (s.onSync != null) s.onSync.accept(v, g.showsGlass());
-            fade(s);
+            publishShown(s, v, g);
             render(s, "REGIONLESS", "samsungAncestor");
             if (before != g.showsGlass()) v.invalidate();
             return;
@@ -622,9 +620,7 @@ public final class LiveGlass {
             if (s.glass != g) return;
         }
         g.setGlass(want);
-        shown(s, v, g.showsGlass());
-        if (s.onSync != null) s.onSync.accept(v, g.showsGlass());
-        fade(s);
+        publishShown(s, v, g);
         render(s, g.showsGlass() ? "OWN_REGION" : "NATIVE", want ? "sync" : "unavailable");
         if (before != g.showsGlass()) v.invalidate();
     }
@@ -691,6 +687,22 @@ public final class LiveGlass {
         s.lastShown = on;
         if (s.onShown != null) s.onShown.accept(v, on);
     }
+    private void publishShown(State s, View host, LiveGlassDrawable material) {
+        boolean nowBar = s.surface == LiveSurface.NOWBAR;
+        if (nowBar) fade(s);
+        shown(s, host, material.showsGlass());
+        if (s.onSync != null) s.onSync.accept(host, material.showsGlass());
+        if (!nowBar) fade(s);
+    }
+
+    /** Media owns park/unpark and must synchronize immediately after it changes visibility. */
+    boolean syncNowBarMediaFade(View layer) {
+        State s = states.get(layer);
+        if (s == null || s.surface != LiveSurface.NOWBAR || s.glass == null) return false;
+        fade(s);
+        return s.glass.showsGlass() && Math.round(s.glass.regionFadeForTrace() * 255f) > 0;
+    }
+
     private void fade(State s) {
         View v = s.host.get();
         if (v == null || s.glass == null) return;
