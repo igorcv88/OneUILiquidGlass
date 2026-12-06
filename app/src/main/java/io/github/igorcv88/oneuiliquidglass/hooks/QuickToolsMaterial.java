@@ -193,7 +193,7 @@ final class QuickToolsMaterial implements View.OnLayoutChangeListener, View.OnAt
         @Override public void draw(Canvas canvas) {
             if (getBounds().isEmpty()) return;
             boolean optical = canvas.isHardwareAccelerated()
-                    && optics.drawOptics(canvas, getBounds(), corners, alpha);
+                    && optics.drawOptics(canvas, getBounds(), corners, alpha, true);
             if (!optical) {
                 fallback.setAlpha(alpha);
                 canvas.drawRoundRect(strokeBox, corners[0], corners[0], fallback);
