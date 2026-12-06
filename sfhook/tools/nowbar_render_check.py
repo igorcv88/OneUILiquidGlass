@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import math
 import sys
 
 os.environ.setdefault("EGL_PLATFORM", "surfaceless")
@@ -327,4 +328,39 @@ for family, vertex, directory, frag_name in families:
     for w, h, radius in [(426., 426., measured[3]), (426., 112., measured[3]),
                          (426., 593., 81.75)]:
         assert render(normal, family, w, h, radius)[:] == render(native_route, family, w, h, radius)[:]
-    print(f"Quick Tools {family}: local dp, scale, rounded bounds, optics and fallback passed")
+    # The encoded radius is the actual clip; the smaller decoded radius is
+    # only the refraction field. Probe both lighting distances after the real
+    # generated shader has run, including the circular/elliptic clip programs.
+    # Previously the 45-degree corner was ~4.2 px deeper than the straight rail,
+    # suppressing the narrow specular line and backdrop light on that arc.
+    probe_fragment, count = re.subn(
+        r"output_S1\.rgb = mix\(output_S1\.rgb,[^\n]*oulg_dbg[^\n]*\);",
+        "if (oulg_on > 0.0) output_S1.rgb = vec3("
+        "clamp(oulg_dp / 16.0, 0.0, 1.0), "
+        "clamp((1.0 - oulg_t) * oulg_bv / 16.0, 0.0, 1.0), 1.0) * output_S1.a;",
+        fragment)
+    assert count == 1, (family, "light-depth probe insertion")
+    light_probe = program(vertex, probe_fragment)
+    for density, scale in [(3., 1.0919231), (3., .87)]:
+        w, h, _, tag_radius = panel_geometry(density, scale)
+        pixels = render(light_probe, family, w, h, tag_radius, True)
+        for depth in (2.5, 8.5):
+            points = [(0., h - depth), (w - depth, 0.)]
+            for angle in (15., 45., 75.):
+                theta = math.radians(angle)
+                points.append((w - tag_radius + (tag_radius - depth) * math.cos(theta),
+                               h - tag_radius + (tag_radius - depth) * math.sin(theta)))
+            for qx, qy in points:
+                x, y = int(WIDTH / 2 + qx), int(HEIGHT / 2 + qy)
+                pos = (y * WIDTH + x) * 4
+                # Use the sampled pixel centre rather than the requested float.
+                dx = abs(x + .5 - WIDTH / 2) - (w - tag_radius)
+                dy = abs(y + .5 - HEIGHT / 2) - (h - tag_radius)
+                expected_depth = tag_radius - math.hypot(max(dx, 0.), max(dy, 0.)) - min(max(dx, dy), 0.)
+                assert pixels[pos + 3] > 240 and pixels[pos + 2] > 240, (
+                    family, density, scale, qx, qy, "light probe not admitted")
+                for channel in (0, 1):
+                    actual_depth = pixels[pos + channel] * 16. / pixels[pos + 3]
+                    assert abs(actual_depth - expected_depth) < 1.5, (
+                        family, density, scale, qx, qy, channel, actual_depth, expected_depth)
+    print(f"Quick Tools {family}: local dp, scale, rounded bounds, optics, fallback and curved light depth passed")
