@@ -538,7 +538,7 @@ struct oulg_profile { float core; int taps; float ramp; float sat; float tone; f
 // The optics this library implements, announced to the module (debug.oulg.sf.optics). 10: profile 3.
 // 11: profile 3 refraction and the edge light on every profile. 12: the library knows Clear Glass
 // (below); it does not mean Clear Glass is compiled: see debug.oulg.sf.clear.
-#define OULG_OPTICS_VERSION "20"
+#define OULG_OPTICS_VERSION "21"
 static const struct oulg_profile OULG_PROFILES_DEFAULT[OULG_PROFILES] = {
     {OULG_CORE_DEFAULT, OULG_HU_TAPS_DEFAULT, OULG_HU_RAMP_DEFAULT, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 1.0f, 0.0f, 1.0f,
      OULG_HU_BLOOM_DEFAULT, 0.0f, 0.0f, OULG_HU_BODYLENS_DEFAULT, 1.0f, OULG_HU_EDGE_DEFAULT,
@@ -1255,13 +1255,27 @@ static int oulg_lib_into(char *out, size_t cap, int external, int debug, const s
     if (wrap && !oulg_clear_field(out, cap, &at, debug, p, cl)) return 0;
 #ifdef OULG_NOWBAR_MOTION
     // Quick Tools retains the profile-1 bevel/light, but its deep body needs
-    // its own optical power and blur ramp. Compiled out of the other routes.
+    // its own optical power and blur ramp. The carrier also rounds the actual
+    // compositor clip more than the decoded physical lens. Straight rails
+    // coincide; arcs do not. Keep the transmitted image on the physical field
+    // and place the thin light/reflectance on the visible carrier contour.
+    // Compiled out of the other routes.
     if (!oulg_append(out, cap, &at, "%s",
         "highp vec2 oulg_qt_field(highp vec2 q, highp vec2 hs, highp float r) {\n"
         "  highp vec2 shift = oulg_field(q, hs, r, 2.50);\n"
         "  highp vec2 dome = -0.07 * q * (min(hs.x, hs.y) / max(hs, vec2(1.0)));\n"
         "  oulg_br = mix(4.0, 27.0, oulg_smootherstep(0.08 * r, 0.95 * r, oulg_dp));\n"
-        "  oulg_e -= dome;\n"
+        "  highp float clipR = r * (9.0 / 8.0);\n"
+        "  highp vec2 w = abs(q) - (hs - vec2(clipR));\n"
+        "  highp vec2 v = max(w, vec2(0.0));\n"
+        "  highp float l = length(v);\n"
+        "  highp vec2 n = l > 0.0 ? (v / l) * sign(q) : (w.x > w.y ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y)));\n"
+        "  oulg_dp = clipR - l - min(max(w.x, w.y), 0.0);\n"
+        "  oulg_e = n * max(oulg_dp - 2.0, 0.0) - shift - dome;\n"
+        "  highp float bevel = clamp(r * 0.42, 16.0, 56.0);\n"
+        "  oulg_bv = bevel;\n"
+        "  oulg_t = oulg_dp > 0.0 && oulg_dp < bevel ? 1.0 - oulg_dp / bevel : 0.0;\n"
+        "  oulg_n = n;\n"
         "  return shift + dome;\n"
         "}\n")) return 0;
 #endif
