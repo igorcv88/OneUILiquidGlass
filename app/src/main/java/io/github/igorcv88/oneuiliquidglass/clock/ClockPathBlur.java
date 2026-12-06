@@ -144,8 +144,10 @@ final class ClockPathBlur {
             boolean replaced = appliedInfo != null && held != null && held != appliedInfo;
             if (!replaced) {
                 nativeAccess.set(host, null);
-                if (host.getVisibility() == View.VISIBLE && restoreVisibility >= 0)
-                    host.setVisibility(restoreVisibility);
+                if (host.getVisibility() == View.VISIBLE) {
+                    if (restoreVisibility == View.INVISIBLE) host.setVisibility(View.INVISIBLE);
+                    else if (restoreVisibility == View.GONE) host.setVisibility(View.GONE);
+                }
                 host.invalidate();
             }
             android.util.Log.i("OULG_CLOCK", "CLOCK_PATH_BODY_CLEAR host="
