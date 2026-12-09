@@ -38,7 +38,7 @@ final class QsComposeGeometry {
         Object size = get(outside, "getSize-YbymL2g");
         if (!(size instanceof Long)) return false;
         long packed = (Long) size;
-        if ((int) (packed >>> 32) != width + 2 * inset || (int) packed != height + 2 * inset) return false;
+        if (!popupSizeMatches((int) (packed >>> 32), (int) packed, width, height, inset)) return false;
         try {
             Method outer = localToRoot(outside.getClass()), inner = localToRoot(inside.getClass());
             if (outer == null || inner == null) return false;
@@ -50,6 +50,13 @@ final class QsComposeGeometry {
         } catch (ReflectiveOperationException | RuntimeException e) {
             return false;
         }
+    }
+
+    static boolean popupSizeMatches(int outerW, int outerH, int width, int height, int inset) {
+        // Independent rounding at the end of the same Compose transition can differ by one px.
+        return inset > 0 && width > 0 && height > 0
+                && Math.abs(outerW - width - 2 * inset) <= 1
+                && Math.abs(outerH - height - 2 * inset) <= 1;
     }
 
     static boolean alignedPopupOrigin(long expected, long actual) {
@@ -81,21 +88,21 @@ final class QsComposeGeometry {
     }
 
     static final class Traversal {
-        private final java.util.IdentityHashMap<Object, AlphaPath> parents = new java.util.IdentityHashMap<>();
         private final java.util.IdentityHashMap<Object, Float> nodes = new java.util.IdentityHashMap<>();
         private final java.util.IdentityHashMap<Object, AlphaLink> links = new java.util.IdentityHashMap<>();
-        private record AlphaLink(Object parent, float own) {}
+        private final AlphaLink[] path = new AlphaLink[MAX_ANCESTORS];
         int layersRead, cacheHits, depthLimits;
 
-        private static final class AlphaPath {
-            final float alpha;
-            final int length;
-            AlphaPath(float alpha, int length) { this.alpha = alpha; this.length = length; }
+        private static final class AlphaLink {
+            final Object parent;
+            final float own;
+            int length;
+            float product;
+
+            AlphaLink(Object parent, float own) { this.parent = parent; this.own = own; }
         }
-        private static final AlphaPath END = new AlphaPath(1f, 0);
 
         void reset() {
-            parents.clear();
             nodes.clear();
             links.clear();
         }
@@ -108,35 +115,56 @@ final class QsComposeGeometry {
             Object attached = get(coordinator, "isAttached$1");
             if (attached == null) attached = get(coordinator, "isAttached");
             float alpha = Boolean.FALSE.equals(attached)
-                    || Boolean.FALSE.equals(get(layout, "isPlaced")) ? 0f : chain(coordinator, 0).alpha;
+                    || Boolean.FALSE.equals(get(layout, "isPlaced")) ? 0f : chain(coordinator);
             alpha = Float.isFinite(alpha) ? Math.max(0f, Math.min(1f, alpha)) : 0f;
             nodes.put(node, alpha);
             return alpha;
         }
 
-        private AlphaPath chain(Object coordinator, int depth) {
-            if (coordinator == null) return END;
-            if (depth >= MAX_ANCESTORS) { depthLimits++; return END; }
-            AlphaPath known = parents.get(coordinator);
-            if (known != null && known.length <= MAX_ANCESTORS - depth) { cacheHits++; return known; }
-            AlphaLink link = links.get(coordinator);
-            if (link == null) {
-                layersRead++;
-                Object layer = Reflect.read(coordinator, "layer");
-                Object source = Reflect.read(layer, "graphicsLayer");
-                if (source == null) source = Reflect.read(layer, "renderNode");
-                Object value = Reflect.read(Reflect.read(source, "impl"), "alpha");
-                if (!(value instanceof Number)) value = get(source, "getAlpha");
-                float own = value instanceof Number ? ((Number) value).floatValue() : 1f;
-                link = new AlphaLink(parent(coordinator), own);
-                links.put(coordinator, link);
+        private float chain(Object coordinator) {
+            int depth = 0;
+            int length = 0;
+            float product = 1f;
+            boolean complete = true;
+            while (coordinator != null) {
+                if (depth == MAX_ANCESTORS) {
+                    depthLimits++;
+                    complete = false;
+                    break;
+                }
+                AlphaLink link = links.get(coordinator);
+                if (link == null) {
+                    layersRead++;
+                    Object layer = Reflect.read(coordinator, "layer");
+                    Object source = Reflect.read(layer, "graphicsLayer");
+                    if (source == null) source = Reflect.read(layer, "renderNode");
+                    Object value = Reflect.read(Reflect.read(source, "impl"), "alpha");
+                    if (!(value instanceof Number)) value = get(source, "getAlpha");
+                    float own = value instanceof Number ? ((Number) value).floatValue() : 1f;
+                    link = new AlphaLink(parent(coordinator), own);
+                    links.put(coordinator, link);
+                }
+                if (link.length > 0 && link.length <= MAX_ANCESTORS - depth) {
+                    cacheHits++;
+                    product = link.product;
+                    length = link.length;
+                    break;
+                }
+                path[depth++] = link;
+                if (link.own <= 0f) break;
+                coordinator = link.parent;
             }
-            float own = link.own;
-            int beforeLimit = depthLimits;
-            AlphaPath suffix = own <= 0f ? END : chain(link.parent, depth + 1);
-            AlphaPath path = new AlphaPath(own * suffix.alpha, suffix.length + 1);
-            if (depthLimits == beforeLimit && Float.isFinite(path.alpha)) parents.put(coordinator, path);
-            return path;
+            while (depth > 0) {
+                AlphaLink link = path[--depth];
+                path[depth] = null;
+                product *= link.own;
+                length++;
+                if (complete && Float.isFinite(product)) {
+                    link.product = product;
+                    link.length = length;
+                }
+            }
+            return product;
         }
     }
 

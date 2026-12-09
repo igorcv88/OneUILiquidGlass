@@ -107,6 +107,7 @@ final class QuickSettingsEdgeLight {
         boolean consumed, nativeFillSuppressed;
         float detailRadius = -1f;
         float popupRadius = -1f;
+        float width, height, density;
         DrawFrame(Object node, Object scope) { this.node=node; this.scope=scope; }
     }
     private float ancestorAlpha, edgeFade;
@@ -546,6 +547,11 @@ final class QuickSettingsEdgeLight {
         if (edgeFade <= 0f) { e.release(); return false; }
         boolean outerDetail = QsDetailOwner.outer(e.spec.token.role);
         boolean popupCandidate = "container".equals(e.spec.token.role) && !popupNodes.isEmpty();
+        if (detailScene && !popupCandidate && !e.registeredPopup && "container".equals(e.spec.token.role)) {
+            e.awaitingVisibleDraw = e.bridge != null;
+            e.park();
+            return false;
+        }
         int cachedAlpha = outerDetail || e.registeredPopup ? 0 : edgeAlpha(edgeFade * traversal.alpha(node));
         if (!outerDetail && !popupCandidate && !e.registeredPopup && cachedAlpha == 0) {
             e.awaitingVisibleDraw = e.bridge != null;
@@ -561,7 +567,8 @@ final class QuickSettingsEdgeLight {
                 e.release(); return false;
             }
             // Samsung pads the background's box by the outline width (Compose rounds it to px).
-            int out = QuickSettingsGlass.edgeOutset(e.spec.border, (Float) getDensity.invoke(scope));
+            float density = (Float) getDensity.invoke(scope);
+            int out = QuickSettingsGlass.edgeOutset(e.spec.border, density);
             boolean alignPopup = popupCandidate && popupInset(node, e, w, h, out);
             if (e.registeredPopup && !alignPopup) {
                 // During remeasurement, the two bounds may be published on different passes.
@@ -703,7 +710,12 @@ final class QuickSettingsEdgeLight {
                         + " sceneGain=" + sceneGain() + " expansion=" + lastExpansion);
             }
             DrawFrame frame = drawing.get();
-            if (alignPopup && frame != null && frame.node == node) frame.popupRadius = radius;
+            if (frame != null && frame.node == node) {
+                frame.width = Float.intBitsToFloat((int) (size >>> 32));
+                frame.height = Float.intBitsToFloat((int) size);
+                frame.density = density;
+                if (alignPopup) frame.popupRadius = radius;
+            }
             if (outerDetail && frame != null && frame.node == node
                     && optics != null && QsCapsuleOptics.available()) {
                 frame.detailRadius = radius;
@@ -951,6 +963,9 @@ final class QuickSettingsEdgeLight {
         if (e == null) return;
         DrawFrame frame = drawing.get();
         boolean outerDetail = QsDetailOwner.outer(e.spec.token.role);
+        boolean popup = e.registeredPopup;
+        if (popup && (frame == null || frame.node != node || frame.popupRadius <= 0f)) return;
+        if (detailScene && !popup && "container".equals(e.spec.token.role)) return;
         if (outerDetail && (frame == null || frame.node != node
                 || !frame.nativeFillSuppressed || frame.detailRadius <= 0f)) return;
         // A slider drag: Samsung fades every other capsule, and their light goes with their
@@ -964,9 +979,11 @@ final class QuickSettingsEdgeLight {
         boolean sample = (++agslDrawCalls & 63) == 0;
         long started = sample ? android.os.SystemClock.elapsedRealtimeNanos() : 0L;
         try {
-            long size = (Long) getSize.invoke(scope);
-            float w = Float.intBitsToFloat((int) (size >>> 32)), h = Float.intBitsToFloat((int) size);
-            float density = (Float) getDensity.invoke(scope);
+            boolean recorded = frame != null && frame.node == node && frame.width > 0f;
+            long size = recorded ? 0L : (Long) getSize.invoke(scope);
+            float w = recorded ? frame.width : Float.intBitsToFloat((int) (size >>> 32));
+            float h = recorded ? frame.height : Float.intBitsToFloat((int) size);
+            float density = recorded ? frame.density : (Float) getDensity.invoke(scope);
             long isoNow = android.os.SystemClock.uptimeMillis();
             if (isolation.matches(e.spec.token.id, e.spec.token.role, w, h, isoNow)) {
                 learnIsolated(e);
@@ -999,7 +1016,6 @@ final class QuickSettingsEdgeLight {
             float normalizedOuter = QuickSettingsGlass.opticalRadius(requestedOuter, w + 2 * out, h + 2 * out);
             float radius = outerDetail ? frame.detailRadius
                     : (corner == null || normalizedOuter < 0f ? rawRadius : normalizedOuter - out);
-            boolean popup = frame != null && frame.node == node && frame.popupRadius > 0f;
             if (popup) radius = frame.popupRadius;
             float x = 0f, y = 0f;
             if (e.spec.outer < 1f) {

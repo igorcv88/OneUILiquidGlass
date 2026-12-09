@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class QsDetailGeometryTest {
+    @Test public void keepsMatchedInsetThroughIndependentPixelRounding() {
+        assertTrue(QsComposeGeometry.popupSizeMatches(1320, 1380, 1312, 1372, 4));
+        assertTrue(QsComposeGeometry.popupSizeMatches(1319, 1379, 1312, 1372, 4));
+        assertTrue(QsComposeGeometry.popupSizeMatches(1320, 1380, 1311, 1371, 4));
+        assertFalse(QsComposeGeometry.popupSizeMatches(1320, 1380, 1308, 1365, 4));
+        assertFalse(QsComposeGeometry.popupSizeMatches(1320, 1380, 652, 282, 4));
+    }
+
     @Test public void matchesPopupInsetInTransformedRootSpace() {
         // The local 4px inset becomes 2px under a half-scale transition.
         long expected = offset(102f, 202f);
