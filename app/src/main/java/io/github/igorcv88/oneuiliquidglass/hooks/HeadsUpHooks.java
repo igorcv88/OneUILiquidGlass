@@ -1583,6 +1583,7 @@ public final class HeadsUpHooks {
                     ShadeTone.materialFor(grid.whole(), current.lightBackdrop, true), model);
             Material opposite = ShadePerceptualPolicy.initial(sample,
                     ShadeTone.oppositeFor(grid.whole(), current.material, true), model);
+            shadePolicy.reweighOnRevision(Tuning.get().shadeLightAdapt);
             Material accepted = shadePolicy.offer(sample, proposal, opposite, model);
             ShadePerceptualPolicy.Trace trace = shadePolicy.lastTrace();
             if (Probe.trace && trace != null) Probe.log("SHADE_POLICY_SAMPLE", "generation=" + shadeOpens
@@ -2750,6 +2751,7 @@ public final class HeadsUpHooks {
             if (!SURFACE_POPUP.equals(toneSurface) || popupToneArrival != popupArrival) {
                 popupToneArrival = popupArrival;
                 toneSurface = SURFACE_POPUP; popupMeasureAt = 0; popupMeasuredAlpha = 0f; popupScene = null; popupGate.reset();
+                popupPolicy.reset(); popupMaterial = null;
                 // The pop-up slot is empty or stale: write the current veil before any step from it.
                 pushToneVeil();
                 toneSource = "native";
@@ -2774,6 +2776,8 @@ public final class HeadsUpHooks {
             long interval = entering || active ? POPUP_ENTER_MS : POPUP_MEASURE_MS;
             // A candidate change waits for its confirming measurement, which is taken early.
             if (popupGate.pending()) interval = Math.min(interval, Math.max(POPUP_ENTER_MS, popupGate.confirmIn(now)));
+            boolean policyOn = Tuning.get().huPolicy && Tuning.get().popupLock;
+            if (policyOn && popupPolicy.pending()) interval = Math.min(interval, Math.max(POPUP_ENTER_MS, popupPolicy.nextSampleMs()));
             if (now - popupMeasureAt < interval) {
                 // Not due yet (the interval grew as the pop-up settled): keep the timer armed for the
                 // rest of it, or the loop would stop once no other draw comes.
@@ -2789,6 +2793,7 @@ public final class HeadsUpHooks {
             v.postDelayed(popupPoke, interval);
             long requested = now;
             int arrival = popupArrival;
+            if (policyOn) { popupPolicySample(v, requested, arrival, !entering, alpha); return; }
             ShadeTone.measure(v, luma -> {
                 if (!SURFACE_POPUP.equals(toneSurface) || arrival != popupArrival) return;
                 if (liveCardGlass != null && (!v.isAttachedToWindow() || !v.isShown())) return;
@@ -2816,6 +2821,71 @@ public final class HeadsUpHooks {
                         " age=" + (android.os.SystemClock.uptimeMillis() - requested) + " measuredAlpha=" + String.format(java.util.Locale.ROOT, "%.2f", alpha));
             });
         }
+        /**
+         * Stage 2 (hupolicy): one measurement of a pop-up whose revisions follow HeadsUpPerceptualPolicy.
+         * The first sample and samples taken while it enters go through the existing acquisition (the
+         * side gate); from the first still, opaque sample the policy decides. {@code settled}: the
+         * pop-up neither faded nor moved since the previous measurement.
+         */
+        void popupPolicySample(View v, long requested, int arrival, boolean settled, float alpha) {
+            ShadeTone.measureSample(v, reading -> {
+                if (!SURFACE_POPUP.equals(toneSurface) || arrival != popupArrival) return;
+                if (liveCardGlass != null && (!v.isAttachedToWindow() || !v.isShown())) return;
+                long at = android.os.SystemClock.uptimeMillis();
+                float luma = reading[0];
+                ShadePerceptualPolicy.Sample sample = new ShadePerceptualPolicy.Sample(at, reading[0], reading[1],
+                        reading[2], reading[3], reading[4]);
+                boolean firstSample = !"sample".equals(toneSource);
+                if (!firstSample && (popupPolicy.started() || (settled && popupPolicy.acquired()))) {
+                    Tuning tt = Tuning.get();
+                    ShadePerceptualPolicy.Model model = new ShadePerceptualPolicy.Model(ShadeTone.lightText(), 0, 0,
+                            tt.shadeCap, tt.shadeLift, tt.veilMax, 0f, tt.live);
+                    Material current = popupMaterial;
+                    Material alternative = ShadeTone.materialFor(luma, popupScene, false);
+                    Material opposite = current == null ? alternative : ShadeTone.oppositeFor(luma, current, false);
+                    Material decision = popupPolicy.offer(sample, settled, alternative, opposite, model);
+                    if (Probe.trace) logTone("HU_POLICY_SAMPLE", v, "sample", luma, reading[1], " settled=" + settled
+                            + " sampleAgeMs=" + (at - requested) + " " + popupPolicy.describe());
+                    if (popupPolicy.pending()) { v.removeCallbacks(popupPoke); v.postDelayed(popupPoke, popupPolicy.nextSampleMs()); }
+                    if (decision == null) return;
+                    int before = measuredVeil;
+                    boolean wasSwapped = swapped;
+                    setTone(luma, false, decision);
+                    if (before != measuredVeil || wasSwapped != swapped) logTone("POPUP_CONTRAST", v, "policy", luma, reading[1],
+                            " age=" + (at - requested) + " measuredAlpha=" + String.format(java.util.Locale.ROOT, "%.2f", alpha));
+                    return;
+                }
+                // Acquisition: the existing first decision and side gate (ToneGate).
+                if (!firstSample) {
+                    boolean light = ShadeTone.lightBackdrop(luma, popupScene);
+                    boolean pendingBefore = popupGate.pending();
+                    Tuning tt = Tuning.get();
+                    boolean strong = io.github.igorcv88.oneuiliquidglass.glass.ToneGate.strong(luma, (tt.styleLo + tt.styleHi) * 0.5f);
+                    boolean commit = popupGate.offer(light, at, strong) && popupScene != null && light != popupScene;
+                    if (commit || popupGate.pending() != pendingBefore)
+                        logTone("POPUP_CONTRAST_GATE", v, "sample", luma, -1f, " reading=" + (light ? "light" : "dark")
+                                + " decided=" + (popupScene == null ? "none" : popupScene ? "light" : "dark") + " commit=" + commit + " strong=" + strong
+                                + " pending=" + popupGate.pending() + " sampleAgeMs=" + (at - requested) + " phase=acquisition");
+                    if (!commit) {
+                        // A sample on the acquired side refreshes the policy's reference sample.
+                        if (popupMaterial != null && !popupGate.pending() && light == popupScene) popupPolicy.acquired(sample, popupMaterial);
+                        if (popupGate.pending()) { v.removeCallbacks(popupPoke); v.postDelayed(popupPoke, POPUP_CONFIRM_MS); }
+                        return;
+                    }
+                } else popupGate.offer(ShadeTone.lightBackdrop(luma, popupScene), at);
+                int before = measuredVeil;
+                boolean wasSwapped = swapped;
+                toneSource = "sample";
+                setTone(luma, firstSample);
+                popupPolicy.acquired(sample, popupMaterial);
+                if (firstSample || before != measuredVeil || wasSwapped != swapped) logTone("POPUP_CONTRAST", v, "sample", luma, reading[1],
+                        " age=" + (at - requested) + " measuredAlpha=" + String.format(java.util.Locale.ROOT, "%.2f", alpha) + " phase=acquisition");
+            });
+        }
+        /** Stage 2: this arrival's perceptual policy (hupolicy) and the look it currently shows. */
+        final io.github.igorcv88.oneuiliquidglass.glass.HeadsUpPerceptualPolicy popupPolicy =
+                new io.github.igorcv88.oneuiliquidglass.glass.HeadsUpPerceptualPolicy();
+        Material popupMaterial;
         void logTone(String event, View v, String source, float luma, float bright, String extra) {
             Probe.log(event, "viewId=" + Integer.toHexString(System.identityHashCode(v)) + " source=" + source
                     + " luma=" + (Float.isNaN(luma) ? "na" : String.format(java.util.Locale.ROOT, "%.2f", luma))
@@ -2863,6 +2933,7 @@ public final class HeadsUpHooks {
             Material m = decision != null ? decision : palette
                     ? shadePalette.material : ShadeTone.materialFor(luma, shade ? shadeScene : popupScene, shade);
             if (shade) decidedLightSwap = m.swap && m.light;
+            if (SURFACE_POPUP.equals(toneSurface)) popupMaterial = m;
             // The native dark shade does not swap text, and therefore never selected DARK_GLASS.
             // Use the per-card veil for increases above the approved default; unlike the native
             // Samsung tint, this survives the global semalpha=0 transparency override.
@@ -2921,6 +2992,9 @@ public final class HeadsUpHooks {
             boolean revision = shade && decision != null && transition && !lockedShadeOpening()
                     && "legibility".equals(shadeGridState);
             boolean ramped = applyMeasuredVeil(veil, revision ? REVISION_RAMP_MS : VEIL_RAMP_MS);
+            // Stage 1 (shadelightadapt): the revision's Body brightness weight starts easing with the
+            // veil, not at the ramp's midpoint where the light style follows the text.
+            if (revision && Tuning.get().shadeLightAdapt) pushBodyLift();
             // The text moves with the start of the veil, not its midpoint: a decided change of side
             // shows at once (the ramp's midpoint held white text over a white app ~100 ms longer).
             // The glass's own light style (bright outline, stronger thickness shadow) still waits

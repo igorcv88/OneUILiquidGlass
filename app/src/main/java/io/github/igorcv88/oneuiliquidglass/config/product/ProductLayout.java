@@ -89,7 +89,7 @@ public final class ProductLayout {
                 new Group("light", R.string.group_light, "popuplinegain", "popuplinebase", "lightoutline"),
                 new Group("color", R.string.group_color, "lighttone"),
                 new Group("tone", R.string.group_tone, "veilmax", "stylelo", "stylehi", "shadecap", "shadelift"));
-        BEHAVIOR.put(Controls.Surface.HEADSUP, Collections.unmodifiableList(Arrays.asList("popuplock", "hufadecut", "headergap")));
+        BEHAVIOR.put(Controls.Surface.HEADSUP, Collections.unmodifiableList(Arrays.asList("popuplock", "hupolicy", "hufadecut", "headergap")));
         main(Controls.Surface.KEYGUARD, Route.STANDARD, "kgblurradius", "kgdarkfill", "lightglass", "kgrim", "kgglint");
         details(Controls.Surface.KEYGUARD, Route.STANDARD,
                 new Group("blur", R.string.group_blur, "pillglass", "pillblur"),
@@ -158,10 +158,10 @@ public final class ProductLayout {
                 new Group("light", R.string.group_light, "shadelinegain", "shadelinebase", "shadediffuse", "shadediffreach", "lightoutline"),
                 new Group("color", R.string.group_color, "lighttone", "panelcolor", "panelnativegray"),
                 new Group("tone", R.string.group_tone, "mediaart", "paneldim", "shadetone", "lockedshadetone", "textswap", "veilmax", "stylelo", "stylehi", "shadecap", "shadelift"));
-        BEHAVIOR.put(Controls.Surface.SHADE, Collections.unmodifiableList(Arrays.asList("shadeblur", "shadelocal", "shadescaleveil", "orphandraw", "shadefadecut", "headertone", "headergap")));
+        BEHAVIOR.put(Controls.Surface.SHADE, Collections.unmodifiableList(Arrays.asList("shadeblur", "shadelocal", "shadelightadapt", "shadescaleveil", "orphandraw", "shadefadecut", "headertone", "headergap")));
         dest(Destination.BEHAVIOR,
-                "headergap", "headertone", "hufadecut", "kgwinblur", "orphandraw", "popuplock",
-                "shadeblur", "shadefadecut", "shadelocal", "shadescaleveil");
+                "headergap", "headertone", "hufadecut", "hupolicy", "kgwinblur", "orphandraw",
+                "popuplock", "shadeblur", "shadefadecut", "shadelightadapt", "shadelocal", "shadescaleveil");
         dest(Destination.DETAIL,
                 "kgdarkalpha", "kglinebase", "kglinegain", "lightedge", "lightoutline", "lighttone",
                 "livedarkalpha", "liveoptics", "livesheen", "lockedshadetone", "mediaart", "panelcolor",

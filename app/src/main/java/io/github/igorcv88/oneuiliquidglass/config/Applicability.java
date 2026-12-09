@@ -243,12 +243,16 @@ public final class Applicability {
                 return standard || lens ? ACTIVE : inactive(NEEDS_STANDARD);
             case "popuplock":
                 return on("popuptone") ? ACTIVE : inactive("Ative o contraste medido no pop-up");
+            case "hupolicy":
+                if (!on("popuptone")) return inactive("Ative o contraste medido no pop-up");
+                return on("popuplock") ? ACTIVE : inactive("Ative o contraste estável");
             case "headertone":
                 if (!on("textswap")) return inactive("Ative o texto adaptativo");
                 return adaptiveShade() ? ACTIVE : inactive("Use a proteção Adaptativa");
             case "orphandraw":
             case "lockedshadetone":
             case "shadebodylift":
+            case "shadelightadapt":
             case "shadelocal":
             case "paneldim":
                 return adaptiveShade() ? ACTIVE : inactive("Use a proteção Adaptativa");

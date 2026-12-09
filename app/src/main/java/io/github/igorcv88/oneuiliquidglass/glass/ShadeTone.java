@@ -134,6 +134,8 @@ public final class ShadeTone implements CaptureHub.Client {
     }
     private final WeakReference<View> view;
     private final java.util.function.DoubleConsumer result;
+    /** Stage 2 (hupolicy): the whole reading instead of the mean alone (see {@link #measureSample}). */
+    private java.util.function.Consumer<float[]> stats;
     private boolean done;
     private boolean cancelled;
     private long freshAfter = -1;
@@ -144,6 +146,18 @@ public final class ShadeTone implements CaptureHub.Client {
     public static void measure(View card, java.util.function.DoubleConsumer result) {
         if (!CaptureHub.available()) { Probe.log("SHADE_TONE", "capture=unavailable"); return; }
         CaptureHub.register(new ShadeTone(card, result));
+    }
+
+    /**
+     * As {@link #measure}, with the reading the heads-up policy weighs: {@code {mean, p90, r, g, b}}
+     * (luma and mean sRGB channels, 0-1) of the same pixels {@link #measure} averages. Its mean is
+     * {@link #measure}'s value; the p90 and the colour come from the same pass (no second read).
+     */
+    public static void measureSample(View card, java.util.function.Consumer<float[]> result) {
+        if (!CaptureHub.available()) { Probe.log("SHADE_TONE", "capture=unavailable"); return; }
+        ShadeTone measurement = new ShadeTone(card, null);
+        measurement.stats = result;
+        CaptureHub.register(measurement);
     }
 
     /** A cancellable, fresh one-shot for transient surfaces. The returned lease also holds
@@ -304,7 +318,16 @@ public final class ShadeTone implements CaptureHub.Client {
         v.getLocationOnScreen(xy);
         Rect r = new Rect(xy[0], xy[1], xy[0] + v.getWidth(), xy[1] + v.getHeight());
         frame.retain();
+        java.util.function.Consumer<float[]> whole = stats;
         worker().post(() -> {
+            if (whole != null) {
+                float[] reading = sampleStats(frame, r);
+                MAIN.post(() -> {
+                    frame.release();
+                    if (!cancelled && reading != null) whole.accept(reading);
+                });
+                return;
+            }
             float luma = meanLuma(frame, r);
             MAIN.post(() -> {
                 frame.release();
@@ -335,6 +358,40 @@ public final class ShadeTone implements CaptureHub.Client {
             }
             return n == 0 ? -1f : (float) (sum / n / 255.0);
         } catch (RuntimeException e) { Probe.error("SHADE_TONE_FAILED", e); return -1f; }
+    }
+
+    /**
+     * {@code {mean, p90, r, g, b}} of the frame under the screen rect r on {@link #meanLuma}'s grid
+     * (every third pixel), or null if r lies outside it. Worker thread. The p90 comes from a
+     * 256-bin luma histogram.
+     */
+    private static float[] sampleStats(CaptureHub.Frame frame, Rect r) {
+        try {
+            if (!software(frame)) return null;
+            r = new Rect(r);
+            if (!r.intersect(frame.crop)) return null;
+            int x0 = Math.round((r.left - frame.crop.left) * frame.scale), y0 = Math.round((r.top - frame.crop.top) * frame.scale);
+            int x1 = Math.min(soft.getWidth(), Math.round((r.right - frame.crop.left) * frame.scale));
+            int y1 = Math.min(soft.getHeight(), Math.round((r.bottom - frame.crop.top) * frame.scale));
+            int[] histogram = new int[256];
+            double sum = 0; long sr = 0, sg = 0, sb = 0; int n = 0;
+            for (int y = Math.max(0, y0); y < y1; y += 3) {
+                for (int x = Math.max(0, x0); x < x1; x += 3) {
+                    int c = soft.getPixel(x, y);
+                    int red = (c >> 16) & 255, green = (c >> 8) & 255, blue = c & 255;
+                    double l = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+                    sum += l;
+                    histogram[Math.min(255, (int) Math.round(l))]++;
+                    sr += red; sg += green; sb += blue;
+                    n++;
+                }
+            }
+            if (n == 0) return null;
+            int rank = Math.min(n - 1, (int) (n * 0.9f)), seen = 0, bin = 0;
+            for (; bin < 255; bin++) { seen += histogram[bin]; if (seen > rank) break; }
+            return new float[] {(float) (sum / n / 255.0), bin / 255f,
+                    (float) (sr / (255.0 * n)), (float) (sg / (255.0 * n)), (float) (sb / (255.0 * n))};
+        } catch (RuntimeException e) { Probe.error("SHADE_TONE_FAILED", e); return null; }
     }
 
     /**

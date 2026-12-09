@@ -327,6 +327,18 @@ public final class Tuning {
      */
     public final boolean popupLock;
     /**
+     * Calibration round, stage 1 (debug.oulg.shadelightadapt, default 1, live): an in-session
+     * revision of the unlocked shade re-weighs Body brightness from the revision's own sample
+     * (ShadePerceptualPolicy.reweighOnRevision). 0: the opening's weight is kept (PR 233).
+     */
+    public final boolean shadeLightAdapt;
+    /**
+     * Calibration round, stage 2 (debug.oulg.hupolicy, default 0, live): a heads-up that already has
+     * its look revises it on the shade's perceptual rules (HeadsUpPerceptualPolicy) instead of the
+     * side gate. 0: the gate, as before. Needs popuplock=1.
+     */
+    public final boolean huPolicy;
+    /**
      * A row with no card of its own in the open shade (a minimised group's) takes the scene's text
      * tone at its own pre-draw (debug.oulg.orphandraw, default 1, 26/10); 0 waits for the passes at
      * the capture and 300 ms / 1 s after, which left it white for a few frames.
@@ -560,6 +572,8 @@ public final class Tuning {
         statusIconDarkInk = iconColor("statusdarkink", "ffffff");
         popupTone = number("popuptone", 1f) >= 1f;
         popupLock = number("popuplock", 1f) >= 1f;
+        shadeLightAdapt = number("shadelightadapt", 1f) >= 1f;
+        huPolicy = number("hupolicy", 0f) >= 1f;
         orphanDraw = number("orphandraw", 1f) >= 1f;
         shadeLocal = number("shadelocal", 0f) >= 1f;
         panelDim = clamp(number("paneldim", 0.08f), 0f, 0.4f);
@@ -706,6 +720,7 @@ public final class Tuning {
                 + " kglinegain=" + lockscreenLineGain + " shadelinegain=" + shadeLineGain
                 + " popuplinebase=" + popupLineBase + " kglinebase=" + lockscreenLineBase + " shadelinebase=" + shadeLineBase
                 + " lockedshadetone=" + lockedShadeTone + " shadediffuse=" + shadeDiffuse + " shadediffreach=" + shadeDiffReach + " shadebodylift=" + shadeBodyLift
+                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy
                 + " energymode=" + energyMode + " energythreshold=" + energyThreshold + " energyhysteresis=" + energyHysteresis
                 + " energysurfaces=" + energySurfaces + " energycharging=" + energyCharging + " energysaver=" + energySaver;
     }

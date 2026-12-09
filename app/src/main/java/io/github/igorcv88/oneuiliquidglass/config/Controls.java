@@ -599,6 +599,18 @@ public final class Controls {
                         + " verdade, confirmado por uma segunda leitura; a troca é suave. Desligado,"
                         + " cada leitura vale na hora.")
                 .show(BEHAV, Channel.NONE));
+        put(c("hupolicy", "Política perceptual").fmt(Format.TOGGLE).in(BEHAVIOR, ADV)
+                .on(HU)
+                .help("Experimental: depois do primeiro aspecto, o pop-up só muda o contraste quando o"
+                        + " texto em uso fica ilegível sobre o novo fundo, com as regras da central:"
+                        + " pequenas mudanças e lampejos são ignorados, perdas graves são confirmadas"
+                        + " em 150 ms e moderadas em 450 ms. Desligado, vale o portão anterior.")
+                .show(BEHAV, Channel.NONE));
+        put(c("shadelightadapt", "Brilho do corpo nas revisões").fmt(Format.TOGGLE)
+                .in(BEHAVIOR, ADV).on(SH)
+                .help("Quando a central aberta muda de material, o brilho do corpo segue o novo"
+                        + " fundo em vez do fundo da abertura. Desligado, mantém o peso da abertura.")
+                .show(BEHAV, Channel.NONE));
         put(c("orphandraw", "Tom certo desde o primeiro quadro").fmt(Format.TOGGLE)
                 .in(BEHAVIOR, ADV).on(SH)
                 .help("Linhas de grupos minimizados recebem o tom da central já no primeiro"

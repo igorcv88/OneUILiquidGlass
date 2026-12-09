@@ -15,6 +15,7 @@
     <string name="control_description_hublurpath">Selects where pop-up blur is drawn with the dynamic lens; for comparing the residual backdrop.</string>
     <string name="control_description_hufadecut">Sets the pop-up opacity from which its lens and blur appear while it slides in.</string>
     <string name="control_description_huoptics">Selects the dynamic lens material used on pop-ups.</string>
+    <string name="control_description_hupolicy">Experimental (stage 2): after its first look, a pop-up changes contrast only when the text in use is predicted illegible on the new background, with the shade\'s perceptual rules: small changes and short flashes are ignored, a severe loss of legibility is confirmed in 150 ms, a moderate one in 450 ms, and an unneeded correction is removed after 900 ms. Samples taken while the pop-up moves decide nothing. Off, the earlier side gate applies. Needs stable contrast. Live.</string>
     <string name="control_description_hz">Sets the pop-up capture rate in capture mode.</string>
     <string name="control_description_hzkg">Sets the lock screen capture rate when capture is needed.</string>
     <string name="control_description_iconcardsize">Scales only treated notification glyphs inside their existing slots in the shade, heads-up and lock screen. Unmodified icons keep their native size.</string>
@@ -220,6 +221,7 @@
     <string name="control_description_shadefadecut">Sets the opacity below which card blur is removed while the shade closes.</string>
     <string name="control_description_shadeglint">Adjusts the corner highlight on notification shade cards.</string>
     <string name="control_description_shadelift">Sets the background luminance threshold for lightening behind dark text.</string>
+    <string name="control_description_shadelightadapt">When the open unlocked shade revises its material (the backdrop changed and the text swapped or the veil changed), Body brightness takes the weight a shade opened over the new backdrop would take: full over dark backgrounds, progressively less over bright ones. Off, the weight decided at the opening is kept, so a shade opened over a dark app kept its whole lift on the light glass it switched to. Live.</string>
     <string name="control_description_shadelightglass">Adjusts light glass opacity on notification shade cards.</string>
     <string name="control_description_shadelinebase">Adds a uniform floor of brightness to the outer hairline of notification shade cards, the same on every side, so dark parts of the outline do not disappear. Independent of light direction and of the line light gain. 0 keeps the approved appearance.</string>
     <string name="control_description_shadelinegain">Fine-tunes only the outer hairline light on notification shade cards; default 1.30x. Does not change the fill, internal highlights, blur, or Now Bar.</string>

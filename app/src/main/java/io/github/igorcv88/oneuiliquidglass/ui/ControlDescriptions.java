@@ -23,6 +23,7 @@ final class ControlDescriptions {
             case "hublurpath": return R.string.control_description_hublurpath;
             case "hufadecut": return R.string.control_description_hufadecut;
             case "huoptics": return R.string.control_description_huoptics;
+            case "hupolicy": return R.string.control_description_hupolicy;
             case "hz": return R.string.control_description_hz;
             case "hzkg": return R.string.control_description_hzkg;
             case "iconcardsize": return R.string.control_description_iconcardsize;
@@ -228,6 +229,7 @@ final class ControlDescriptions {
             case "shadefadecut": return R.string.control_description_shadefadecut;
             case "shadeglint": return R.string.control_description_shadeglint;
             case "shadelift": return R.string.control_description_shadelift;
+            case "shadelightadapt": return R.string.control_description_shadelightadapt;
             case "shadelightglass": return R.string.control_description_shadelightglass;
             case "shadelinebase": return R.string.control_description_shadelinebase;
             case "shadelinegain": return R.string.control_description_shadelinegain;

@@ -1,6 +1,13 @@
 package io.github.igorcv88.oneuiliquidglass.glass;
 
-/** Decision state for one unlocked Shade opening. Sampling and renderer updates are external. */
+/**
+ * Decision state for one unlocked Shade opening. Sampling and renderer updates are external.
+ *
+ * <p>The same decision rules (dead band, relevance against the accepted deficit, confirmation scaled
+ * to the severity, cancellation by a contrary sample, removal of a correction no longer needed) also
+ * serve the heads-up ({@link HeadsUpPerceptualPolicy}) with that surface's own {@link Timing}: a
+ * heads-up lives for seconds, so the shade's confirmation would often outlast it.</p>
+ */
 public final class ShadePerceptualPolicy {
     // The physical replay has 49 of 64 follow-up readings inside this band.
     static final float DEAD_BAND = .01f;
@@ -29,8 +36,53 @@ public final class ShadePerceptualPolicy {
         }
     }
 
+    /**
+     * {@code veilDrawn}: whether the material's veil reaches the rendered body. False for the
+     * heads-up on the compositor lens routes, which keep the native region tint and use the veil
+     * only for the text and edge transition (BackgroundBlurBridge: only the Live route draws it);
+     * the body is then predicted from the native tint alone, and only an ink change can repair it.
+     */
     public record Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
-                        float maxVeil, float bodyGain) {}
+                        float maxVeil, float bodyGain, boolean veilDrawn) {
+        public Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
+                     float maxVeil, float bodyGain) {
+            this(nativeLightInk, nativeTint, fill, cap, lift, maxVeil, bodyGain, true);
+        }
+    }
+
+    /**
+     * The surface's clock. {@code persistentMs}: confirmation of a worsening up to PERSISTENT;
+     * {@code extremeMs}: from EXTREME (linear between); {@code relaxMs}: how long a correction must
+     * be unneeded before it is removed; {@code minSampleMs}/{@code idleSampleMs}: sampling while a
+     * change is pending / while nothing is.
+     */
+    public record Timing(long persistentMs, long extremeMs, long relaxMs, long minSampleMs, long idleSampleMs) {
+        /** Confirmation time for a worsening of {@code severity} beyond the baseline (luma). */
+        public long confirm(float severity) {
+            if (severity <= PERSISTENT) return persistentMs;
+            if (severity >= EXTREME) return extremeMs;
+            float t = (severity - PERSISTENT) / (EXTREME - PERSISTENT);
+            return Math.round(persistentMs + t * (extremeMs - persistentMs));
+        }
+    }
+
+    private final Timing timing;
+    /**
+     * Calibration round (stage 1): whether an accepted revision re-weighs Body brightness from its own
+     * sample (debug.oulg.shadelightadapt, default on). Off, the weight stays the opening's, the #233
+     * behaviour: a shade opened over a dark app (weight 1) kept the whole lift on the light glass it
+     * switched to over a light one, and one opened over a light app kept almost none back over a dark
+     * one, so the card read as another material after the switch.
+     */
+    private boolean reweigh = true;
+
+    public ShadePerceptualPolicy() { this(null); }
+    /** A policy on {@code timing}'s clock (null: the shade's). */
+    public ShadePerceptualPolicy(Timing timing) { this.timing = timing == null ? SHADE : timing; }
+
+    /** See {@link #reweigh}. */
+    public void reweighOnRevision(boolean on) { reweigh = on; }
+    public Timing timing() { return timing; }
 
     private Sample reference;
     private Material current;
@@ -86,6 +138,8 @@ public final class ShadePerceptualPolicy {
     static final long MIN_SAMPLE_MS = 100;
     /** Veil alpha (0-255) a correction must exceed what the sample needs by before it is removed. */
     static final int RELAX_VEIL_STEP = 8;
+    /** The unlocked shade's clock (PR 233's approved values). */
+    public static final Timing SHADE = new Timing(SAMPLE_MS, EXTREME_CONFIRM_MS, RELAX_CONFIRM_MS, MIN_SAMPLE_MS, SAMPLE_MS);
 
     /** One sample's evaluation (SHADE_POLICY_SAMPLE): never per frame, one per offered sample. */
     public record Trace(long captured, float mean, float bright, float referenceMean, float deficit,
@@ -110,21 +164,29 @@ public final class ShadePerceptualPolicy {
     public Trace lastTrace() { return last; }
 
     /** Confirmation time for a worsening of {@code severity} beyond the baseline (luma). */
-    static long confirmMs(float severity) {
-        if (severity <= PERSISTENT) return SAMPLE_MS;
-        if (severity >= EXTREME) return EXTREME_CONFIRM_MS;
-        float t = (severity - PERSISTENT) / (EXTREME - PERSISTENT);
-        return Math.round(SAMPLE_MS + t * (EXTREME_CONFIRM_MS - SAMPLE_MS));
-    }
+    static long confirmMs(float severity) { return SHADE.confirm(severity); }
 
     /**
      * When the next sample should be taken: SAMPLE_MS while nothing is pending, a third of the pending
      * confirmation (at least MIN_SAMPLE_MS) while a change waits for it.
      */
     public long nextSampleMs() {
-        if (pendingSince < 0) return SAMPLE_MS;
-        long confirm = pendingDirection == RELAX ? RELAX_CONFIRM_MS : confirmMs(pendingSeverity);
-        return Math.max(MIN_SAMPLE_MS, Math.min(SAMPLE_MS, confirm / 3));
+        if (pendingSince < 0) return timing.idleSampleMs();
+        return Math.max(timing.minSampleMs(), Math.min(timing.idleSampleMs(), pendingConfirm() / 3));
+    }
+
+    private long pendingConfirm() {
+        return pendingDirection == RELAX ? timing.relaxMs() : timing.confirm(pendingSeverity);
+    }
+
+    /**
+     * Drops a change waiting for confirmation without deciding anything: its samples no longer
+     * describe the same backdrop (the heads-up moved). Returns whether one was pending.
+     */
+    public boolean cancelPending() {
+        boolean was = pendingSince >= 0;
+        pendingSince = -1;
+        return was;
     }
 
     /** Whether a change is waiting for confirmation. */
@@ -175,7 +237,7 @@ public final class ShadePerceptualPolicy {
             return trace(next, deficit, "pending", "worse", was, alternative, null);
         }
         pendingSeverity = Math.min(pendingSeverity, severity);
-        long confirm = confirmMs(pendingSeverity);
+        long confirm = timing.confirm(pendingSeverity);
         if (next.captured - pendingSince < confirm)
             return trace(next, deficit, "pending", "worse", "waiting", alternative, null);
         Material repair = repair(next, model, lightInk, target);
@@ -196,7 +258,7 @@ public final class ShadePerceptualPolicy {
             pendingSince = -1;
             return trace(next, deficit, "hold", "noGain", "cancelled", alternative, null);
         }
-        return accept(next, deficit, accepted, remaining, "worse", alternative);
+        return accept(next, deficit, accepted, remaining, "worse", model);
     }
 
     /** No worsening: remove a correction the sample no longer needs, after RELAX_CONFIRM_MS. */
@@ -223,20 +285,26 @@ public final class ShadePerceptualPolicy {
             pendingDirection = RELAX;
             return trace(next, deficit, "pending", "relax", was, alternative, null);
         }
-        if (next.captured - pendingSince < RELAX_CONFIRM_MS)
+        if (next.captured - pendingSince < timing.relaxMs())
             return trace(next, deficit, "pending", "relax", "waiting", alternative, null);
-        return accept(next, deficit, alternative, Math.max(0f, altDeficit), "relax", alternative);
+        return accept(next, deficit, alternative, Math.max(0f, altDeficit), "relax", model);
     }
 
     private Material accept(Sample next, float deficit, Material accepted, float remaining, String reason,
-                            Material alternative) {
+                            Model model) {
         String from = current.style() + "/" + Integer.toHexString(current.veil);
         long pendingMs = next.captured - pendingSince;
-        long confirm = pendingDirection == RELAX ? RELAX_CONFIRM_MS : confirmMs(pendingSeverity);
+        long confirm = pendingConfirm();
         current = accepted;
         reference = next;
         pendingSince = -1;
         baseline = Math.max(0f, remaining);
+        if (reweigh) {
+            // The accepted material is drawn with the weight an opening over this sample would take,
+            // and its accepted deficit is measured with that weight (as start() does).
+            bodyWeight = BodyLift.adaptiveWeight(next.mean, next.bright);
+            baseline = Math.max(0f, deficit(next, accepted, model, bodyWeight));
+        }
         last = new Trace(next.captured, next.mean, next.bright, next.mean, deficit, baseline, "accept", reason,
                 "confirmed", pendingMs, confirm, from, accepted.style() + "/" + Integer.toHexString(accepted.veil));
         return accepted;
@@ -245,7 +313,7 @@ public final class ShadePerceptualPolicy {
     private Material trace(Sample next, float deficit, String decision, String reason, String confirm,
                            Material alternative, Material accepted) {
         long pendingMs = pendingSince < 0 ? -1 : next.captured - pendingSince;
-        long confirmMs = pendingSince < 0 ? -1 : pendingDirection == RELAX ? RELAX_CONFIRM_MS : confirmMs(pendingSeverity);
+        long confirmMs = pendingSince < 0 ? -1 : pendingConfirm();
         last = new Trace(next.captured, next.mean, next.bright, reference.mean, deficit, baseline, decision, reason,
                 confirm, pendingMs, confirmMs, current.style() + "/" + Integer.toHexString(current.veil),
                 alternative == null ? "none" : alternative.style() + "/" + Integer.toHexString(alternative.veil));
@@ -300,7 +368,8 @@ public final class ShadePerceptualPolicy {
         float shoulder = lightInk ? BodyLift.effectiveLuma(sample.mean, sample.bright) - sample.mean : 0f;
         float[] rgb = {clamp(sample.r + shoulder), clamp(sample.g + shoulder), clamp(sample.b + shoulder)};
         float[] body = new float[3], illumination = new float[3];
-        int blurTint = material.swap ? material.veil : VeilMath.over(material.veil, model.nativeTint);
+        int blurTint = !model.veilDrawn ? model.nativeTint
+                : material.swap ? material.veil : VeilMath.over(material.veil, model.nativeTint);
         BodyLift.body(rgb, new int[]{blurTint, model.fill}, body);
         BodyLift.delta(body, model.bodyGain * weight, lightInk, model.cap, illumination);
         BodyLift.limitHighlights(illumination, sample.bright);

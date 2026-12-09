@@ -17,6 +17,7 @@
     <string name="control_title_7539e6503800">Long edges</string>
     <string name="control_title_591efde78abf">Basal line brightness</string>
     <string name="control_title_65415d4c502d">Body brightness</string>
+    <string name="control_title_9bb4558fb973">Body brightness on revisions</string>
     <string name="control_title_bf8389203ea5">Dark glass brightness</string>
     <string name="control_title_f40464148fea">Specular highlight</string>
     <string name="control_title_6953361f458b">Top sheen</string>
@@ -148,6 +149,7 @@
     <string name="control_title_ba772fd6f59e">Notification icon source</string>
     <string name="control_title_abd91248a5f8">Switch to light glass above</string>
     <string name="control_title_78ce3c71cf94">Customize discs on colored background</string>
+    <string name="control_title_64311d29a8ae">Perceptual policy</string>
     <string name="control_title_826f38ede54d">Brightness and volume fill · light</string>
     <string name="control_title_599afd53d532">Brightness and volume fill · colored</string>
     <string name="control_title_0f2fb98bb549">Contrast protection</string>

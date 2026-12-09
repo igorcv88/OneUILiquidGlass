@@ -25,6 +25,7 @@ final class ControlTitles {
             case "Bordas longas": return R.string.control_title_7539e6503800;
             case "Brilho basal da linha": return R.string.control_title_591efde78abf;
             case "Brilho do corpo": return R.string.control_title_65415d4c502d;
+            case "Brilho do corpo nas revisões": return R.string.control_title_9bb4558fb973;
             case "Brilho do vidro escuro": return R.string.control_title_bf8389203ea5;
             case "Brilho especular": return R.string.control_title_f40464148fea;
             case "Brilho no topo": return R.string.control_title_6953361f458b;
@@ -156,6 +157,7 @@ final class ControlTitles {
             case "Origem dos ícones de notificações": return R.string.control_title_ba772fd6f59e;
             case "Passar ao vidro claro acima de": return R.string.control_title_abd91248a5f8;
             case "Personalizar discos no fundo colorido": return R.string.control_title_78ce3c71cf94;
+            case "Política perceptual": return R.string.control_title_64311d29a8ae;
             case "Preenchimento · brilho e volume · claro": return R.string.control_title_826f38ede54d;
             case "Preenchimento · brilho e volume · colorido": return R.string.control_title_599afd53d532;
             case "Proteção de contraste": return R.string.control_title_0f2fb98bb549;
