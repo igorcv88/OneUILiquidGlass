@@ -133,13 +133,16 @@ def field(qx, qy, hs, r, band_f=0.60, amp=0.30, l0=0.03, g=2.0):
 
 def bilinear(img, x, y):
     """Bilinear read clamped to the texture (textureLod on a clamp-to-edge texture). The integer cell
-    is clamped after the conversion as well: CI's runner indexed one past the last row from a clamped
-    float that the host did not (a platform difference in the float-to-int path)."""
+    is clamped after the conversion as well, with min/max rather than np.clip: CI's runner indexed one
+    past the last row through two np.clip calls that the host (numpy 2.2.6 and 2.5.3) never did."""
     x = np.asarray(x, np.float64); y = np.asarray(y, np.float64)
     assert np.isfinite(x).all() and np.isfinite(y).all(), "non-finite sample coordinate"
     h, w = img.shape[0], img.shape[1]
-    x = np.clip(x, 0.0, w - 1.0); y = np.clip(y, 0.0, h - 1.0)
-    x0 = np.clip(np.floor(x).astype(np.int64), 0, w - 2); y0 = np.clip(np.floor(y).astype(np.int64), 0, h - 2)
+    x = np.minimum(np.maximum(x, 0.0), w - 1.0); y = np.minimum(np.maximum(y, 0.0), h - 1.0)
+    x0 = np.minimum(np.maximum(np.floor(x).astype(np.int64), 0), w - 2)
+    y0 = np.minimum(np.maximum(np.floor(y).astype(np.int64), 0), h - 2)
+    assert 0 <= y0.min() and y0.max() <= h - 2 and 0 <= x0.min() and x0.max() <= w - 2, \
+        ("cell out of range", img.shape, y0.min(), y0.max(), x0.min(), x0.max(), float(y.max()), float(x.max()))
     fx = (x - x0)[..., None]; fy = (y - y0)[..., None]
     a, b, c, d = img[y0, x0], img[y0, x0 + 1], img[y0 + 1, x0], img[y0 + 1, x0 + 1]
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
