@@ -63,6 +63,7 @@
     <string name="control_description_panelblurcap">Limita o desfoque atrás das notificações e da central de controle. Nativo deixa a Samsung definir o desfoque.</string>
     <string name="control_description_panelcolor">Ajusta a cor e a opacidade do fundo da central independentemente dos cartões.</string>
     <string name="control_description_paneldim">Escurece o fundo da central sobre aplicativos claros no tema escuro.</string>
+    <string name="control_description_paneldimramp">Tempo em que o escurecimento do painel da central entra depois da decisão de contraste ao abrir, em ms. 0 aplica de uma vez (comportamento anterior).</string>
     <string name="control_description_panelnativegray">Restaura o ajuste de cor cinza nativo da Samsung sobre o fundo da central.</string>
     <string name="control_description_perf">Registra o tempo dos hooks para diagnóstico; a medição tem custo de desempenho.</string>
     <string name="control_description_pillblur">Controla o desfoque do resumo de ícones de notificações da tela de bloqueio.</string>

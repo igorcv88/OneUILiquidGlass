@@ -154,6 +154,10 @@
     "Darkens the shade background over light apps in dark theme.",
     "Escurece o fundo da central sobre aplicativos claros no tema escuro."
   ],
+  "paneldimramp": [
+    "Time over which the shade panel's dim fades in after the opening's contrast decision, in ms. 0 applies it at once (previous behaviour).",
+    "Tempo em que o escurecimento do painel da central entra depois da decisão de contraste ao abrir, em ms. 0 aplica de uma vez (comportamento anterior)."
+  ],
   "panelblurcap": [
     "Limits background blur behind notifications and Quick Settings. Native lets Samsung choose the blur.",
     "Limita o desfoque atrás das notificações e da central de controle. Nativo deixa a Samsung definir o desfoque."

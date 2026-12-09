@@ -71,6 +71,7 @@ final class ControlDescriptions {
             case "panelblurcap": return R.string.control_description_panelblurcap;
             case "panelcolor": return R.string.control_description_panelcolor;
             case "paneldim": return R.string.control_description_paneldim;
+            case "paneldimramp": return R.string.control_description_paneldimramp;
             case "panelnativegray": return R.string.control_description_panelnativegray;
             case "perf": return R.string.control_description_perf;
             case "pillblur": return R.string.control_description_pillblur;

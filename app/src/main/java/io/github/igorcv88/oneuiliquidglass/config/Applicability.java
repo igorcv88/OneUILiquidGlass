@@ -259,6 +259,7 @@ public final class Applicability {
             case "shadebodychromagain":
             case "shadelocal":
             case "paneldim":
+            case "paneldimramp":
                 return adaptiveShade() ? ACTIVE : inactive("Use a proteção Adaptativa");
             case "shadescaleveil":
                 if (adaptiveShade()) return inactive("Sem efeito na proteção Adaptativa");

@@ -105,6 +105,7 @@ Gerada por `ControlMatrixTest` a partir de `SettingsRegistry`, `Controls`, `Appl
 | `shadelocal` | Medir cada cartão | Central | Cor e contraste · advanced | boolean · 0 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `lockedshadetone` | Tom adaptativo sobre o bloqueio | Central | Cor e contraste · advanced | boolean · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `paneldim` | Escurecer o painel | Central | Cor e contraste · standard | float · 0–0.4 · 0.08 | glass/BackgroundBlurBridge, glass/SemBlurBridge, hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | faithful · panel_dim | CM, SC, PT |
+| `paneldimramp` | Entrada do escurecimento | Central | Cor e contraste · advanced | int · 0–600 · 240 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM, SC |
 | `panelblurcap` | Desfoque do fundo da central | Central | Vidro e desfoque · standard | int · -1–400 · 70 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM, SC |
 | `panelnativegray` | Véu cinza da Samsung | Central | Cor e contraste · standard | boolean · 0 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `panelcolor` | Cor do fundo da central | Central | Cor e contraste · standard | rgb · 00000000 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |

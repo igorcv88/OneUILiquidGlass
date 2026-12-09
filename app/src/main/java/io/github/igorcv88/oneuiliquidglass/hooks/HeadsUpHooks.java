@@ -1524,7 +1524,11 @@ public final class HeadsUpHooks {
             float dim = tuning.panelDim;
             int overlay = shade ? tuning.panelColor : 0;
             int color = overlay == 0 ? panelOwnColor : ShadeTone.overNative(overlay, panelOwnColor);
-            panelApplied = panelDim && dim > 0f ? ShadeTone.overNative(Math.round(255f * dim) << 24, color) : color;
+            // R5: the dim eases in from the decision (DimRamp), never as one step of the whole panel.
+            float dimLevel = panelDim ? io.github.igorcv88.oneuiliquidglass.glass.DimRamp.level(
+                    android.os.SystemClock.uptimeMillis(), panelDimStart, tuning.panelDimRampMs) : 0f;
+            int dimAlpha = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.alpha(dim, dimLevel);
+            panelApplied = dimAlpha > 0 ? ShadeTone.overNative(dimAlpha << 24, color) : color;
             panelAppliedRadius = radius == null ? nativeRadius : shade
                     ? io.github.igorcv88.oneuiliquidglass.glass.PanelBlurPolicy.radius(panelOwnRadius, tuning.panelBlurCap)
                     : panelOwnRadius;
@@ -1535,7 +1539,8 @@ public final class HeadsUpHooks {
             panelStruct(info, tuning);
             // Stage A2: what a refracting shade card must match of this panel (its blur's progress and
             // the module's dim). Only the expanded unlocked shade counts.
-            shadePanel(panelAppliedRadius, tuning.panelBlurCap, panelDim && dim > 0f ? dim : 0f,
+            shadePanel(panelAppliedRadius, tuning.panelBlurCap,
+                    panelDim && dim > 0f && io.github.igorcv88.oneuiliquidglass.glass.DimRamp.cardsDimmed(dimLevel) ? dim : 0f,
                     barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded));
             if (Probe.trace) {
                 String diag = "shade=" + shade + " bar=" + barState + " nativeRadius=" + panelOwnRadius + " appliedRadius=" + panelAppliedRadius
@@ -1688,17 +1693,69 @@ public final class HeadsUpHooks {
         try { View.class.getMethod("semSetBlurInfo",Class.forName("android.view.SemBlurInfo")).invoke(host,panelInfo); }
         catch(ReflectiveOperationException|RuntimeException e){Probe.error("PANEL_BLUR_REFRESH_FAILED",e);}
     }
-    /** Turns the panel dim on for this opening's scene, and sets the panel's blur again so it shows now. */
+    /**
+     * Turns the panel dim on for this opening's scene. R5: from this decision the dim eases in over
+     * paneldimramp ms (DimRamp); the panel's blur is set again every frame until it is whole
+     * (dimRampFrame), and SystemUI's own blur calls meanwhile take the same level.
+     */
     private void panelDim(boolean on) {
         if (panelDim == on) return;
         panelDim = on;
-        Probe.log("PANEL_DIM", "on=" + on + " alpha=" + Tuning.get().panelDim);
+        long now = android.os.SystemClock.uptimeMillis();
+        int ramp = Tuning.get().panelDimRampMs;
+        panelDimStart = now;
+        Probe.log("PANEL_DIM", "on=" + on + " alpha=" + Tuning.get().panelDim + " rampMs=" + ramp
+                + " tFromOpen=" + (now - shadeOpenAt) + " nativeRadius=" + panelOwnRadius);
         View host = panelHost == null ? null : panelHost.get();
         // Turned off only by the closing shade, whose own blur calls restore the colour: setting the
-        // last (fully open) blur again there would flash it back.
-        if (!on || host == null || panelInfo == null) return;
+        // last (fully open) blur again there would flash it back. A ramp in progress just stops.
+        if (!on) { stopDimRamp("off"); return; }
+        if (host == null || panelInfo == null) return;
+        if (ramp <= 0) {
+            try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
+            catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); }
+            return;
+        }
+        dimRampFrames = 0;
+        dimRampMidLogged = false;
+        if (!dimRampRunning) { dimRampRunning = true; android.view.Choreographer.getInstance().postFrameCallback(dimRampFrame); }
+    }
+    private long panelDimStart;
+    private boolean dimRampRunning, dimRampMidLogged;
+    private int dimRampFrames;
+    /** One frame of the dim's onset: the panel's blur set again at the current level, until it is whole. */
+    private final android.view.Choreographer.FrameCallback dimRampFrame = frameNanos -> {
+        dimRampRunning = false;
+        View host = panelHost == null ? null : panelHost.get();
+        if (!panelDim || host == null || panelInfo == null || !host.isAttachedToWindow() || !Boolean.TRUE.equals(shadeExpanded)) {
+            stopDimRamp("cancelled");
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        Tuning t = Tuning.get();
+        float level = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.level(now, panelDimStart, t.panelDimRampMs);
         try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
-        catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); }
+        catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); stopDimRamp("failed"); return; }
+        dimRampFrames++;
+        if (!dimRampMidLogged && io.github.igorcv88.oneuiliquidglass.glass.DimRamp.cardsDimmed(level)) {
+            dimRampMidLogged = true;
+            Probe.log("PANEL_DIM_RAMP", "phase=cards t=" + (now - panelDimStart) + " level=" + String.format(java.util.Locale.ROOT, "%.2f", level)
+                    + " appliedColor=" + Integer.toHexString(panelApplied) + " frames=" + dimRampFrames);
+        }
+        if (level >= 1f) {
+            Probe.log("PANEL_DIM_RAMP", "phase=whole t=" + (now - panelDimStart) + " appliedColor=" + Integer.toHexString(panelApplied)
+                    + " frames=" + dimRampFrames + " nativeRadius=" + panelOwnRadius);
+            return;
+        }
+        dimRampRunning = true;
+        android.view.Choreographer.getInstance().postFrameCallback(this.dimRampFrame);
+    };
+    private void stopDimRamp(String why) {
+        if (dimRampRunning) {
+            android.view.Choreographer.getInstance().removeFrameCallback(dimRampFrame);
+            dimRampRunning = false;
+            Probe.log("PANEL_DIM_RAMP", "phase=" + why + " t=" + (android.os.SystemClock.uptimeMillis() - panelDimStart) + " frames=" + dimRampFrames);
+        }
     }
     private final HeaderToneController headerInk = new HeaderToneController();
     private void headerTone(ToneGrid grid) {

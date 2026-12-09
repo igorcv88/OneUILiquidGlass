@@ -524,6 +524,10 @@ public final class Controls {
                 .hint("Sobre apps claros, no tema escuro")
                 .help("Escurece o fundo da central aberta sobre um app claro no tema escuro.")
                 .show(FAITH, Channel.PANEL_DIM));
+        put(c("paneldimramp", "Entrada do escurecimento").fmt(Format.MS).in(COLOR, ADV).on(SH)
+                .help("Tempo em que o escurecimento do painel entra depois da decisão de contraste."
+                        + " 0 aplica de uma vez (comportamento anterior).")
+                .show(BEHAV, Channel.NONE));
         put(c("panelblurcap", "Desfoque do fundo da central").fmt(Format.PX).auto("Nativo").in(GLASS, STD).on(SH)
                 .hint("Limita o blur atrás das notificações e controles")
                 .help("Até 52 px, como observado com Theme Park ligado. -1 deixa a Samsung decidir (250 px foram medidos com Theme Park desligado). Não altera o blur individual dos cartões.")

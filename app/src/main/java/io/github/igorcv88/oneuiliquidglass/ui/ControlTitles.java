@@ -97,6 +97,7 @@ final class ControlTitles {
             case "Discos adaptativos no fundo claro": return R.string.control_title_a331f7423850;
             case "Discos desligados sem fundo": return R.string.control_title_a71859c61189;
             case "Dispersão de cor": return R.string.control_title_92ce433b8f48;
+            case "Entrada do escurecimento": return R.string.control_title_961bf6780412;
             case "Escurecer o miolo": return R.string.control_title_c738b653c021;
             case "Escurecer o painel": return R.string.control_title_ca965e93745e;
             case "Escurecimento": return R.string.control_title_d16920526011;

@@ -63,6 +63,7 @@
     <string name="control_description_panelblurcap">Limits background blur behind notifications and Quick Settings. Native lets Samsung choose the blur.</string>
     <string name="control_description_panelcolor">Adjusts the color and opacity of the shade background independently of the cards.</string>
     <string name="control_description_paneldim">Darkens the shade background over light apps in dark theme.</string>
+    <string name="control_description_paneldimramp">Time over which the shade panel\'s dim fades in after the opening\'s contrast decision, in ms. 0 applies it at once (previous behaviour).</string>
     <string name="control_description_panelnativegray">Restores Samsung’s native gray color adjustment over the shade background.</string>
     <string name="control_description_perf">Logs hook timing for diagnostics; measuring has a performance cost.</string>
     <string name="control_description_pillblur">Controls blur in the lock screen notification icon summary.</string>
