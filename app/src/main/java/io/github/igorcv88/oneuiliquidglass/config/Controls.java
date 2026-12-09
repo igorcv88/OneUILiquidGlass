@@ -407,6 +407,29 @@ public final class Controls {
                 .feature("edge").hint("Ajuste fino da linha dos cartões da central")
                 .help("Multiplica somente a linha externa Java da central. Não muda brilho interno, preenchimento ou Now Bar.")
                 .show(DEVICE, Channel.NONE));
+        // Round R3: neutral / colourful gains of the unlocked shade (ShadeChroma); 1 = R2.
+        put(c("shadebodyneutralgain", "Brilho do corpo sobre fundo neutro").fmt(Format.GAIN).in(COLOR, ADV).on(SH).step(.05)
+                .hint("Preto, cinza e branco")
+                .help("Multiplica o brilho do corpo dos cartões da central desbloqueada quando o fundo é neutro."
+                        + " A mistura com o ganho colorido é contínua pela croma da cor amostrada. Teto, véu e"
+                        + " opacidade não mudam; sobre branco o brilho do corpo já é zero. 1 mantém a aparência aprovada.")
+                .show(DEVICE, Channel.NONE));
+        put(c("shadebodychromagain", "Brilho do corpo sobre fundo colorido").fmt(Format.GAIN).in(COLOR, ADV).on(SH).step(.05)
+                .hint("Fundos saturados")
+                .help("Multiplica o brilho do corpo dos cartões da central desbloqueada quando o fundo é colorido."
+                        + " Mantém matiz e proporções da cor; teto, véu e opacidade não mudam. 1 mantém a aparência aprovada.")
+                .show(DEVICE, Channel.NONE));
+        put(c("shadeedgeneutralgain", "Borda sobre fundo neutro").fmt(Format.GAIN).in(EDGES, ADV).on(SH).step(.05)
+                .feature("edge").hint("Linha, brilho basal e difusão Java")
+                .help("Multiplica o contorno Java dos cartões da central desbloqueada (linha externa, brilho basal,"
+                        + " difusão e o contorno escuro sobre corpo claro) quando o fundo é neutro, inclusive branco."
+                        + " Não altera a luz de borda do compositor (sf.srrim) nem o texto. 1 mantém a aparência aprovada.")
+                .show(DEVICE, Channel.NONE));
+        put(c("shadeedgechromagain", "Borda sobre fundo colorido").fmt(Format.GAIN).in(EDGES, ADV).on(SH).step(.05)
+                .feature("edge").hint("Linha, brilho basal e difusão Java")
+                .help("Multiplica o contorno Java dos cartões da central desbloqueada quando o fundo é colorido."
+                        + " Não altera a luz de borda do compositor (sf.srrim) nem o texto. 1 mantém a aparência aprovada.")
+                .show(DEVICE, Channel.NONE));
         put(c("shadelinebase", "Brilho basal da linha").fmt(Format.PERCENT_1).in(EDGES, ADV).on(SH)
                 .feature("edge").hint("Piso uniforme da linha dos cartões da central")
                 .help("Soma um brilho igual em todo o contorno dos cartões da central, inclusive nas partes sem luz direcional. 0 mantém a aparência aprovada.")
@@ -610,6 +633,12 @@ public final class Controls {
                 .in(BEHAVIOR, ADV).on(SH)
                 .help("Quando a central aberta muda de material, o brilho do corpo segue o novo"
                         + " fundo em vez do fundo da abertura. Desligado, mantém o peso da abertura.")
+                .show(BEHAV, Channel.NONE));
+        put(c("shadeinkprefer", "Preferir a tinta mais legível").fmt(Format.TOGGLE)
+                .in(BEHAVIOR, ADV).on(SH)
+                .help("Depois de uma revisão, se o texto em uso ficou no limite da legibilidade e a outra cor de"
+                        + " texto é claramente mais legível no mesmo fundo, a central troca após 900 ms estáveis."
+                        + " A escolha da abertura nunca é trocada assim. Desligado, mantém a histerese anterior.")
                 .show(BEHAV, Channel.NONE));
         put(c("shadesample", "Cadência de detecção").fmt(Format.MS)
                 .in(BEHAVIOR, ADV).on(SH)
@@ -1063,44 +1092,45 @@ public final class Controls {
                 .help("Desfoque no contorno externo dos pop-ups." + restart));
         put(c("sf.hccore", "Desfoque do centro").fmt(Format.PX).in(GLASS, STD).on(HU).step(1)
                 .help("Desfoque no centro dos pop-ups." + restart));
-        // Central desbloqueada refrativa (experimental, optics 27): controles técnicos, fora das páginas
-        // principais até a validação física.
-        put(c("shaderefract", "Refração na central desbloqueada").fmt(Format.TOGGLE).in(TECH, TEC).on(SH)
-                .help("Experimental. Os cartões da central desbloqueada passam a refratar o fundo pelo"
-                        + " compositor; só entra em vigor com o material refrativo compilado (sf.shaderefract)."));
-        put(c("shaderefractradius", "Blur da região refrativa").fmt(Format.PX).in(TECH, TEC).on(SH).step(1)
+        // Central desbloqueada refrativa (optics 27-29): grupo Refração da central (R3); os
+        // diagnósticos (shaderefractdiag, sf.srdiag) seguem técnicos.
+        put(c("shaderefract", "Refração dos cartões").fmt(Format.TOGGLE).in(EDGES, ADV).on(SH)
+                .help("Os cartões da central desbloqueada refratam o fundo pelo compositor. Ao vivo; só entra em"
+                        + " vigor com o Material refrativo do compositor compilado (sf.clear sr:1)."));
+        put(c("shaderefractradius", "Blur da região refrativa").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
                 .help("Blur que a região de cada cartão refrativo pede ao compositor. 0: automático (no filtro"
                         + " nativo, o mesmo raio do painel; no de disco, 12 px). Abaixo de 10 px o compositor"
                         + " mistura a imagem nítida e a refração não é aplicada."));
         put(c("shaderefractdiag", "Diagnóstico da refração").fmt(Format.TOGGLE).in(TECH, TEC).on(SH)
                 .help("Diagnóstico reversível: os cartões refrativos mostram a banda (vermelho), a grade da"
                         + " textura amostrada (verde) e o deslocamento (azul). Desligue após a verificação."));
-        put(c("sf.shaderefract", "Material refrativo da central").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
+        put(c("sf.shaderefract", "Material refrativo do compositor").fmt(Format.CHOICE).in(EDGES, ADV).on(SH)
                 .choice("0", "Desligado", "Central como antes")
                 .choice("1", "Ligado", "Exige reiniciar o userspace")
                 .help("Compila o material refrativo da central desbloqueada." + restart));
-        put(c("sf.srband", "Largura da borda refrativa").fmt(Format.PERCENT_1).in(TECH, TEC).on(SH)
+        put(c("sf.srband", "Largura da banda refrativa").fmt(Format.PERCENT_1).in(EDGES, ADV).on(SH)
                 .help("Quanto a refração da borda avança para dentro dos cartões da central." + restart));
-        put(c("sf.sramp", "Refração da borda").fmt(Format.PERCENT_1).in(TECH, TEC).on(SH)
+        put(c("sf.sramp", "Intensidade da refração da borda").fmt(Format.PERCENT_1).in(EDGES, ADV).on(SH)
                 .help("Deslocamento do fundo na borda dos cartões da central." + restart));
-        put(c("sf.srbody", "Refração do corpo").fmt(Format.PERCENT_1).in(TECH, TEC).on(SH)
+        put(c("sf.srbody", "Refração do corpo").fmt(Format.PERCENT_1).in(EDGES, ADV).on(SH)
                 .help("Ampliação discreta do fundo em todo o cartão da central." + restart));
-        put(c("sf.sredge", "Desfoque do contorno").fmt(Format.PX).in(TECH, TEC).on(SH).step(1)
-                .help("Desfoque adicional no contorno dos cartões refrativos." + restart));
-        put(c("sf.srcore", "Desfoque do centro").fmt(Format.PX).in(TECH, TEC).on(SH).step(1)
-                .help("Desfoque adicional no centro dos cartões refrativos." + restart));
-        put(c("sf.srdim", "Continuidade com o painel").fmt(Format.PERCENT_1).in(TECH, TEC).on(SH)
-                .help("Escurecimento do corpo aplicado só enquanto o painel está escurecido (paneldim)." + restart));
-        put(c("sf.srlight", "Luz do compositor").fmt(Format.GAIN).in(TECH, TEC).on(SH).step(.05)
+        put(c("sf.sredge", "Blur adicional da borda").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
+                .help("Desfoque adicional no contorno dos cartões refrativos. Só atua no filtro de disco." + restart));
+        put(c("sf.srcore", "Blur adicional do miolo").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
+                .help("Desfoque adicional no centro dos cartões refrativos. Só atua no filtro de disco." + restart));
+        put(c("sf.srdim", "Continuidade do corpo com o painel").fmt(Format.PERCENT_1).in(COLOR, ADV).on(SH)
+                .help("Escurecimento do corpo aplicado só enquanto o painel está escurecido (paneldim, aprovado 0,17);"
+                        + " referência 0,08." + restart));
+        put(c("sf.srlight", "Luz adicional do compositor").fmt(Format.GAIN).in(EDGES, ADV).on(SH).step(.05)
                 .help("Luz de borda desenhada pelo compositor nos cartões refrativos; 0 deixa só a do módulo." + restart));
-        put(c("sf.srfilter", "Filtragem da refração").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
+        put(c("sf.srfilter", "Filtragem nativa/disco").fmt(Format.CHOICE).in(GLASS, ADV).on(SH)
                 .choice("0", "Nativa", "Uma leitura do blur do próprio painel")
                 .choice("1", "Disco (A2)", "B-spline e disco de 32 amostras")
                 .help("Como o compositor filtra o fundo refratado dos cartões da central." + restart));
-        put(c("sf.srlong", "Bordas longas").fmt(Format.GAIN).in(TECH, TEC).on(SH).step(.1)
+        put(c("sf.srlong", "Intensidade relativa nas bordas longas").fmt(Format.GAIN).in(EDGES, ADV).on(SH).step(.1)
                 .help("Quanto as bordas retas longas dos cartões refratam em relação às extremidades; 1 mantém o campo anterior." + restart));
-        put(c("sf.srrim", "Luz da cor amostrada").fmt(Format.GAIN).in(TECH, TEC).on(SH).step(.05)
-                .help("Luz de borda tirada da cor que o vidro mostra; substitui a difusão do módulo nos cartões refratados. 0 desliga." + restart));
+        put(c("sf.srrim", "Luz de borda da cor amostrada").fmt(Format.GAIN).in(EDGES, ADV).on(SH).step(.05)
+                .help("Luz de borda tirada da cor que o vidro mostra; substitui a difusão do módulo nos cartões refratados. Só no filtro nativo; 0 desliga." + restart));
         put(c("sf.srdiag", "Diagnóstico compilado").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
                 .choice("0", "Ausente", "Nenhum programa contém o diagnóstico")
                 .choice("1", "Compilado", "O diagnóstico da refração pode ser ligado")

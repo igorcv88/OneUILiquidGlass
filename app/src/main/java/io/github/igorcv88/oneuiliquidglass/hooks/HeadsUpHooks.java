@@ -89,7 +89,7 @@ public final class HeadsUpHooks {
                 : spec.samsungLightColor;
         if (t.semAlpha >= 0) tint = (t.semAlpha << 24) | (tint & 0x00ffffff);
         return new ShadePerceptualPolicy.Model(lightInk, tint, lightInk ? spec.shadeDarkFill : spec.shadeLightFill,
-                t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift);
+                t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain);
     }
 
     /** The shade's clock with the detection cadence of debug.oulg.shadesample (round R2); confirmations unchanged. */
@@ -103,6 +103,7 @@ public final class HeadsUpHooks {
         shadePolicy.retime(shadeTiming(t.shadeSampleMs));
         shadePolicy.reweighOnRevision(t.shadeLightAdapt);
         shadePolicy.trackOptics(t.shadeLightAdapt);
+        shadePolicy.preferInk(t.shadeInkPrefer);
     }
     /**
      * Round R2: the capture whose whole-viewport basis the cards' Body brightness was last taken
@@ -3312,6 +3313,14 @@ public final class HeadsUpHooks {
             else if (shade) weighBody();
             float max = lift;
             lift *= LockedShadeTone.bodyWeight(bodyWeight, shade && "wallpaper".equals(toneSource));
+            // Round R3: the unlocked shade's neutral/colourful body gains (ShadeChroma), the same factor
+            // the policy's model applies (ShadePerceptualPolicy.Model.bodyLift). Exactly 1 at defaults;
+            // the lock screen's openings keep it (lockscreen -> locked shade equality).
+            boolean unlockedShade = shade && !lockedShadeOpening();
+            float chromaGain = unlockedShade ? io.github.igorcv88.oneuiliquidglass.glass.ShadeChroma.gain(bodyBackdrop,
+                    tn.shadeBodyNeutralGain, tn.shadeBodyChromaGain) : 1f;
+            lift *= chromaGain;
+            glass.setEdgeChromaGains(unlockedShade ? tn.shadeEdgeNeutralGain : 1f, unlockedShade ? tn.shadeEdgeChromaGain : 1f);
             long now = android.os.SystemClock.uptimeMillis();
             boolean opening = shade && shadeOpenAt != 0 && now - shadeOpenAt < BODY_OPENING_MS;
             // A measured shade card passes its backdrop even at lift 0, so a lift that falls to 0 eases.
@@ -3324,18 +3333,20 @@ public final class HeadsUpHooks {
             glass.setMeasuredUnder(shade && bodyMeasured ? bodyBackdrop : null);
             glass.setShadeBrightEdge(shade && appliedShadeDecision != null && !lockedShadeOpening()
                     ? ShadePerceptualPolicy.brightEdge(bodyMeanLuma, bodyBright, tn.shadeCap) : 0f);
-            if (ramp >= 0f && (shade || max > 0f)) {
+            boolean textOnly = ramp == io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable.TEXT_ONLY;
+            if ((ramp >= 0f || textOnly) && (shade || max > 0f)) {
                 View b = background.get();
                 Probe.log("BODY_LIFT", "viewId=" + (b == null ? "null" : Integer.toHexString(System.identityHashCode(b)))
                         + " glass=" + Integer.toHexString(System.identityHashCode(glass))
                         + " generation=" + shadeOpens + " tFromOpen=" + (shadeOpenAt == 0 ? -1 : now - shadeOpenAt)
                         + " source=" + toneSource + " measured=" + bodyMeasured
                         + " max=" + fmt3(max) + " weight=" + fmt3(bodyWeight) + " lift=" + fmt3(lift)
+                        + " chroma=" + fmt3(io.github.igorcv88.oneuiliquidglass.glass.ShadeChroma.share(bodyBackdrop)) + " bodyGain=" + fmt3(chromaGain)
                         + " backdrop=" + fmt3(bodyBackdrop[0]) + "/" + fmt3(bodyBackdrop[1]) + "/" + fmt3(bodyBackdrop[2])
                         + " mean=" + fmt3(bodyMeanLuma) + " p90=" + fmt3(bodyBright) + " y=" + toneXy[1]
                         + " lightText=" + !lightGlass + " cap=" + fmt3(tn.shadeCap)
-                        + " phase=" + (ramp == 0f ? (opening ? "opening-now" : "prepare") : opening ? "opening-ease" : "later-ease")
-                        + " rampMs=" + Math.round(ramp) + " shownLight=" + String.format(java.util.Locale.ROOT, "%.4f", glass.bodyLightLuma())
+                        + " phase=" + (textOnly ? "text" : ramp == 0f ? (opening ? "opening-now" : "prepare") : opening ? "opening-ease" : "later-ease")
+                        + " rampMs=" + (textOnly ? -1 : Math.round(ramp)) + " shownLight=" + String.format(java.util.Locale.ROOT, "%.4f", glass.bodyLightLuma())
                         + " visible=" + (hidden == null ? "yes" : hidden) + " up=" + now);
             }
         }

@@ -340,3 +340,190 @@ To read from the log, measured separately per change:
 The latency targets are experimental: first valid reading at or before the first draw where
 possible, then detection at about 250 ms plus capture age. Compare against the 09/12 baseline and
 check that stability holds. Physical approval is required before any merge.
+
+## 7. Round R3 — refraction controls, neutral/colourful gains, intermediate contrast
+
+R2's initial acquisition (median 32 ms, `held=false`) is physically approved. So are the
+independent light adaptation and the BodyRamp interpolation. R3 leaves all three untouched: no
+change to `adoptGrid`, the palette hold, the policy's clocks or `BodyRamp.set`. Quick Settings,
+PR 234, heads-up, the lock screen and the Now Bar are not touched.
+
+### 7.1 R3.1 — "Refração" group in the Notification Shade section
+
+- **Where:** `CONTROL_MAPPING.json` adds the shade detail group `refraction` on route F, the lens
+  route the shade takes. Its keys, in order: `shaderefract`, `sf.shaderefract`, `sf.sramp`,
+  `sf.srband`, `sf.srbody`, `sf.srlong`, `shaderefractradius`, `sf.srfilter`, `sf.sredge`,
+  `sf.srcore`, `sf.srrim`, `sf.srlight`, `sf.srdim`.
+- **Diagnostics:** they leave the technical "diagnostic" group, which keeps only
+  `shaderefractdiag` and `sf.srdiag`. No key appears twice.
+- **Names:** titles follow the handoff (`Controls`, `generate-settings.py`, EN translations).
+  Section is Glass/Edges/Colour and tier is Advanced.
+- **Defaults:** stored keys, domains and defaults are unchanged, and no preset is reapplied. The
+  limits are the compositor's own (`oulg_fix_clear`: `acap = (0.75 - sbody) / 1.5`, the anti-fold
+  invariants).
+- **Applicability:** read from the effective route, not the preset name.
+  - `shaderefract`: active only when the observed identity `debug.oulg.sf.clear` reports `sr:1`
+    at optics 27 or later. This is a pure-Java copy of `Tuning.compiledShadeRefract`.
+  - Before that it shows "Requer o Material refrativo do compositor compilado (sr:1); aplicado
+    após reiniciar o userspace". It is still usable, because the switches that enable the route
+    are never locked.
+  - `shaderefractradius`: additionally requires `shaderefract`.
+  - Compiled `sf.sr*` keys require the desired `sf.shaderefract=1`, then are "Aplicado ao
+    reiniciar o userspace". This separates desired from compiled.
+  - `sf.sredge` and `sf.srcore` are inactive on the native filter (`sf.srfilter 0`): they are
+    disc-only.
+  - `sf.srrim` is inactive on the disc filter: `oulg_shade_rim` requires `sfilter == 0`.
+  - `shadediffuse` and `shadediffreach` are inactive while an admitted card hands its edge to the
+    compositor rim (`rm:1`, `NotificationEdgeLineGain.compositorShadeLight`).
+- **Fixed description:** `sf.srdim` now states paneldim approved 0.17, reference 0.08. The code
+  default of `paneldim` stays 0.08.
+
+### 7.2 R3.2 — neutral / colourful gains (Java, live, unlocked shade only)
+
+**`ShadeChroma.share(rgb)`**
+
+- Colourfulness is a continuous measure, separate from luminance: `(max - min) / (max + 0.10)`,
+  then smoothstep 0.12 → 0.40, times smoothstep 0.03 → 0.12 on `max`.
+- Near black: the pedestal and the dark fade protect it. There is no division by a luma near zero.
+- Neutrals of any luminance read 0, including the warm greys of the R2 run. White is
+  high-luminance and neutral, not dark grey.
+- Saturated blue, red and green read 1.
+- `gain(rgb, n, c) = n + (c - n) * share`. It is exactly 1 when both gains are 1, so the defaults
+  are R2 bit for bit.
+
+**Body gains (`shadebodyneutralgain`, `shadebodychromagain`)**
+
+- **What they scale:** the lift (`shadebodylift × weight`). The renderer does this in
+  `HeadsUpHooks.pushBodyLift` over the card's measured backdrop. The policy's model
+  (`ShadePerceptualPolicy.Model.bodyLift`) applies the same factor over the sample.
+- **Bounds kept:** cap, `HIGHLIGHT_CEIL`, alpha, hue and veil are untouched. The lift goes through
+  `BodyLift.delta` / `limitHighlights` as before.
+- **Continuity:** changes ease through BodyRamp.
+- **Scope:** the lock screen's openings keep 1, so lockscreen → locked shade stays equal.
+
+**Edge gains (`shadeedgeneutralgain`, `shadeedgechromagain`)**
+
+- **What they scale:** the Java edge only: outer line, basal line, diffusion, and the dark
+  boundary drawn on bright bodies.
+- **How:** `GlassDrawable.edgeChromaFactor` reads the factor at draw time from the eased body
+  backdrop, so it moves with the body. Over white the share is 0, so the neutral gain controls
+  the white contour.
+- **What they do not touch:** text and the policy.
+
+**Not implemented: `shadebodywhitegain`**
+
+Over white the body lift is already zero (`lift(1) = 1`, and `adaptiveWeight` is 0 above 0.75).
+A white body gain would multiply a lift that does not exist, which is exactly the slider the
+handoff rules out.
+
+**Compositor rim audit (`sfhook/refract.h`, `OULG_FS_SHADE_RIM_FMT`)**
+
+- The rim scales the colour already read by `1 + srrim · w · (a − L)`. It keeps hue and channel
+  ratios, adds no white term and caps at alpha.
+- It has no white specular component: it vanishes on white (`a − L → 0`) by construction.
+- The Java gains do not control it.
+- **Proposal, not implemented:** a separate `sf.srrimneutral` / `sf.srrimchroma` pair, multipliers
+  0–2, default 1. They would apply as `srrim · mix(n, c, share_glsl(c.rgb))` in the three rim
+  lines. That means no extra texture read; the GLSL must be byte-identical with both at 1 (emit
+  the current line when both are 1); and the optics version and `sf.clear` identity would be
+  bumped.
+- **Not in this round:** this changes the shared compositor program. The user asked for
+  coordination with PR 234 first, so the SF side is left for an isolated commit or PR after that.
+  Until then, the rim with `rm:1` is calibrated only by `sf.srrim`.
+
+### 7.3 R3.3 — contrast choice at intermediate luminance
+
+**Evidence (gen 5 of the R2 run)**
+
+The same backdrop (0.49 / 0.55) was reached from two sides:
+
+| Arrived from | Ink kept | Deficit | Policy state |
+|---|---|---|---|
+| Dark | White ink | +0.0073 (at its limit) | Inside `DEAD_BAND`: hold |
+| Light | Dark ink | −0.108 (comfortable margin) | — |
+
+The hysteresis is working as designed, but it leaves the worse ink in one history. Replayed on
+the host, the margins match the device: `gen5MarginsMatchTheDevice`.
+
+**Change: `ShadePerceptualPolicy.preferInk`**
+
+- Controlled by `shadeinkprefer`, default 1, live, unlocked shade only. The heads-up policy never
+  enables it.
+- **Where:** in the no-worsening branch.
+- **Condition:** the material in use came from a revision, its margin is below `RELEVANT` (0.03),
+  and the other ink is legible with margin at least `RELEVANT` and `PREFER_GAIN` (0.06) larger.
+  The margin uses the same body prediction as the renderer, with the R3.2 gains.
+- **Confirmation:** over the persistent confirmation (900 ms). A contrary sample cancels.
+- **Never replaced:** the opening's own choice, i.e. the approved acquisition.
+- **Unchanged:** acquisition, confirmation clocks, cap, veil and `textswap`.
+- **Stability:** once switched, the 0.47–0.51 oscillation cannot flip back, because the new ink
+  has the larger margin.
+- **Not modelled:** edge prominence. The decision uses text legibility only, and the edge gains
+  never reach the policy.
+
+**Trace fix**
+
+The `BODY_LIFT phase=prepare rampMs=0` lines with `visible=yes`, 28 in the R2 run, were a
+mislabel. After a `later-ease`, a text-only change (same inputs, the ink flipped) logged
+`prepare 0`, although `BodyRamp.set` returned −1 and the 360 ms ramp continued. `setBodyLift`
+now returns `TEXT_ONLY` and the trace logs `phase=text rampMs=-1`.
+
+### 7.4 Tests (host)
+
+- `ShadeRefractionGroupTest` checks:
+  - group, route and order;
+  - diagnostics kept technical, no duplicates;
+  - route switches never locked;
+  - desired vs compiled;
+  - native vs disc filter for edge, core and rim;
+  - the radius;
+  - `shadediffuse` vs `rm:1`;
+  - identity parsing;
+  - the srdim text;
+  - new gains bounded, live, shade-only.
+- `ShadeChromaTest` checks:
+  - neutrals read 0 at every luminance, saturated colours 1, white 0;
+  - near-black protection and NaN handling;
+  - continuity along a grey → colour path;
+  - default gains exactly 1;
+  - the R2 prediction bit for bit;
+  - each body gain isolated: neutral moves grey and not blue, colourful the reverse;
+  - cap and highlight ceiling kept;
+  - white takes no lift.
+- `ShadeR3ContrastReplayTest` (`pr235_r3_gen5.csv`, 16 rows, held backdrop re-offered every
+  250 ms) checks:
+  - preference off reproduces R2's history-dependent polarity;
+  - preference on ends both visits on the dark ink, after at least 900 ms, with reason `prefer`;
+  - the 0.47–0.51 oscillation keeps one ink;
+  - clear backdrops end on R2's ink, and every worsening accept is R2's;
+  - the opening's choice is never replaced;
+  - a contrary sample cancels.
+- `ControlMatrix`, registry, layout and generators are regenerated, with 249 catalogue rows.
+- `test-distribution.py` now expects the edge gain on `notificationLineGain`.
+
+### 7.5 Physical collection R3 (`tools/collect-shade-r3.sh`)
+
+Termux, root, manual, as in R2. It changes only live keys and restores them on exit: the four
+gains, `shadeinkprefer`, `shadesample` and `trace`. No restart and no import. It refuses to run
+on another compositor identity.
+
+| Stage | Values | Backdrops |
+|---|---|---|
+| R3_default | all 1 | dark neutral, ~50 % grey, white, saturated blue/red/green |
+| R3_bodyneutral0 / 2 | one gain at an extreme | grey, white, blue |
+| R3_bodychroma0 / 2 | one gain at an extreme | grey, white, blue |
+| R3_edgeneutral0 / 2 | one gain at an extreme | grey, white, blue |
+| R3_edgechroma0 / 2 | one gain at an extreme | grey, white, blue |
+| R3_return_default | all 1 | grey, white, blue |
+| R3_prefer_off / on | `shadeinkprefer` 0 / 1 | the backdrop video (intermediate from dark and from light) |
+| R3_lock_to_shade | all 1 | lock screen → locked shade → unlocked shade over grey |
+| BENCH_900 / BENCH_250 | `shadesample` | no trace, no recording: 5 + 5 openings, `gfxinfo` |
+
+**What to read:**
+
+- `BODY_LIFT chroma= bodyGain=` per card.
+- `SHADE_POLICY_SAMPLE reason=prefer` for the R3_prefer stages.
+- `phase=text` instead of the old `prepare 0`.
+
+The compiled refraction keys need a userspace restart. They are not part of this collection and
+should be grouped in a separate round if they are calibrated.

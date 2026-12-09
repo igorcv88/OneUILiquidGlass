@@ -237,13 +237,18 @@ Observar que as propriedades `lightglass` e `shadelightglass` se aplicam a super
 | `sf.srbody` | 0.03 | Central refrativa: refração do corpo, domo paraxial (0–0.15) |
 | `sf.sredge` | 24 | Central refrativa: blur adicional no contorno em px (0–64, no máximo o do miolo) |
 | `sf.srcore` | 44 | Central refrativa: blur adicional depois da banda em px (0–64) |
-| `sf.srdim` | 0.08 | Central refrativa: escurecimento do corpo que continua a cor do painel (0–0.3; paneldim aprovado 0.08) |
+| `sf.srdim` | 0.08 | Central refrativa: escurecimento do corpo que continua a cor do painel (0–0.3; paneldim aprovado 0.17, padrão do código 0.08) |
 | `sf.srlight` | 0 | Central refrativa: luz de borda do compositor (0–2; 0 = só a iluminação do módulo) |
 | `sf.srfilter` | 0 | Central refrativa: filtragem (optics 28; 0 nativa = uma leitura da textura já filtrada pelo RenderEngine; 1 = disco do optics 27, B-spline + 32 amostras; exige reiniciar o userspace) |
 | `sf.srlong` | 2.0 | Central refrativa: ganho das bordas longas (optics 29; 1–2,5; deslocamento das bordas retas longas de um cartão alongado em relação ao das extremidades, contínuo nos arcos; 1 = campo do optics 28; exige reiniciar o userspace) |
 | `sf.srrim` | 0.5 | Central refrativa: luz de borda a partir da cor amostrada (optics 29, só filtragem nativa; 0–1,5; 0 = nenhuma; com >0 o cartão refratado deixa de receber a difusão de borda do módulo; exige reiniciar o userspace) |
 | `sf.srdiag` | 0 | Central refrativa: compila a visualização diagnóstica (0 = ausente de todo programa, nenhuma tag a seleciona; 1 = presente, selecionada por shaderefractdiag; exige reiniciar o userspace) |
 | `shadesample` | 250 | inteiro 100–900 ms | Central desbloqueada aberta: intervalo entre leituras do fundo enquanto nada está pendente (detecção). Não altera as confirmações (300/900/1800 ms); 900 = cadência do #233. Experimento da rodada R2 |
+| `shadebodyneutralgain` | 1 | 0–2 | Central desbloqueada: ganho do brilho do corpo sobre fundo neutro (preto, cinza, branco), multiplicando o clareamento do corpo; 1 = aparência R2 idêntica. Rodada R3 |
+| `shadebodychromagain` | 1 | 0–2 | Central desbloqueada: ganho do brilho do corpo sobre fundo colorido (croma relativa contínua da cor amostrada); 1 = aparência R2 idêntica. Rodada R3 |
+| `shadeedgeneutralgain` | 1 | 0–2 | Central desbloqueada: ganho do contorno Java (linha externa, brilho basal, difusão, contorno escuro sobre corpo claro) sobre fundo neutro; não altera a luz de borda do compositor (sf.srrim); 1 = aparência R2 idêntica. Rodada R3 |
+| `shadeedgechromagain` | 1 | 0–2 | Central desbloqueada: ganho do contorno Java sobre fundo colorido; não altera a luz de borda do compositor (sf.srrim); 1 = aparência R2 idêntica. Rodada R3 |
+| `shadeinkprefer` | 1 | booleano | Central desbloqueada: depois de uma revisão, um material no limite da legibilidade (margem abaixo de 0,03) dá lugar à outra tinta quando ela é legível com margem de pelo menos 0,03 e 0,06 maior, confirmada em 900 ms; a escolha da abertura nunca é trocada assim (0 = histerese da R2). Rodada R3 |
 | `shadelightadapt` | 1 | booleano | Central desbloqueada: uma revisão do material durante a sessão recalcula o peso do brilho do corpo pela própria amostra (0 = mantém o peso da abertura, comportamento do #233) |
 | `hupolicy` | 0 | booleano | Pop-up: depois da aquisição, o contraste só muda quando a tinta em uso fica ilegível, com a política perceptual da central (confirmação proporcional, histerese, alívio); 0 = portão de lados anterior |
 | `sf.clear` | ausente = desconhecido | R, marcador `hu:<modo>,kg:<modo>` dos modos do último programa compilado; **indicador, não slider**; ausência não confirma nem nega ativação |

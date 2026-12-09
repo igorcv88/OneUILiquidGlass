@@ -43,10 +43,21 @@ public final class ShadePerceptualPolicy {
      * the body is then predicted from the native tint alone, and only an ink change can repair it.
      */
     public record Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
-                        float maxVeil, float bodyGain, boolean veilDrawn) {
+                        float maxVeil, float bodyGain, boolean veilDrawn, float bodyNeutralGain, float bodyChromaGain) {
+        public Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
+                     float maxVeil, float bodyGain, boolean veilDrawn) {
+            this(nativeLightInk, nativeTint, fill, cap, lift, maxVeil, bodyGain, veilDrawn, 1f, 1f);
+        }
         public Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
                      float maxVeil, float bodyGain) {
             this(nativeLightInk, nativeTint, fill, cap, lift, maxVeil, bodyGain, true);
+        }
+        /**
+         * Round R3: the body's lift as the renderer applies it over this backdrop colour (raw sample RGB,
+         * before the light-ink shoulder): bodyGain x ShadeChroma.gain. Exactly bodyGain at gains 1.
+         */
+        float bodyLift(float r, float g, float b) {
+            return bodyGain * ShadeChroma.gain(new float[]{r, g, b}, bodyNeutralGain, bodyChromaGain);
         }
     }
 
@@ -82,6 +93,23 @@ public final class ShadePerceptualPolicy {
 
     /** See {@link #reweigh}. */
     public void reweighOnRevision(boolean on) { reweigh = on; }
+
+    /**
+     * Round R3 (gen 5 of the R2 run): at an intermediate backdrop (mean 0.49, p90 0.55) the ink a revision
+     * left is kept by the hysteresis whichever it is: white ink arriving from a dark backdrop sat at its
+     * limit (deficit +0.007, inside DEAD_BAND), dark ink arriving from a light one had 0.108 of margin on
+     * the same backdrop. With this on, a revised material that is no worse but is near its limit (margin
+     * below RELEVANT) gives way to the other ink when that one is legible with at least RELEVANT of margin
+     * and PREFER_GAIN more than the current one, sustained over the persistent confirmation. The opening's
+     * own choice (the approved acquisition) is never replaced this way; small oscillations around the
+     * intermediate region cannot flip back, since the ink taken then has the larger margin.
+     */
+    private boolean preferInk;
+    public void preferInk(boolean on) { preferInk = on; }
+    /** Minimum margin gain (luma) of the other ink over the current one for {@link #preferInk}. */
+    static final float PREFER_GAIN = .06f;
+    /** Whether the material in use came from a revision (accept) rather than the opening. */
+    private boolean revised;
     public Timing timing() { return timing; }
     /**
      * Round R2: replaces the clock (the shade's detection cadence is a property, see
@@ -171,6 +199,7 @@ public final class ShadePerceptualPolicy {
     public void start(Sample sample, Material material, Model model) {
         reference = sample;
         current = material;
+        revised = false;
         seen = sample.captured;
         pendingSince = -1;
         pendingSeverity = 0f;
@@ -228,7 +257,7 @@ public final class ShadePerceptualPolicy {
         }
     }
 
-    private static final int WORSE_LIGHT = 1, WORSE_DARK = -1, RELAX = 2;
+    private static final int WORSE_LIGHT = 1, WORSE_DARK = -1, RELAX = 2, PREFER = 3;
     private float pendingSeverity;
     private Trace last;
 
@@ -250,7 +279,8 @@ public final class ShadePerceptualPolicy {
     }
 
     private long pendingConfirm() {
-        return pendingDirection == RELAX ? timing.relaxMs() : timing.confirm(pendingSeverity);
+        return pendingDirection == RELAX ? timing.relaxMs() : pendingDirection == PREFER ? timing.persistentMs()
+                : timing.confirm(pendingSeverity);
     }
 
     /**
@@ -302,7 +332,13 @@ public final class ShadePerceptualPolicy {
         if (next.near(reference)) reason = "nearReference";
         else if (deficit <= DEAD_BAND) reason = "deadBand";
         else if (deficit - baseline <= RELEVANT) reason = "belowBaseline";
-        if (reason != null) return relaxOrHold(next, alternative, model, deficit, reason, judged);
+        if (reason != null) {
+            Material other = alternative.swap != current.swap ? alternative : opposite;
+            Material preferred = prefer(next, other, model, deficit, judged);
+            if (preferred != null || (pendingSince >= 0 && pendingDirection == PREFER && last != null
+                    && last.captured() == next.captured)) return preferred;
+            return relaxOrHold(next, alternative, model, deficit, reason, judged);
+        }
         float severity = deficit - baseline;
         int direction = lightInk ? WORSE_LIGHT : WORSE_DARK;
         if (pendingSince < 0 || direction != pendingDirection) {
@@ -335,6 +371,39 @@ public final class ShadePerceptualPolicy {
             return trace(next, deficit, "hold", "noGain", "cancelled", alternative, null);
         }
         return accept(next, deficit, accepted, remaining, "worse", model);
+    }
+
+    /**
+     * {@link #preferInk}: the other ink when it is clearly better here. Returns the accepted material, or
+     * null with {@link #last} set for this sample when a preference is pending (the caller then returns
+     * null), or null with {@link #last} untouched when no preference applies.
+     */
+    private Material prefer(Sample next, Material other, Model model, float deficit, float judged) {
+        if (!preferInk || !revised || other.swap == current.swap) {
+            if (pendingSince >= 0 && pendingDirection == PREFER) pendingSince = -1;
+            return null;
+        }
+        boolean otherLightInk = model.nativeLightInk != other.swap;
+        float luma = predictedLuma(next, other, model, judged);
+        float otherMargin = otherLightInk ? model.cap - luma : luma - model.lift;
+        float margin = -deficit;
+        boolean better = margin < RELEVANT && otherMargin >= RELEVANT && otherMargin - margin >= PREFER_GAIN;
+        if (!better) {
+            if (pendingSince >= 0 && pendingDirection == PREFER) pendingSince = -1;
+            return null;
+        }
+        if (pendingSince < 0 || pendingDirection != PREFER) {
+            String was = pendingSince < 0 ? "start" : "restart";
+            pendingSince = next.captured;
+            pendingDirection = PREFER;
+            trace(next, deficit, "pending", "prefer", was, other, null);
+            return null;
+        }
+        if (next.captured - pendingSince < timing.persistentMs()) {
+            trace(next, deficit, "pending", "prefer", "waiting", other, null);
+            return null;
+        }
+        return accept(next, deficit, other, Math.max(0f, -otherMargin), "prefer", model);
     }
 
     /** No worsening: remove a correction the sample no longer needs, after RELAX_CONFIRM_MS. */
@@ -372,6 +441,7 @@ public final class ShadePerceptualPolicy {
         long pendingMs = next.captured - pendingSince;
         long confirm = pendingConfirm();
         current = accepted;
+        revised = true;
         reference = next;
         pendingSince = -1;
         baseline = Math.max(0f, remaining);
@@ -449,7 +519,7 @@ public final class ShadePerceptualPolicy {
         int blurTint = !model.veilDrawn ? model.nativeTint
                 : material.swap ? material.veil : VeilMath.over(material.veil, model.nativeTint);
         BodyLift.body(rgb, new int[]{blurTint, model.fill}, body);
-        BodyLift.delta(body, model.bodyGain * weight, lightInk, model.cap, illumination);
+        BodyLift.delta(body, model.bodyLift(sample.r, sample.g, sample.b) * weight, lightInk, model.cap, illumination);
         BodyLift.limitHighlights(illumination, sample.bright);
         return BodyLift.luma(clamp(body[0] + illumination[0]), clamp(body[1] + illumination[1]),
                 clamp(body[2] + illumination[2]));

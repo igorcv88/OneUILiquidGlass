@@ -332,6 +332,8 @@ public final class Tuning {
      * (ShadePerceptualPolicy.reweighOnRevision). 0: the opening's weight is kept (PR 233).
      */
     public final boolean shadeLightAdapt;
+    /** Round R3: ShadePerceptualPolicy.preferInk on the unlocked shade (debug.oulg.shadeinkprefer, default on, live). */
+    public final boolean shadeInkPrefer;
     /**
      * Calibration round, stage 2 (debug.oulg.hupolicy, default 0, live): a heads-up that already has
      * its look revises it on the shade's perceptual rules (HeadsUpPerceptualPolicy) instead of the
@@ -345,6 +347,14 @@ public final class Tuning {
      * An experiment, not an approved constant.
      */
     public final long shadeSampleMs;
+    /**
+     * Round R3: unlocked-shade gains by the backdrop's colourfulness (ShadeChroma), 0-2, default 1 (the R2
+     * look, exactly). Body: multiply Body brightness's lift (shadebodylift x weight) over a neutral /
+     * colourful backdrop, in the renderer and in the perceptual policy's model alike. Edge: multiply the
+     * Java edge (outer line, basal line, diffusion, the dark boundary on bright bodies), never the
+     * compositor's rim (sf.srrim). Live; the lock screen, the pop-up and the Now Bar keep 1.
+     */
+    public final float shadeBodyNeutralGain, shadeBodyChromaGain, shadeEdgeNeutralGain, shadeEdgeChromaGain;
     /**
      * A row with no card of its own in the open shade (a minimised group's) takes the scene's text
      * tone at its own pre-draw (debug.oulg.orphandraw, default 1, 26/10); 0 waits for the passes at
@@ -580,7 +590,12 @@ public final class Tuning {
         popupTone = number("popuptone", 1f) >= 1f;
         popupLock = number("popuplock", 1f) >= 1f;
         shadeLightAdapt = number("shadelightadapt", 1f) >= 1f;
+        shadeInkPrefer = number("shadeinkprefer", 1f) >= 1f;
         huPolicy = number("hupolicy", 0f) >= 1f;
+        shadeBodyNeutralGain = finiteClamp(number("shadebodyneutralgain", 1f), 0f, 2f, 1f);
+        shadeBodyChromaGain = finiteClamp(number("shadebodychromagain", 1f), 0f, 2f, 1f);
+        shadeEdgeNeutralGain = finiteClamp(number("shadeedgeneutralgain", 1f), 0f, 2f, 1f);
+        shadeEdgeChromaGain = finiteClamp(number("shadeedgechromagain", 1f), 0f, 2f, 1f);
         shadeSampleMs = Math.round(Math.max(100f, Math.min(900f, number("shadesample", 250f))));
         orphanDraw = number("orphandraw", 1f) >= 1f;
         shadeLocal = number("shadelocal", 0f) >= 1f;
@@ -728,7 +743,9 @@ public final class Tuning {
                 + " kglinegain=" + lockscreenLineGain + " shadelinegain=" + shadeLineGain
                 + " popuplinebase=" + popupLineBase + " kglinebase=" + lockscreenLineBase + " shadelinebase=" + shadeLineBase
                 + " lockedshadetone=" + lockedShadeTone + " shadediffuse=" + shadeDiffuse + " shadediffreach=" + shadeDiffReach + " shadebodylift=" + shadeBodyLift
-                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs
+                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs + " shadeinkprefer=" + shadeInkPrefer
+                + " shadebodyneutralgain=" + shadeBodyNeutralGain + " shadebodychromagain=" + shadeBodyChromaGain
+                + " shadeedgeneutralgain=" + shadeEdgeNeutralGain + " shadeedgechromagain=" + shadeEdgeChromaGain
                 + " energymode=" + energyMode + " energythreshold=" + energyThreshold + " energyhysteresis=" + energyHysteresis
                 + " energysurfaces=" + energySurfaces + " energycharging=" + energyCharging + " energysaver=" + energySaver;
     }
