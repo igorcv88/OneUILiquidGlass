@@ -132,8 +132,14 @@ def field(qx, qy, hs, r, band_f=0.60, amp=0.30, l0=0.03, g=2.0):
 
 
 def bilinear(img, x, y):
-    x = np.clip(x, 0, img.shape[1] - 1.001); y = np.clip(y, 0, img.shape[0] - 1.001)
-    x0 = np.floor(x).astype(int); y0 = np.floor(y).astype(int)
+    """Bilinear read clamped to the texture (textureLod on a clamp-to-edge texture). The integer cell
+    is clamped after the conversion as well: CI's runner indexed one past the last row from a clamped
+    float that the host did not (a platform difference in the float-to-int path)."""
+    x = np.asarray(x, np.float64); y = np.asarray(y, np.float64)
+    assert np.isfinite(x).all() and np.isfinite(y).all(), "non-finite sample coordinate"
+    h, w = img.shape[0], img.shape[1]
+    x = np.clip(x, 0.0, w - 1.0); y = np.clip(y, 0.0, h - 1.0)
+    x0 = np.clip(np.floor(x).astype(np.int64), 0, w - 2); y0 = np.clip(np.floor(y).astype(np.int64), 0, h - 2)
     fx = (x - x0)[..., None]; fy = (y - y0)[..., None]
     a, b, c, d = img[y0, x0], img[y0, x0 + 1], img[y0 + 1, x0], img[y0 + 1, x0 + 1]
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
