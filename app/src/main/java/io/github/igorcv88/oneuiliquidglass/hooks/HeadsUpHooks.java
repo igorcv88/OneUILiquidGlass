@@ -51,6 +51,7 @@ import io.github.igorcv88.oneuiliquidglass.glass.P3EdgeSelection;
 import io.github.igorcv88.oneuiliquidglass.glass.P3ModeBus;
 import io.github.igorcv88.oneuiliquidglass.glass.NotificationEdgeLineGain;
 import io.github.igorcv88.oneuiliquidglass.glass.CornerGeometry;
+import io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag;
 import io.github.igorcv88.oneuiliquidglass.hooks.ongoing.LiveSurfaceHooks.CardInk;
 import io.github.igorcv88.oneuiliquidglass.hooks.ongoing.MediaArtGlass;
 
@@ -1577,27 +1578,32 @@ public final class HeadsUpHooks {
      * info SystemUI (or this module) is applying. Only with sf.clear st:1; the gate is
      * PanelStructTag.wanted (unlocked shade open, Quick Settings known to be collapsed, cards refracting).
      */
-    private io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag panelStructTag;
-    private boolean panelStructResolved;
+    private PanelStructTag panelStructTag;
     private String lastPanelStruct;
     private WeakReference<Object> shadeController;
     private void panelStruct(Object info, Tuning tuning) {
-        io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag tag = tuning.sfShadeStruct ? resolvePanelStruct() : panelStructTag;
-        if (tag == null) return;
+        PanelStructTag tag = tuning.sfShadeStruct ? resolvePanelStruct(info) : panelStructTag;
         float ambient = ambientQs(), compose = composeQs();
-        boolean want = panelStructWanted(tuning, ambient, compose);
-        try {
-            boolean changed = tag.apply(info, want);
-            String state = "tagged=" + tag.tagged() + " bar=" + barState + " expanded=" + shadeExpanded
-                    + " ambientQs=" + ambient + " composeQs=" + compose + " compiled=" + tuning.sfShadeStruct
-                    + " panelSwitch=" + tuning.shadeStructPanel + " cards=" + (tuning.shadeRefract && tuning.sfShadeRefract);
-            if (!state.equals(lastPanelStruct)) {
-                lastPanelStruct = state;
-                Probe.log("PANEL_STRUCT", state + " changed=" + changed + " " + tag.describe());
-            }
-        } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_STRUCT_FAILED", e); }
+        String gate = panelStructReason(tuning, ambient, compose);
+        String now = "";
+        boolean changed = false;
+        if (tag != null) {
+            try {
+                changed = tag.apply(info, gate == null);
+                now = " now=" + java.util.Arrays.toString(tag.read(info));
+            } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_STRUCT_FAILED", e); }
+        }
+        // configured / compiled / resolved / gate / tagged: one line per change of any of them.
+        String state = "compiled=" + tuning.sfShadeStruct + " panelSwitch=" + tuning.shadeStructPanel
+                + " resolved=" + (tag != null ? "yes" : panelStructAttempts.used() == 0 ? "notTried" : "no:" + panelStructAttempts.used())
+                + " gate=" + (gate == null ? "open" : gate) + " tagged=" + (tag != null && tag.tagged())
+                + " bar=" + barState + " expanded=" + shadeExpanded + " ambientQs=" + ambient + " composeQs=" + compose;
+        if (!state.equals(lastPanelStruct)) {
+            lastPanelStruct = state;
+            Probe.log("PANEL_STRUCT", state + " changed=" + changed + now + (tag == null ? "" : " " + tag.describe()));
+        }
         main.removeCallbacks(panelStructPoll);
-        if (tag.tagged()) main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
+        if (tag != null && tag.tagged()) main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
     }
     /**
      * Quick Settings can open over the tagged panel without SystemUI setting the panel's blur again:
@@ -1612,8 +1618,11 @@ public final class HeadsUpHooks {
         else main.postDelayed(this.panelStructPoll, PANEL_STRUCT_POLL_MS);
     };
     private boolean panelStructWanted(Tuning t, float ambient, float compose) {
+        return panelStructReason(t, ambient, compose) == null;
+    }
+    private String panelStructReason(Tuning t, float ambient, float compose) {
         boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
-        return io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.wanted(t.sfShadeStruct, t.shadeStructPanel,
+        return PanelStructTag.reason(t.sfShadeStruct, t.shadeStructPanel,
                 t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(), unlockedOpen, ambient, compose);
     }
     /** Applies the panel's last info again so a changed gate reaches the compositor now. */
@@ -1640,27 +1649,84 @@ public final class HeadsUpHooks {
             return v instanceof Float && Float.isFinite((Float) v) ? (Float) v : -1f;
         } catch (ReflectiveOperationException | RuntimeException e) { return -1f; }
     }
-    /** The info's corner-radius field, found once through the firmware's own builder (PanelStructTag.discover). */
-    private io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag resolvePanelStruct() {
-        if (panelStructResolved) return panelStructTag;
-        panelStructResolved = true;
+    /**
+     * The info's corner storage, found through the firmware's own builder (PanelStructTag.discover /
+     * discoverFour). R5 device run: the R4 resolver cached its first null for the whole SystemUI process,
+     * logged before any collection, and nothing showed why. Now a success is kept for the process
+     * (one SemBlurInfo class); a failure is tried again at most once per shade opening, at most
+     * PANEL_STRUCT_ATTEMPTS times, never per frame; every attempt logs PANEL_STRUCT_FIELD with the step
+     * reached, the setters the builder has, what each probe found, and the fields of the built infos and
+     * of the panel's own info (PANEL_STRUCT_ABI).
+     */
+    static final int PANEL_STRUCT_ATTEMPTS = 3;
+    private final PanelStructTag.Attempts panelStructAttempts = new PanelStructTag.Attempts(PANEL_STRUCT_ATTEMPTS);
+    private PanelStructTag resolvePanelStruct(Object received) {
+        if (panelStructTag != null) return panelStructTag;
+        if (!panelStructAttempts.take(shadeOpens)) return null;
+        String step = "class";
+        StringBuilder d = new StringBuilder("attempt=" + panelStructAttempts.used() + "/" + PANEL_STRUCT_ATTEMPTS);
         try {
             Class<?> info = Class.forName("android.view.SemBlurInfo");
             Class<?> b = Class.forName("android.view.SemBlurInfo$Builder");
+            StringBuilder setters = new StringBuilder();
+            for (java.lang.reflect.Method m : b.getMethods())
+                if (m.getName().toLowerCase(java.util.Locale.ROOT).contains("corner"))
+                    setters.append(setters.length() == 0 ? "" : ";").append(m.getName()).append(java.util.Arrays.toString(m.getParameterTypes()).replace("class ", ""));
+            d.append(" setters=").append(setters.length() == 0 ? "none" : setters);
+            d.append(" receivedClass=").append(received == null ? "null" : received.getClass().getName());
+            step = "mode";
             int mode = info.getField("BLUR_MODE_WINDOW").getInt(null);
-            Object builder;
-            try { builder = b.getConstructor(int.class).newInstance(mode); }
-            catch (NoSuchMethodException e) {
-                builder = b.getConstructor().newInstance();
-                b.getMethod("setBlurMode", int.class).invoke(builder, mode);
+            java.lang.reflect.Method single = null, four = null;
+            try { single = b.getMethod("setBackgroundCornerRadius", float.class); } catch (NoSuchMethodException e) { /* absent */ }
+            try { four = b.getMethod("setBackgroundCornerRadius", float.class, float.class, float.class, float.class); } catch (NoSuchMethodException e) { /* absent */ }
+            PanelStructTag.Slot one = null, many = null;
+            Object built1 = null, built4 = null;
+            if (single != null) {
+                step = "single";
+                Object builder = panelStructBuilder(b, mode);
+                single.invoke(builder, PanelStructTag.SENTINEL);
+                built1 = b.getMethod("build").invoke(builder);
+                one = PanelStructTag.discover(built1, PanelStructTag.SENTINEL);
             }
-            b.getMethod("setBackgroundCornerRadius", float.class).invoke(builder, io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.SENTINEL);
-            io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.Slot slot = io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.discover(
-                    b.getMethod("build").invoke(builder), io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.SENTINEL);
-            panelStructTag = slot == null ? null : new io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag(slot);
-            Probe.log("PANEL_STRUCT_FIELD", "slot=" + (slot == null ? "none" : slot.toString()));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { Probe.error("PANEL_STRUCT_FIELD_FAILED", e); }
+            if (four != null) {
+                step = "four";
+                Object builder = panelStructBuilder(b, mode);
+                float[] s4 = PanelStructTag.SENTINELS4;
+                four.invoke(builder, s4[0], s4[1], s4[2], s4[3]);
+                built4 = b.getMethod("build").invoke(builder);
+                many = PanelStructTag.discoverFour(built4, s4);
+            }
+            step = "reconcile";
+            PanelStructTag.Slot slot = PanelStructTag.reconcile(one, many, single != null, four != null);
+            // The slot must also exist on the class SystemUI hands the panel (not a subclass mismatch).
+            if (slot != null && received != null) {
+                java.lang.reflect.Field probe = slot.isArray() ? slot.array : slot.fields[0];
+                if (!probe.getDeclaringClass().isInstance(received)) { d.append(" classMismatch=true"); slot = null; }
+            }
+            d.append(" single=").append(single == null ? "absent" : one == null ? "none" : one)
+                    .append(" four=").append(four == null ? "absent" : many == null ? "none" : many)
+                    .append(" result=").append(slot == null ? "none" : slot);
+            if (slot != null) panelStructTag = new PanelStructTag(slot);
+            Probe.log("PANEL_STRUCT_FIELD", d.toString());
+            if (slot == null || panelStructAttempts.used() == 1) {
+                Probe.log("PANEL_STRUCT_ABI", "built1=" + PanelStructTag.dump(built1));
+                Probe.log("PANEL_STRUCT_ABI", "built4=" + PanelStructTag.dump(built4));
+                Probe.log("PANEL_STRUCT_ABI", "received=" + PanelStructTag.dump(received));
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Probe.log("PANEL_STRUCT_FIELD", d + " result=failed");
+            Probe.error("PANEL_STRUCT_FIELD_FAILED", step, e instanceof java.lang.reflect.InvocationTargetException
+                    && e.getCause() != null ? e.getCause() : e);
+        }
         return panelStructTag;
+    }
+    private static Object panelStructBuilder(Class<?> b, int mode) throws ReflectiveOperationException {
+        try { return b.getConstructor(int.class).newInstance(mode); }
+        catch (NoSuchMethodException e) {
+            Object builder = b.getConstructor().newInstance();
+            b.getMethod("setBlurMode", int.class).invoke(builder, mode);
+            return builder;
+        }
     }
 
     /** Re-evaluates the panel's settle once its radius has stopped moving (ShadePanelState.STABLE_MS). */

@@ -1,67 +1,177 @@
 package io.github.igorcv88.oneuiliquidglass.glass;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * PR 235 R5: the shade panel's tag for the compositor's structure operator (sfhook/struct.h).
  *
  * <p>The panel's blur is the shade window's {@code SemBlurInfo}; its draw is otherwise an untagged
- * full-window rectangle that the compositor cannot single out. With the operator compiled (sf.clear
- * st:1) and {@code shadestructpanel} on, the info's background corner radius is set to
- * {@link #RADIUS} (44.25 px, fraction 0.25: outside every profile band) while the unlocked
- * notification shade is open with Quick Settings collapsed; struct.h recognises exactly that radius
- * on a whole-pixel rect with no profile tag. Whenever the gate closes, the native corner radius is
- * put back. Nothing else of the info changes (radius, colour and curve stay with HeadsUpHooks).
+ * rectangle that the compositor cannot single out. With the operator compiled (sf.clear st:1) and
+ * {@code shadestructpanel} on, the info's background corner radius is set to {@link #RADIUS}
+ * (44.25 px, fraction 0.25: outside every profile band) while the unlocked notification shade is
+ * open with Quick Settings collapsed; struct.h recognises exactly that radius on a whole-pixel rect
+ * with no profile tag. Whenever the gate closes, the native corner radius is put back. Nothing else of
+ * the info changes.
  *
- * <p>The corner field's name is not part of a public ABI: it is found once, by building an info with
- * a sentinel corner radius through the firmware's own builder and looking for the field that holds
- * it ({@link #discover}). No field found: no tag, logged once.
+ * <p>The corner's storage is not a public ABI. It is found by building infos through the firmware's
+ * own builder with sentinel corners and looking for what holds them ({@link #discover},
+ * {@link #discoverFour}). R5 device run (gens 9-12): no PANEL_STRUCT at all with st:1 compiled, i.e.
+ * the first discovery yielded nothing and was cached for the process. The R4 rule accepted exactly one
+ * float field or one uniform float[]; a builder whose single-radius setter fills four corner fields
+ * was rejected as ambiguous. Now:
+ * <ul>
+ * <li>four-corner setter (distinct sentinels per corner): each corner mapped to the one float field
+ *   or the one float[] holding it; </li>
+ * <li>single-radius setter: one float field, a uniform float[], or every float field it wrote (the
+ *   setter's own fan-out, written back as it wrote it); </li>
+ * <li>both present: they must name the same storage, otherwise nothing is tagged.</li>
+ * </ul>
  */
 public final class PanelStructTag {
     /** struct.h OULG_STRUCT_PANEL_R. */
     public static final float RADIUS = 44.25f;
-    /** An unlikely corner radius, used only to find the field the builder writes. */
+    /** An unlikely corner radius, used only to find the storage the single-radius setter writes. */
     public static final float SENTINEL = 37.375f;
+    /** Distinct unlikely corners for the four-corner setter, in its argument order. */
+    public static final float[] SENTINELS4 = {37.375f, 38.625f, 39.875f, 41.125f};
     /** Quick Settings counts as open above this expansion (either source). */
     static final float QS_CLOSED = 0.001f;
 
-    /** Where the background corner radius lives in a SemBlurInfo: one float or an array of them. */
+    /** Where the background corner radius lives: one or more float fields, or one float[] field. */
     public static final class Slot {
-        public final Field field;
-        public final boolean array;
-        Slot(Field field, boolean array) { this.field = field; this.array = array; }
-        @Override public String toString() { return field.getName() + (array ? "[]" : ""); }
+        public final Field[] fields;
+        public final Field array;
+        Slot(Field[] fields, Field array) { this.fields = fields; this.array = array; }
+        public boolean isArray() { return array != null; }
+        boolean same(Slot o) {
+            if (o == null) return false;
+            if (isArray() || o.isArray()) return array != null && array.equals(o.array);
+            return new java.util.HashSet<>(Arrays.asList(fields)).equals(new java.util.HashSet<>(Arrays.asList(o.fields)));
+        }
+        @Override public String toString() {
+            if (isArray()) return array.getName() + "[]";
+            StringBuilder s = new StringBuilder();
+            for (Field f : fields) s.append(s.length() == 0 ? "" : "+").append(f.getName());
+            return s.toString();
+        }
+    }
+
+    private static List<Field> instanceFields(Class<?> c) {
+        List<Field> out = new ArrayList<>();
+        for (; c != null && c != Object.class; c = c.getSuperclass())
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                try { f.setAccessible(true); out.add(f); } catch (RuntimeException e) { /* inaccessible: not a candidate */ }
+            }
+        return out;
     }
 
     /**
-     * The field of {@code built} (an info built with corner radius {@code sentinel}) that holds the
-     * sentinel: a float equal to it, or a float[] whose every element equals it. Null if none or more
-     * than one.
+     * Single-radius probe: {@code built} carries corner {@code sentinel}. The one float[] whose every
+     * element is the sentinel, or every float field equal to it. Null if none, or if both an array and
+     * float fields hold it.
      */
     public static Slot discover(Object built, float sentinel) {
         if (built == null) return null;
-        Slot found = null;
-        for (Class<?> c = built.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                try {
-                    f.setAccessible(true);
-                    boolean hit;
-                    if (f.getType() == float.class) hit = f.getFloat(built) == sentinel;
-                    else if (f.getType() == float[].class) {
-                        float[] v = (float[]) f.get(built);
-                        hit = v != null && v.length > 0;
-                        for (int i = 0; hit && i < v.length; i++) hit = v[i] == sentinel;
-                    } else continue;
+        List<Field> scalars = new ArrayList<>();
+        Field array = null;
+        for (Field f : instanceFields(built.getClass())) {
+            try {
+                if (f.getType() == float.class) {
+                    if (f.getFloat(built) == sentinel) scalars.add(f);
+                } else if (f.getType() == float[].class) {
+                    float[] v = (float[]) f.get(built);
+                    boolean hit = v != null && v.length > 0;
+                    for (int i = 0; hit && i < v.length; i++) hit = v[i] == sentinel;
                     if (!hit) continue;
-                    if (found != null) return null;
-                    found = new Slot(f, f.getType() == float[].class);
-                } catch (ReflectiveOperationException | RuntimeException e) { /* not this one */ }
-            }
+                    if (array != null) return null;
+                    array = f;
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) { /* not this one */ }
         }
-        return found;
+        if (array != null) return scalars.isEmpty() ? new Slot(new Field[0], array) : null;
+        return scalars.isEmpty() || scalars.size() > 4 ? null : new Slot(scalars.toArray(new Field[0]), null);
+    }
+
+    /**
+     * Four-corner probe: {@code built} carries the distinct {@code sentinels}. The one float[] holding all
+     * four, or four float fields each holding exactly one of them. Null otherwise.
+     */
+    public static Slot discoverFour(Object built, float[] sentinels) {
+        if (built == null || sentinels == null || sentinels.length != 4) return null;
+        Field[] corner = new Field[4];
+        Field array = null;
+        for (Field f : instanceFields(built.getClass())) {
+            try {
+                if (f.getType() == float.class) {
+                    float v = f.getFloat(built);
+                    for (int i = 0; i < 4; i++) if (v == sentinels[i]) {
+                        if (corner[i] != null) return null;
+                        corner[i] = f;
+                    }
+                } else if (f.getType() == float[].class) {
+                    float[] v = (float[]) f.get(built);
+                    if (v == null) continue;
+                    int found = 0;
+                    for (float s : sentinels) for (float x : v) if (x == s) { found++; break; }
+                    if (found == 0) continue;
+                    if (found != 4 || array != null) return null;
+                    array = f;
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) { /* not this one */ }
+        }
+        int scalars = 0;
+        for (Field f : corner) if (f != null) scalars++;
+        if (array != null) return scalars == 0 ? new Slot(new Field[0], array) : null;
+        return scalars == 4 ? new Slot(corner, null) : null;
+    }
+
+    /** The two probes' verdict: the four-corner mapping when both exist and agree, else the one found. */
+    public static Slot reconcile(Slot single, Slot four, boolean singleTried, boolean fourTried) {
+        if (singleTried && fourTried && single != null && four != null) return single.same(four) ? four : null;
+        return four != null ? four : single;
+    }
+
+    /**
+     * The resolver's retry budget: a failed discovery may be tried again at most once per shade opening
+     * and at most {@code max} times per process, never per frame; a success is kept (the caller stops
+     * asking). R4 cached its first failure for the life of SystemUI.
+     */
+    public static final class Attempts {
+        private final int max;
+        private int used, lastOpening = Integer.MIN_VALUE;
+        public Attempts(int max) { this.max = max; }
+        /** Whether a discovery may run now, in shade opening {@code opening}; counts it if so. */
+        public boolean take(int opening) {
+            if (used >= max || opening == lastOpening) return false;
+            used++;
+            lastOpening = opening;
+            return true;
+        }
+        public int used() { return used; }
+        public int max() { return max; }
+    }
+
+    /** Float, float[] and int fields of an info (bounded), for the ABI log: what the firmware really holds. */
+    public static String dump(Object o) {
+        if (o == null) return "null";
+        StringBuilder s = new StringBuilder(o.getClass().getName()).append('{');
+        int n = 0;
+        for (Field f : instanceFields(o.getClass())) {
+            Class<?> t = f.getType();
+            if (t != float.class && t != float[].class && t != int.class && t != boolean.class) continue;
+            if (n++ > 0) s.append(',');
+            try {
+                Object v = t == float[].class ? Arrays.toString((float[]) f.get(o)) : String.valueOf(f.get(o));
+                s.append(f.getName()).append('=').append(v);
+            } catch (ReflectiveOperationException | RuntimeException e) { s.append(f.getName()).append("=?"); }
+            if (s.length() > 900) { s.append(",…"); break; }
+        }
+        return s.append('}').toString();
     }
 
     /**
@@ -71,14 +181,24 @@ public final class PanelStructTag {
      */
     public static boolean wanted(boolean compiled, boolean panelSwitch, boolean cardsRefract, boolean unlockedShadeOpen,
                                  float ambientQs, float composeQs) {
-        if (!compiled || !panelSwitch || !cardsRefract || !unlockedShadeOpen) return false;
-        boolean known = ambientQs >= 0f || composeQs >= 0f;
-        boolean open = ambientQs > QS_CLOSED || composeQs > QS_CLOSED;
-        return known && !open;
+        return reason(compiled, panelSwitch, cardsRefract, unlockedShadeOpen, ambientQs, composeQs) == null;
     }
 
-    private Slot slot;
-    private Object nativeValue;
+    /** Why the gate is closed (null: open), for PANEL_STRUCT. */
+    public static String reason(boolean compiled, boolean panelSwitch, boolean cardsRefract, boolean unlockedShadeOpen,
+                                float ambientQs, float composeQs) {
+        if (!compiled) return "notCompiled";
+        if (!panelSwitch) return "panelSwitchOff";
+        if (!cardsRefract) return "cardsNotRefracting";
+        if (!unlockedShadeOpen) return "shadeNotOpen";
+        if (ambientQs < 0f && composeQs < 0f) return "qsUnknown";
+        if (ambientQs > QS_CLOSED || composeQs > QS_CLOSED) return "qsOpen";
+        return null;
+    }
+
+    private final Slot slot;
+    /** SystemUI's own values in the info last tagged: one per scalar field, or the array's copy. */
+    private float[] nativeValue;
     private Object taggedInfo;
 
     public PanelStructTag(Slot slot) { this.slot = slot; }
@@ -94,60 +214,62 @@ public final class PanelStructTag {
      */
     public boolean apply(Object info, boolean want) throws IllegalAccessException {
         if (slot == null || info == null) return false;
-        Object now = read(info);
-        if (!isTag(now)) nativeValue = copy(now);
+        float[] now = read(info);
+        boolean isTag = isTag(now);
+        if (!isTag) nativeValue = now == null ? null : now.clone();
         if (want) {
             taggedInfo = info;
-            if (isTag(now)) return false;
-            write(info, RADIUS);
+            if (isTag) return false;
+            write(info);
             return true;
         }
         taggedInfo = null;
-        if (!isTag(now)) return false;
+        if (!isTag) return false;
         restore(info);
         return true;
     }
 
-    private Object read(Object info) throws IllegalAccessException {
-        return slot.array ? slot.field.get(info) : (Object) slot.field.getFloat(info);
+    /** The corner values now held by {@code info} (scalar fields in order, or the array). */
+    public float[] read(Object info) throws IllegalAccessException {
+        if (slot.isArray()) {
+            float[] v = (float[]) slot.array.get(info);
+            return v == null ? null : v.clone();
+        }
+        float[] out = new float[slot.fields.length];
+        for (int i = 0; i < out.length; i++) out[i] = slot.fields[i].getFloat(info);
+        return out;
     }
 
-    private boolean isTag(Object v) {
-        if (v instanceof Float) return (Float) v == RADIUS;
-        if (!(v instanceof float[]) || ((float[]) v).length == 0) return false;
-        for (float f : (float[]) v) if (f != RADIUS) return false;
+    private static boolean isTag(float[] v) {
+        if (v == null || v.length == 0) return false;
+        for (float f : v) if (f != RADIUS) return false;
         return true;
     }
 
-    private static Object copy(Object v) {
-        return v instanceof float[] ? ((float[]) v).clone() : v;
-    }
-
-    private void write(Object info, float radius) throws IllegalAccessException {
-        if (!slot.array) { slot.field.setFloat(info, radius); return; }
-        float[] v = (float[]) slot.field.get(info);
-        int n = v != null && v.length > 0 ? v.length : nativeValue instanceof float[] ? ((float[]) nativeValue).length : 0;
-        if (n == 0) return;
-        float[] out = new float[n];
-        java.util.Arrays.fill(out, radius);
-        slot.field.set(info, out);
+    private void write(Object info) throws IllegalAccessException {
+        if (slot.isArray()) {
+            float[] v = (float[]) slot.array.get(info);
+            int n = v != null && v.length > 0 ? v.length : nativeValue != null ? nativeValue.length : 0;
+            if (n == 0) return;
+            float[] out = new float[n];
+            Arrays.fill(out, RADIUS);
+            slot.array.set(info, out);
+            return;
+        }
+        for (Field f : slot.fields) f.setFloat(info, RADIUS);
     }
 
     private void restore(Object info) throws IllegalAccessException {
-        if (!slot.array) {
-            slot.field.setFloat(info, nativeValue instanceof Float ? (Float) nativeValue : 0f);
+        if (slot.isArray()) {
+            float[] v = (float[]) slot.array.get(info);
+            slot.array.set(info, nativeValue != null ? nativeValue.clone() : v == null ? null : new float[v.length]);
             return;
         }
-        Object back = nativeValue instanceof float[] ? ((float[]) nativeValue).clone() : null;
-        if (back == null) {
-            float[] v = (float[]) slot.field.get(info);
-            back = v == null ? null : Array.newInstance(float.class, v.length);
-        }
-        slot.field.set(info, back);
+        for (int i = 0; i < slot.fields.length; i++)
+            slot.fields[i].setFloat(info, nativeValue != null && i < nativeValue.length ? nativeValue[i] : 0f);
     }
 
     public String describe() {
-        return "slot=" + (slot == null ? "none" : slot) + " tagged=" + tagged()
-                + " native=" + (nativeValue instanceof float[] ? java.util.Arrays.toString((float[]) nativeValue) : String.valueOf(nativeValue));
+        return "slot=" + (slot == null ? "none" : slot) + " tagged=" + tagged() + " native=" + Arrays.toString(nativeValue);
     }
 }

@@ -244,6 +244,12 @@ def main():
         free = ((raw > 0) & (raw < 1)).all(1)
         chroma = np.abs(np.diff(g, axis=1) - np.diff(base, axis=1))[free].max()
         assert chroma <= 2, (family, "chroma changed", chroma)
+        # 1b. The shade window's own geometry: full width and taller than this viewport (QHD+ 1440x3120,
+        # FHD+ 1080x2340, and an odd height whose half size is x.5). Inside the rect, the model.
+        for dw, dh in ((1440, 3120), (1080, 2340), (1440, 3119)):
+            full = render(p_on, family, W / 2, H / 2, dw / 2, dh / 2, 44.25)[ys, xs, :3].astype(float)
+            inside = np.abs(xs - W / 2) < dw / 2 - 50
+            assert np.abs(full - want)[inside].max() <= 2, (family, "display-size panel != model", dw, dh)
         # 2. Every other draw: the original program's pixels, exactly.
         for r, size in ((44.0, (hw, hh)), (44.5, (hw, hh)), (45.25, (hw, hh)), (56.25, (hw, hh)), (44.25, (hw - .25, hh))):
             assert np.array_equal(render(p_on, family, cx, cy, size[0], size[1], r), render(p_orig, family, cx, cy, size[0], size[1], r)), (family, r, size)
@@ -265,7 +271,7 @@ def main():
         assert (np.abs(d[:, 0] - (0.4 * want[:, 0] + 0.6 * 255 * w / k)) <= 12).all() and (w > 0.5 * k).any(), (family, "diagnostic: weight not shown")
         print(f"struct {family}: panel = model (max {err:.0f}/255, {len(taps)} taps, k {k}), moved up to {moved.max():.0f}/255 on the "
               f"structure, 0 inside the uniform patch, chroma kept (max {chroma:.0f}); other radii / fractional sides / srstruct 0 "
-              f"identical to the original; zero-field card = panel (max {cont}/255); diagnostic marks panel and weight")
+              f"identical to the original; display-size panels (1440x3120, 1080x2340, odd height) = model; zero-field card = panel (max {cont}/255); diagnostic marks panel and weight")
 
 
 main()

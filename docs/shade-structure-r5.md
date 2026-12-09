@@ -97,3 +97,60 @@ Use `sf.srstructdiag` 1 to check them; blue means the panel was recognised.
 2. Whether the display's own corner rounding hides 44 px corners on the panel.
 3. Whether the QS sources work in split QS. The tag fails closed when they do not.
 4. The GPU cost at 120 Hz with 8 taps.
+
+## R5b: the panel was never tagged on the device (handoff PR235_R5_Panel_Failure)
+
+### Device evidence (active run, gens 9–12)
+- `st:1` was compiled and the cards were admitted (profile 2, 20 px).
+- 61 `PANEL_BLUR_POLICY`, zero `PANEL_STRUCT`, and no `PANEL_STRUCT_FIELD` in the window.
+- `Probe.log` does not depend on trace. `PANEL_STRUCT` is logged on every state change once a tag
+  exists, and the bar and expanded state changed four times. So the tag object was null: discovery
+  had failed.
+- The failure was cached before the collection by `panelStructResolved = true`, which was set ahead of
+  the probe.
+- The panel did not change visually; the clock outside the cards stayed recognisable.
+
+### Probable cause (code; the device ABI is not yet seen)
+- The R4 probe accepted exactly one float field holding the sentinel, or one uniform `float[]`.
+- A single-radius setter that writes four corner fields was therefore rejected as ambiguous, which
+  would give exactly this outcome.
+- Other possibilities stay open: the builder may not keep the corner, or the call may throw.
+
+### Fix (`PanelStructTag`, `HeadsUpHooks.resolvePanelStruct`)
+- **Two probes** through the firmware's own builder (`BLUR_MODE_WINDOW`):
+  - **Single-radius setter, sentinel 37.375.** It accepts one float field, one uniform `float[]`, or
+    every float field it wrote (the setter's own fan-out, written back the same way).
+  - **Four-corner setter, distinct sentinels.** Each corner maps to exactly one field, or all four map
+    to one `float[]`.
+  - If both setters exist, the two probes must name the same storage. Otherwise nothing is tagged.
+- **Caching and retries.**
+  - A success is kept for the process.
+  - A failure is retried at most once per shade opening, three times in total, never per frame.
+  - The storage found must belong to the class SystemUI hands the panel.
+- **Logs.**
+  - `PANEL_STRUCT_FIELD` on every attempt: step, corner setters, what each probe found, and the
+    result. On failure it logs `step` plus the exception's cause.
+  - `PANEL_STRUCT_ABI`: the float, `float[]`, int and boolean fields of both built infos and of the
+    panel's own info.
+  - `PANEL_STRUCT` on every change of compiled, resolved, gate (with an explicit reason: `notCompiled`,
+    `panelSwitchOff`, `cardsNotRefracting`, `shadeNotOpen`, `qsUnknown` or `qsOpen`) and tagged.
+    It includes a read-back of the corner values in the info being submitted.
+- **Gate unchanged.** It still fails closed when the QS state is unknown.
+
+### What each piece of evidence proves
+
+| Stage | Evidence |
+|---|---|
+| Configured | `TUNING` |
+| Compiled | `st:1`, `SHADE_STRUCT_OPTICS` |
+| Resolved | `PANEL_STRUCT_FIELD` |
+| Admitted | `PANEL_STRUCT gate=open tagged=true` |
+| Submitted | the read-back `now=[44.25…]` |
+| Received by SurfaceFlinger | `dumpsys SurfaceFlinger` with the shade open (collector): the shade's blur region and its corner radius |
+| Recognised in the draw | not observable without the visual diagnostic. The hook only rewrites shader sources and sees no per-draw uniforms. A passing visual test plus the evidence above is the claim; `st:1` alone is not. |
+
+### Shader-side checks added (Mesa, both families)
+- Display-size panels (1440×3120, 1080×2340, and an odd height) match the model inside the rect.
+- The R5 physical configuration (reach 64, 4 taps) passes the whole render check, including its own
+  diagnostic.
+- The operator's mathematics is unchanged.
