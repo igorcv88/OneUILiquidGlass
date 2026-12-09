@@ -106,7 +106,7 @@
         "color": ["lighttone@S,F,X,P", "panelcolor@S,F,X,P", "panelnativegray@S,F,X,P"],
         "tone": ["mediaart@S,F,X,P", "paneldim@S,F,X,P", "shadetone@S,F,X,P", "lockedshadetone@S,F,X,P", "textswap@S,F,X,P", "veilmax@S,F,X,P", "stylelo@S,F,X,P", "stylehi@S,F,X,P", "shadecap@S,F,X,P", "shadelift@S,F,X,P", "sf.shadecap@F", "sf.shadelift@F"]
       },
-      "behavior": ["shadeblur", "shadelocal", "shadelightadapt", "shadeinkprefer", "shadesample", "shadescaleveil", "orphandraw", "shadefadecut", "headertone", "headergap"],
+      "behavior": ["shadeblur", "shadelocal", "shadelightadapt", "shadeinkprefer", "shadesample", "shadescaleveil", "orphandraw", "shadefadecut", "shaderegionfade", "headertone", "headergap"],
       "quick_settings": {
         "main": ["qs.lightfill", "qs.lightglassopacity", "qs.lightoptics", "qs.darkrim", "qs.lightrim", "qs.tilelight", "qs.hideoffdiscs"],
         "details": ["qs.lightcolor", "qs.lightglasscolor", "qs.glint", "qs.edgeblur", "sf.qslens", "sf.qsbody", "sf.qsdepth", "qs.outer", "qs.fill", "qs.sliderlightcolor", "qs.sliderdarkcolor", "qs.tilelighton", "qs.tilelightoff", "qs.tilelightoffalpha", "qs.tilelightonink", "qs.tilelightoffink", "qs.tiledark", "qs.tiledarkon", "qs.tiledarkoff", "qs.tiledarkoffalpha", "qs.tiledarkonink", "qs.tiledarkoffink"]

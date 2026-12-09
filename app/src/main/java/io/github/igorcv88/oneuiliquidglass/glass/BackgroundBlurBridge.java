@@ -52,8 +52,20 @@ public final class BackgroundBlurBridge implements Backdrop {
     }
     /** The refraction decision, level and cap of the last build, for the frame trace. */
     public String shadeRefractState() {
-        return "reason=" + shadeRefract + " level=" + shadeLevelSent + " capped=" + tagCapped + " scaleKnown=" + scaleKnown;
+        return "reason=" + shadeRefract + " level=" + shadeLevelSent + " capped=" + tagCapped + " scaleKnown=" + scaleKnown
+                + " departHeld=" + departHeld;
     }
+    /** R4: the last build kept an admitted card's refraction through the panel's departure. */
+    private boolean departHeld;
+    public boolean departHeld() { return departHeld; }
+    /**
+     * R4: whether this region's alpha follows the card continuously (CardExit.regionFade) instead of
+     * the unlocked shade's cut: only a refracting card (its region has the panel's radius on the native
+     * path, never under RenderEngine's 10 px crossfade) with debug.oulg.shaderegionfade on.
+     */
+    public boolean continuousFade() { return refractShown && Tuning.get().shadeRegionFade; }
+    /** R4: the share of the panel's blur left while the refraction is held through its departure, else 1. */
+    public float regionDeparture() { return departHeld ? ShadePanelState.SHADE.departure() : 1f; }
     public void setUnlockedShade(boolean on) throws ReflectiveOperationException {
         if (unlockedShade == on) return;
         unlockedShade = on;
@@ -197,10 +209,17 @@ public final class BackgroundBlurBridge implements Backdrop {
             float shadeCap = tagCap(boundsShort, ancestorScale);
             boolean shadePending = shadeCandidate() && (!scaleKnown || (ancestorScale < 0.9995f && boundsShort <= 0));
             panelGeneration = ShadePanelState.SHADE.generation();
+            // R4: an admitted card keeps its region, radius and level while the panel's blur departs from
+            // its settle (the shade closing, a reversal); its alpha takes the share of the panel's blur
+            // left (regionDeparture, pre-draw). The A2 admission still waits for a settle on the way in.
+            boolean settledPanel = ShadePanelState.SHADE.settled();
+            boolean hold = !settledPanel && refractShown && refractPx > 0 && t.shadeRegionFade
+                    && ShadePanelState.SHADE.departing();
             shadeRefract = pill || nowBar ? "pill" : SemBlurBridge.shadeRefractReason(t, lens, keyguard, unlockedShade,
-                    shadePending, ShadePanelState.SHADE.settled(), false, shadeCap, radii);
+                    shadePending, settledPanel || hold, false, shadeCap, radii);
             boolean refract = shadeRefract.equals("on");
-            if (refract) px = SemBlurBridge.shadeRegionRadius(t, ShadePanelState.SHADE.regionRadius());
+            departHeld = refract && hold;
+            if (refract) px = departHeld ? refractPx : SemBlurBridge.shadeRegionRadius(t, ShadePanelState.SHADE.regionRadius());
             refractPx = refract ? px : -1;
             // The card leaves or takes the refraction in one step: the region radius goes straight between
             // semradius and shaderefractradius. A 200 ms ramp from 0 passed through 1-9 px, where
@@ -212,7 +231,8 @@ public final class BackgroundBlurBridge implements Backdrop {
             if (pill) px = t.pillBlur;
             int profile = refract ? 2 : pill || (scaled && !lens) ? -1 : SemBlurBridge.tagProfile(lens, keyguard);
             tagSent = profile;
-            shadeLevelSent = refract ? SemBlurBridge.shadeLevel(t, ShadePanelState.SHADE.dimmed()) : -1;
+            shadeLevelSent = !refract ? -1 : departHeld && shadeLevelSent >= 0 ? shadeLevelSent
+                    : SemBlurBridge.shadeLevel(t, ShadePanelState.SHADE.dimmed());
             // Live draws the measured pop-up veil. The SF lens route keeps Samsung's native tint.
             int veil = pill ? 0 : lens ? (!keyguard && t.live && t.popupTone && (popupVeil >>> 24) > 0 ? popupVeil : 0)
                     : SemBlurBridge.shadeVeil(lens, keyguard, scaled, toneVeil);
@@ -254,7 +274,7 @@ public final class BackgroundBlurBridge implements Backdrop {
             }
             // A whole-pixel radius cannot fall in a tag band by accident.
             if (pill) { tl = (float) Math.floor(tl); tr = (float) Math.floor(tr); bl = (float) Math.floor(bl); br = (float) Math.floor(br); }
-            String routeKey = shadeRefract + "/" + shadeLevelSent + "/" + tagCapped + "/" + (refract ? px : -1);
+            String routeKey = shadeRefract + "/" + shadeLevelSent + "/" + tagCapped + "/" + (refract ? px : -1) + "/" + departHeld;
             if (!routeKey.equals(loggedShadeRefract) && (!shadeRefract.equals("off") || loggedShadeRefract != null)) {
                 loggedShadeRefract = routeKey;
                 Probe.log("SHADE_REFRACT_ROUTE", "path=drawable region=" + Integer.toHexString(System.identityHashCode(drawable))
@@ -266,7 +286,8 @@ public final class BackgroundBlurBridge implements Backdrop {
                         + " cap=" + (Float.isInfinite(shadeCap) ? "none" : String.format(java.util.Locale.ROOT, "%.1f", shadeCap))
                         + " capped=" + tagCapped + " scale=" + String.format(java.util.Locale.ROOT, "%.4f", ancestorScale)
                         + " scaleKnown=" + scaleKnown + " short=" + boundsShort
-                        + " " + ShadePanelState.SHADE.describe() + " srdim=" + t.sfShadeDim + " paneldim=" + t.panelDim);
+                        + " " + ShadePanelState.SHADE.describe() + " srdim=" + t.sfShadeDim + " paneldim=" + t.panelDim
+                        + " departHeld=" + departHeld + " regionFade=" + t.shadeRegionFade);
                 if (refract && shadeLevelSent == SemBlurBridge.SHADE_LEVEL_DIM && Math.abs(t.sfShadeDim - ShadePanelState.SHADE.dimAlpha()) > 0.005f)
                     Probe.log("SHADE_REFRACT_DIM_MISMATCH", "srdim=" + t.sfShadeDim + " panelDim=" + ShadePanelState.SHADE.dimAlpha()
                             + " (the card's body gain 1 - srdim differs from the panel's dim)");

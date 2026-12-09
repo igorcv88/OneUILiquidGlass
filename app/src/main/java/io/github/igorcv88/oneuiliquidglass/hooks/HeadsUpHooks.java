@@ -1560,6 +1560,17 @@ public final class HeadsUpHooks {
         if (changed) {
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) shadePanelChanged();
             else main.post(this::shadePanelChanged);
+        } else if (panel.departing()) {
+            // R4: a held card's alpha follows the panel's blur, which moves without redrawing the rows.
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) shadeDepartureFrame();
+            else main.post(this::shadeDepartureFrame);
+        }
+    }
+    /** R4: redraws the cards that hold their refraction through the panel's departure (their pre-draw sets the alpha). */
+    private void shadeDepartureFrame() {
+        for (State st : stateSnapshot()) {
+            View v = st.background.get();
+            if (v != null && st.compBridge != null && st.compBridge.departHeld()) v.invalidate();
         }
     }
     /** The panel's blur settled or unsettled, or its dim changed: unlocked-shade cards follow it now. */
@@ -3646,6 +3657,32 @@ public final class HeadsUpHooks {
             }
             return CardExit.exitAlpha(content, fraction);
         }
+        /**
+         * R4 (debug.oulg.trace only): one SHADE_FADE_FRAME per change while an unlocked-shade card's
+         * region is anything but whole and still, at most FADE_TRACE_MAX lines per transition (reset once
+         * it is whole again). Row, content (exit) and ancestor alpha, what the region shows (mode, alpha,
+         * radius, profile, the departure), the Java glass's alpha and the surface. Requested state, before
+         * the compositor: not a measure of what was presented.
+         */
+        void fadeTrace(View v, View r, float ancestors, float exit, float shown, boolean continuous, float departure, float fade) {
+            boolean quiet = fade >= 0.999f && shown >= 0.999f && !compBridge.departHeld();
+            if (quiet) { fadeTraceLines = 0; lastFadeTrace = null; return; }
+            if (fadeTraceLines >= FADE_TRACE_MAX) return;
+            String line = "rowA=" + (r == null ? "na" : fmt(r.getAlpha())) + " a=" + fmt(ancestors)
+                    + " exit=" + (Float.isNaN(exit) ? "na" : fmt(exit)) + " shown=" + fmt(shown)
+                    + " mode=" + (continuous ? "continuous" : "cut") + " departure=" + fmt(departure)
+                    + " regionA=" + compBridge.drawable.getAlpha() + " " + compBridge.shadeRefractState()
+                    + " " + compBridge.regionState()
+                    + " javaA=" + (glass != null ? glass.getAlpha() : -1)
+                    + " isShown=" + v.isShown() + " panel=" + io.github.igorcv88.oneuiliquidglass.glass.ShadePanelState.SHADE.describe();
+            if (line.equals(lastFadeTrace)) return;
+            lastFadeTrace = line;
+            fadeTraceLines++;
+            Probe.log("SHADE_FADE_FRAME", "viewId=" + Integer.toHexString(System.identityHashCode(v)) + " n=" + fadeTraceLines + " " + line);
+        }
+        private static final int FADE_TRACE_MAX = 48;
+        private int fadeTraceLines;
+        private String lastFadeTrace;
         /** Per-frame state of a leaving card (debug.oulg.trace only), logged when it changes. */
         void exitTrace(View v, View r, float ancestors, float exitAlpha, String region) {
             if (!Probe.trace) return;
@@ -3861,7 +3898,10 @@ public final class HeadsUpHooks {
                     // white pill as the card faded): there it is whole or gone (shadefadecut).
                     Integer fbar = surfaceBar();
                     float cut = fbar != null && fbar == Eligibility.BAR_SHADE ? fadeCut(Tuning.get()) : 0f;
-                    float fade = CardExit.drawableFade(shown, cut);
+                    // R4: a refracting card's region fades with the card, and through the panel's departure.
+                    boolean continuous = fbar != null && fbar == Eligibility.BAR_SHADE && compBridge != null && compBridge.continuousFade();
+                    float departure = compBridge != null ? compBridge.regionDeparture() : 1f;
+                    float fade = CardExit.regionFade(shown, cut, continuous, departure);
                     // The Samsung region does not take its drawable's alpha: a leaving card's is
                     // whole or gone even where the shade has no cut.
                     float semCut = CardExit.samsungCut(cut, leaving);
@@ -3907,6 +3947,8 @@ public final class HeadsUpHooks {
                                 + (glass != null ? " " + glass.materialState() : " glass=null"));
                     }
                     if (wakeFrames >= 0 && ++wakeFrames >= WAKE_FRAME_TRACE) wakeFrames = -1;
+                    if (Probe.trace && compBridge != null && fbar != null && fbar == Eligibility.BAR_SHADE)
+                        fadeTrace(v, sr, a, leaving ? exitAlpha : Float.NaN, shown, continuous, departure, stacked ? 0f : fade);
                     if (leaving) {
                         exitFrames++;
                         long dt = exit.since(now);

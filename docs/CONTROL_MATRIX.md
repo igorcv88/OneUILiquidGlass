@@ -217,6 +217,7 @@ Gerada por `ControlMatrixTest` a partir de `SettingsRegistry`, `Controls`, `Appl
 | `shadeedgeneutralgain` | Borda sobre fundo neutro | Central | Bordas e reflexos · advanced | float · 0–2 · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo | edge | on_device | CM, SC |
 | `shadeedgechromagain` | Borda sobre fundo colorido | Central | Bordas e reflexos · advanced | float · 0–2 · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo | edge | on_device | CM, SC |
 | `shadeinkprefer` | Preferir a tinta mais legível | Central | Comportamento · advanced | boolean · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
+| `shaderegionfade` | Fade contínuo da região refrativa | Central | Comportamento · advanced | boolean · 1 | glass/BackgroundBlurBridge | ao vivo | inativo: Usado com a lente dinâmica | inativo: Ative a Refração dos cartões | inativo: Usado com a lente dinâmica |  | behavior | CM |
 | `shadelightadapt` | Brilho do corpo nas revisões | Central | Comportamento · advanced | boolean · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `hupolicy` | Política perceptual | Pop-up | Comportamento · advanced | boolean · 0 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `sf.clear` | Modos Clear Glass compilados | Pop-up, Bloqueio, Central | Técnico · internal | readonly ·  | sfhook/oulg_sf.c, glass/BackgroundBlurBridge, glass/SemBlurBridge, hooks/HeadsUpHooks | leitura | leitura | leitura | leitura |  | none | CM, CV |

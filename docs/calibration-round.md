@@ -527,3 +527,87 @@ on another compositor identity.
 
 The compiled refraction keys need a userspace restart. They are not part of this collection and
 should be grouped in a separate round if they are calibrated.
+
+## 8. Round R4, work 1 — fade continuity of the refracting shade card
+
+### Evidence (archive `OULG_PR235_SHADE_R3_OPTICS_20261209_150103`, FIELD 15:01:36.95–.995)
+- Requested state before the compositor (pre-draw and route logs), not presentation.
+- Rows at accumulated alpha .95, then .61, kept `drawableA=255`. Under `shadefadecut` .5 the region is
+  whole until the card is below half opacity. The compositor draws the profile-2 body, the field and the
+  SF rim at full strength there, while the row's own content and Java glass already fade with view alpha.
+  This is the edge and refraction that outlive the content.
+- At .983, nine regions dropped together to `reason=panel` (`regionPx=0`, `rampSkipped=true`). The
+  panel's blur had fallen 51 → 40 → 21 under cap 34, below the 0.9 settle share. That is the one-frame
+  pop. Releases (`hidden`) followed 3–8 ms later.
+
+### Change (`debug.oulg.shaderegionfade`, default 1, live; unlocked shade, drawable path only)
+- **Continuous region.** A refracting card's region alpha is the card's shown alpha
+  (`CardExit.regionFade`): the ancestors' alpha and, while it leaves, its exit (content) alpha.
+  - Content alpha enters once, through `shown`.
+  - The Java glass is not touched: it is drawn in the view and already takes view alpha.
+  - `SharedShadeAlpha` and the Samsung path are unchanged. Non-refracting regions, heads-ups and every
+    other surface keep the cut.
+- **Departure hold.** `ShadePanelState` records the radius at which the panel was last settled.
+  - While the panel's blur falls from that radius (`departing`), an admitted card keeps its region
+    radius, tag and level. Its alpha is multiplied by `applied / departFrom`.
+  - The hold ends when the panel reaches 0 (alpha already 0) or settles again (a reversal).
+  - The opening's admission is unchanged: it waits for a settle and never holds.
+  - Each panel update during a departure redraws the held cards, so their alpha follows the panel and
+    not only the rows' own animation.
+- **Off (0).** Exactly the previous behaviour: the cut and the one-frame drop to the panel.
+
+### Why a fractional alpha should not show the sharp backdrop (inference, to verify on device)
+- On the native path (`sf.srfilter` 0, automatic region radius), the card's region has the panel's
+  settled radius. That is at least 10 px, so it is outside RenderEngine's crossfade below 10 px.
+- RenderEngine draws a layer's background blur before its blur regions, so a region at alpha `a` is
+  composited over the panel's blurred image, not the sharp layer below.
+- `a` therefore mixes refracted panel blur with panel blur.
+- During the departure the held region (radius `departFrom`) is weighted by the share of the panel's
+  blur left. It never contributes more than the panel itself still blurs.
+- **Not measured in SurfaceFlinger.** The white pill of 16/10 was observed with an untagged radius-180
+  region, which is not this configuration.
+- An explicit `shaderefractradius` (for example 24) still gives a blurred mix, not a sharp one, but
+  with a different filter from the panel.
+
+### Trace
+- `SHADE_FADE_FRAME` (trace only) is logged on change while an unlocked-shade card's region is
+  anything but whole and still.
+- At most 48 lines per transition; it resets once the region is whole again.
+- Each line carries:
+  - row, ancestor and exit alpha, and shown alpha;
+  - mode and departure;
+  - region alpha, radius, profile, level and `departHeld`;
+  - the Java glass alpha, `isShown`, and the panel state (including `departFrom`).
+- `SHADE_REFRACT_ROUTE` adds `departHeld` and `regionFade`.
+- No per-frame logging outside trace.
+
+### Tests
+- `hooks/ShadeRegionFadeR4Test` (pure JUnit):
+  - the legacy cut versus continuous mode;
+  - no step;
+  - no double content alpha;
+  - the departure bounds;
+  - the FIELD panel sequence 34 → 21 → 6 → 0;
+  - reversal;
+  - a low settle as the new origin.
+- `glass/ShadeRegionFadeTest` (Robolectric):
+  - hold with the same radius and tag;
+  - hand-back at 0 without passing 1–9 px;
+  - reversal;
+  - off restores the drop;
+  - a card never admitted is not held.
+- `ShadeRefractContinuityTest`'s two collapse cases now pin the legacy route with `shaderegionfade 0`.
+
+### Physical checks (open)
+For each case, compare `shaderegionfade` 0/1 over the same backdrops:
+- open/close, slow and fast;
+- reversed gesture;
+- shade → QS and QS → shade (only the outgoing notification material);
+- tap card → app;
+- removal by button and by swipe;
+- group scroll.
+
+Look for:
+- no card-shaped blur or rim after the content is gone;
+- no white or sharp frame;
+- no pop when the panel's blur begins to fall.

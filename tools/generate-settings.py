@@ -13,7 +13,7 @@ for line in text.splitlines():
  if key=='sf.clear': default=''; domain='readonly'; desc='Último programa compilado: modos Clear Glass e clareamentos efetivos (hu:<modo>,kg:<modo>,hl:<lift>,kl:<lift>,o:<optics>,t:<trace>; só hu/kg = biblioteca anterior à rodada 8); ausente = desconhecido, não confirma ativação.'
  rows[key]=(default,domain,desc or domain)
 READONLY=('sf.optics','sf.clear','sf.qslight')
-assert len(rows)==249,len(rows)
+assert len(rows)==250,len(rows)
 # Literal bounds follow Tuning; native limits are deliberately conservative UI limits, not C clamps.
 bools=set('lockedshadetone livelens shadeblur sfrefract liveblur kgwinblur kgsharedoptics pillglass textswap headertone icontone popuptone popuplock hupolicy shadelightadapt orphandraw shadelocal panelnativegray perf trace sf.norewrite sf.kgfixedrim qs.tilelight qs.tiledark qs.hideoffdiscs'.split())
 ints=set('qs.edgeblur rimhz hz hzkg tint lensmaxage lenssettle lenstransition liveradius liveshaderadius semradius semradiuslens semalpha kgblurpath shadeblurpath hublurpath kgblurradius pillblur kgoptics huoptics livedarkalpha livedarkfill kgdarkalpha kgdarkfill shadescaleveil panelblurcap sf.taps sf.kgtaps edgepremul'.split())
@@ -39,8 +39,8 @@ titles.update({'sf.huclear':'Clear Glass no pop-up','sf.kgclear':'Clear Glass no
                'sf.kcdim':'Escurecimento do Clear Glass','sf.kcknee':'Compressão de realces do Clear Glass',
                'sf.kcsat':'Saturação do Clear Glass','sf.kccool':'Matiz fria do Clear Glass'})
 # Unlocked-shade refraction (optics 26): oulg_fix_clear's sr* domains; the module's own switch and radius.
-bools.update(('shaderefract','shaderefractdiag','shadelightadapt','hupolicy','shadeinkprefer'))
-titles.update({'shadeinkprefer':'Preferir a tinta mais legível'})
+bools.update(('shaderefract','shaderefractdiag','shadelightadapt','hupolicy','shadeinkprefer','shaderegionfade'))
+titles.update({'shadeinkprefer':'Preferir a tinta mais legível','shaderegionfade':'Fade contínuo da região refrativa'})
 titles.update({'shadebodyneutralgain':'Brilho do corpo sobre fundo neutro','shadebodychromagain':'Brilho do corpo sobre fundo colorido',
                'shadeedgeneutralgain':'Borda sobre fundo neutro','shadeedgechromagain':'Borda sobre fundo colorido'})
 titles.update({'shadesample':'Cadência de detecção da central','shadelightadapt':'Brilho do corpo nas revisões','hupolicy':'Política perceptual do pop-up'})

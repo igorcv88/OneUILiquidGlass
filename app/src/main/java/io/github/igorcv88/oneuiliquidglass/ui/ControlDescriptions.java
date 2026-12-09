@@ -242,6 +242,7 @@ final class ControlDescriptions {
             case "shaderefract": return R.string.control_description_shaderefract;
             case "shaderefractdiag": return R.string.control_description_shaderefractdiag;
             case "shaderefractradius": return R.string.control_description_shaderefractradius;
+            case "shaderegionfade": return R.string.control_description_shaderegionfade;
             case "shadesample": return R.string.control_description_shadesample;
             case "shadescaleveil": return R.string.control_description_shadescaleveil;
             case "shadetone": return R.string.control_description_shadetone;

@@ -106,6 +106,7 @@ final class ControlTitles {
             case "Espessura do preenchimento": return R.string.control_title_65dc38c85ab8;
             case "Espessura do slider": return R.string.control_title_b707ae5181bf;
             case "Estilo antigo (descontinuado)": return R.string.control_title_18bb98f43b48;
+            case "Fade contínuo da região refrativa": return R.string.control_title_60c67d458181;
             case "Faixa de lente no pop-up": return R.string.control_title_60f73376d00e;
             case "Filtragem nativa/disco": return R.string.control_title_2f39ecd714c7;
             case "Forma da região": return R.string.control_title_ea6d82f0f545;

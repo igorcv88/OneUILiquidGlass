@@ -659,6 +659,12 @@ public final class Controls {
                 .help("Abaixo desta opacidade o desfoque do cartão é removido de uma vez,"
                         + " evitando uma mancha branca ao fechar a central.")
                 .show(BEHAV, Channel.NONE));
+        put(c("shaderegionfade", "Fade contínuo da região refrativa").fmt(Format.TOGGLE)
+                .in(BEHAVIOR, ADV).on(SH)
+                .help("A região de um cartão refrativo acompanha a opacidade do cartão ao sumir, em vez de"
+                        + " ficar inteira até o corte e desaparecer de uma vez; ao fechar a central, diminui com"
+                        + " o blur do painel. Desligado, volta ao corte anterior.")
+                .show(BEHAV, Channel.NONE));
         put(c("hufadecut", "Lente do pop-up na entrada").fmt(Format.CHOICE)
                 .in(BEHAVIOR, ADV).on(HU)
                 .choice("-1", "Igual à central", "Corte atual (shadefadecut)")

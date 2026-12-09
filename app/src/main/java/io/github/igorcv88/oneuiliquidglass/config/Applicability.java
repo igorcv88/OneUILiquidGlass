@@ -284,6 +284,7 @@ public final class Applicability {
                 // running compositor reports sr:1 at optics 27 or later. Never locked: it enables the route.
                 if (!lens) return inactive(NEEDS_LENS);
                 return compiledShadeRefract(v("sf.clear")) ? ACTIVE : new Result(Kind.NEEDS_RESTART, NEEDS_SR_COMPILED);
+            case "shaderegionfade":
             case "shaderefractradius":
                 // SemBlurBridge.shadeRegionRadius: the tag's region radius of an admitted card. Live.
                 if (!lens) return inactive(NEEDS_LENS);

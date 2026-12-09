@@ -335,6 +335,14 @@ public final class Tuning {
     /** Round R3: ShadePerceptualPolicy.preferInk on the unlocked shade (debug.oulg.shadeinkprefer, default on, live). */
     public final boolean shadeInkPrefer;
     /**
+     * Round R4 (debug.oulg.shaderegionfade, default on, live): a refracting unlocked-shade card's region
+     * fades with the card's shown alpha instead of being whole or gone at shadefadecut, and an admitted
+     * card keeps its region while the panel's blur departs from its settle, at the share of that blur
+     * left (ShadePanelState.departure). Off: the cut and the one-frame drop to the panel, as before.
+     * Non-refracting regions and every other surface keep the cut.
+     */
+    public final boolean shadeRegionFade;
+    /**
      * Calibration round, stage 2 (debug.oulg.hupolicy, default 0, live): a heads-up that already has
      * its look revises it on the shade's perceptual rules (HeadsUpPerceptualPolicy) instead of the
      * side gate. 0: the gate, as before. Needs popuplock=1.
@@ -591,6 +599,7 @@ public final class Tuning {
         popupLock = number("popuplock", 1f) >= 1f;
         shadeLightAdapt = number("shadelightadapt", 1f) >= 1f;
         shadeInkPrefer = number("shadeinkprefer", 1f) >= 1f;
+        shadeRegionFade = number("shaderegionfade", 1f) >= 1f;
         huPolicy = number("hupolicy", 0f) >= 1f;
         shadeBodyNeutralGain = finiteClamp(number("shadebodyneutralgain", 1f), 0f, 2f, 1f);
         shadeBodyChromaGain = finiteClamp(number("shadebodychromagain", 1f), 0f, 2f, 1f);
@@ -743,7 +752,7 @@ public final class Tuning {
                 + " kglinegain=" + lockscreenLineGain + " shadelinegain=" + shadeLineGain
                 + " popuplinebase=" + popupLineBase + " kglinebase=" + lockscreenLineBase + " shadelinebase=" + shadeLineBase
                 + " lockedshadetone=" + lockedShadeTone + " shadediffuse=" + shadeDiffuse + " shadediffreach=" + shadeDiffReach + " shadebodylift=" + shadeBodyLift
-                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs + " shadeinkprefer=" + shadeInkPrefer
+                + " shadelightadapt=" + shadeLightAdapt + " shaderegionfade=" + shadeRegionFade + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs + " shadeinkprefer=" + shadeInkPrefer
                 + " shadebodyneutralgain=" + shadeBodyNeutralGain + " shadebodychromagain=" + shadeBodyChromaGain
                 + " shadeedgeneutralgain=" + shadeEdgeNeutralGain + " shadeedgechromagain=" + shadeEdgeChromaGain
                 + " energymode=" + energyMode + " energythreshold=" + energyThreshold + " energyhysteresis=" + energyHysteresis
