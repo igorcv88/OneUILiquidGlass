@@ -30,6 +30,7 @@ import java.util.WeakHashMap;
 final class QsLayerIsolation {
     static final String PROP = "debug.oulg.qslayers";
     static final int SF_PROFILE3 = 1, AGSL = 2, COMPOSE_RIM = 4;
+    static final int AGSL_PROOF = 8, AGSL_LEGACY = 16, OBSERVE = 32, SF_PROOF = 128;
     static final long WINDOW_MS = 120_000L;
     static final float SIZE_TOLERANCE = 3f;
 
@@ -66,7 +67,8 @@ final class QsLayerIsolation {
         int mask;
         try { mask = Integer.parseInt(v.substring(colon + 1).trim()); }
         catch (NumberFormatException e) { return null; }
-        if (mask < 1 || mask > 7) return null;
+        if (mask < 1 || (mask & ~191) != 0 || (mask & (AGSL_PROOF | AGSL_LEGACY)) == (AGSL_PROOF | AGSL_LEGACY)
+                || (mask & AGSL) != 0 && (mask & (AGSL_PROOF | AGSL_LEGACY)) != 0) return null;
         String sel = v.substring(0, colon).trim().toLowerCase(Locale.ROOT);
         String role = null, size = null;
         int at = sel.indexOf('@');
@@ -76,7 +78,7 @@ final class QsLayerIsolation {
         else {
             try {
                 long id = Long.parseLong(sel);
-                return id < 1 ? null : new Selector(id, null, -1, -1, mask);
+                return id < 1 || mask > 7 ? null : new Selector(id, null, -1, -1, mask);
             } catch (NumberFormatException e) { return null; }
         }
         if (role != null && !ROLES.contains(role)) return null;
@@ -88,6 +90,9 @@ final class QsLayerIsolation {
             catch (NumberFormatException e) { return null; }
             if (!(w > 0) || !(h > 0)) return null;
         }
+        if ((mask & SF_PROOF) != 0 && (!"container@1312x1372:128".equals(v))) return null;
+        if (mask > 7 && (!"container".equals(role) || !(w > 0f) || !(h > 0f)
+                || !Float.isFinite(w) || !Float.isFinite(h))) return null;
         return new Selector(-1, role, w, h, mask);
     }
 
@@ -125,6 +130,16 @@ final class QsLayerIsolation {
     /** Whether {@code layer} of this box is removed now. */
     boolean off(long id, String role, float w, float h, int layer, long now) {
         return on(selector, layer) && matches(id, role, w, h, now);
+    }
+
+    int diagnostic(long id, String role, float w, float h, long now) {
+        Selector s = selector;
+        return s != null && matches(id, role, w, h, now) ? s.mask & ~7 : 0;
+    }
+
+    boolean atRequestedSize(float w, float h) {
+        Selector s = selector;
+        return s != null && s.w == w && s.h == h;
     }
 
     /** A matching box's scope, so its outline (built by another token) can be found. */

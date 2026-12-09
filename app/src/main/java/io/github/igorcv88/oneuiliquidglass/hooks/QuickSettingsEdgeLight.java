@@ -106,6 +106,9 @@ final class QuickSettingsEdgeLight {
         boolean consumed, nativeFillSuppressed, opticsDrawn, compositorDrawn;
         float detailRadius = -1f;
         float width, height, density;
+        int diagnosticMask;
+        boolean diagnosticAgslSkipped;
+        String opticsParameters;
         DrawFrame(Object node, Object scope) { this.node=node; this.scope=scope; }
     }
     private float ancestorAlpha, edgeFade;
@@ -202,6 +205,8 @@ final class QuickSettingsEdgeLight {
         boolean drawn, invalidTag, clipRetryPosted, brightnessFillReported, awaitingVisibleDraw;
         WeakReference<Object> popupOutline;
         boolean popupCovered;
+        String diagnosticDraw;
+        int diagnosticReports;
         /** Report malformed Compose corner geometry at most once for this bound node. */
         boolean invalidCornerReported;
         Edge(Spec spec) { this.spec = spec; }
@@ -351,8 +356,11 @@ final class QuickSettingsEdgeLight {
                     }
                     if (f != null && f.node == p.thisObject) {
                         Edge edge = nodes.get(f.node);
-                        if (edge != null && edge.popupOutline != null)
-                            publishPopupCoverage(edge, !p.hasThrowable() && f.opticsDrawn && f.compositorDrawn);
+                        if (edge != null && edge.popupOutline != null) {
+                            publishPopupCoverage(edge, !p.hasThrowable()
+                                    && (f.opticsDrawn || f.diagnosticAgslSkipped) && f.compositorDrawn);
+                            logDiagnosticDraw(edge, f);
+                        }
                     }
                     Object nativeColor = p.getObjectExtra("qsNativeColor");
                     if (nativeColor instanceof Long) {
@@ -650,6 +658,8 @@ final class QuickSettingsEdgeLight {
             }
             float tag = QuickSettingsGlass.edgeTag(radius);
             long isoNow = android.os.SystemClock.uptimeMillis();
+            int diagnosticMask = alignPopup ? isolation.diagnostic(e.spec.token.id, e.spec.token.role, w, h, isoNow) : 0;
+            if (tag >= 0f && (diagnosticMask & QsLayerIsolation.SF_PROOF) != 0) tag = 125.8125f;
             if (isolation.matches(e.spec.token.id, e.spec.token.role, w, h, isoNow)) learnIsolated(e);
             if (tag >= 0f && isolation.off(e.spec.token.id, e.spec.token.role, w, h, QsLayerIsolation.SF_PROFILE3, isoNow)) {
                 // Diagnostic: same region and blur, integer radius, so profile 3 is not selected.
@@ -749,6 +759,7 @@ final class QuickSettingsEdgeLight {
                 frame.height = Float.intBitsToFloat((int) size);
                 frame.density = density;
                 frame.compositorDrawn = alignPopup;
+                frame.diagnosticMask = diagnosticMask;
             }
             if (outerDetail && frame != null && frame.node == node
                     && optics != null && QsCapsuleOptics.available()) {
@@ -869,6 +880,24 @@ final class QuickSettingsEdgeLight {
             }
         }
         observe(false);
+    }
+
+    private void logDiagnosticDraw(Edge edge, DrawFrame frame) {
+        if (frame.diagnosticMask == 0 || edge.diagnosticReports >= 3
+                || !isolation.atRequestedSize(frame.width, frame.height)) return;
+        Object outline = edge.popupOutline == null ? null : edge.popupOutline.get();
+        String event = "mode=" + frame.diagnosticMask + " token=" + edge.spec.token.id
+                + " node=" + identity(frame.node) + " outer=" + identity(outline)
+                + " size=" + frame.width + "x" + frame.height + " bounds=" + edge.region.toShortString()
+                + " tag=" + edge.tag + " alpha=" + (edge.bridge == null ? 0 : edge.bridge.drawable.getAlpha())
+                + " sfSubmitted=" + frame.compositorDrawn + " sfProfileAtDraw=unobserved"
+                + " agslRecorded=" + frame.opticsDrawn + " agslIsolated=" + frame.diagnosticAgslSkipped
+                + " outerFillReplacementAdmitted=" + popupDrawn(outline) + " innerFill=compose"
+                + " composeRimAttenuated=" + edge.spec.token.rimAttenuated + " " + frame.opticsParameters;
+        if (event.equals(edge.diagnosticDraw)) return;
+        edge.diagnosticDraw = event;
+        edge.diagnosticReports++;
+        Probe.log("QS_COMPOSITION_PROOF", event);
     }
 
     private void closeRegions(String reason) {
@@ -1011,6 +1040,8 @@ final class QuickSettingsEdgeLight {
                     if (isolation.firstHit(QsLayerIsolation.AGSL))
                         Probe.log("QS_LAYER_ISOLATION", "state=applied layer=agsl id=" + e.spec.token.id
                                 + " role=" + e.spec.token.role + " w=" + w + " h=" + h);
+                    if (frame != null && frame.node == node && frame.diagnosticMask != 0)
+                        frame.diagnosticAgslSkipped = true;
                     return;
                 }
             }
@@ -1065,8 +1096,12 @@ final class QuickSettingsEdgeLight {
             }
             radius = effective;
             boolean media = !usesCompositor(e.spec.token.role);
+            int agslMode = frame == null ? 0 : frame.diagnosticMask & (QsLayerIsolation.AGSL_PROOF | QsLayerIsolation.AGSL_LEGACY);
             boolean success = o.draw(node, (android.graphics.Canvas) raw, x, y, w, h, radius,
-                    density, lightScene.getAsBoolean(), rimOnlyOverlay, media, sceneGain());
+                    density, lightScene.getAsBoolean(), rimOnlyOverlay, media, sceneGain(), 1f, agslMode);
+            if (frame != null && frame.diagnosticMask != 0)
+                frame.opticsParameters = o.diagnosticUniforms(w, h, radius, density, lightScene.getAsBoolean(), sceneGain())
+                        + " order=" + (rimOnlyOverlay ? "after-node-rim" : "drawContent");
             if (frame != null && frame.node == node) frame.opticsDrawn = success;
             boolean first = !e.spec.token.drawn;
             result(e.spec.token, success, success ? "agsl" : "shader-or-size");

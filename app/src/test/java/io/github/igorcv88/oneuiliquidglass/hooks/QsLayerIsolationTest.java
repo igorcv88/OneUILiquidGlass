@@ -10,6 +10,28 @@ import org.junit.Test;
  * an earlier session) and matched nothing: a size or role selector survives sessions.
  */
 public class QsLayerIsolationTest {
+    @Test public void compositionProofRequiresExplicitSizedContainer() {
+        QsLayerIsolation i = new QsLayerIsolation();
+        for (String rejected : new String[]{"", "container:8", "1312x1372:8", "slider@1312x1372:8",
+                "container@1312x1372:24", "container@1312x1372:10", "container@1312x1372:129",
+                "container@1320x1380:128"}) assertNull(rejected, QsLayerIsolation.parse(rejected));
+        assertNotNull(i.arm("container@1312x1372:8", 200));
+        assertEquals(QsLayerIsolation.AGSL_PROOF, i.diagnostic(9, "container", 1312, 1372, 201));
+        assertEquals(0, i.diagnostic(9, "container", 652, 282, 201));
+        assertEquals(0, i.diagnostic(9, "brightness-detail", 1312, 1372, 201));
+        assertEquals(0, i.diagnostic(9, "container", 1312, 1372, 200 + QsLayerIsolation.WINDOW_MS));
+        assertNotNull(i.arm("container@1312x1372:128", 200));
+        assertEquals(QsLayerIsolation.SF_PROOF, i.diagnostic(9, "container", 1312, 1372, 201));
+    }
+
+    @Test public void markersAreAbsentFromProductionAndLegacyAgsl() {
+        assertTrue(QsCapsuleOptics.diagnosticSource(QsLayerIsolation.AGSL_PROOF).contains("qsMaterial"));
+        assertFalse(QsCapsuleOptics.diagnosticSource(0).contains("qsMaterial"));
+        String legacy = QsCapsuleOptics.diagnosticSource(QsLayerIsolation.AGSL_LEGACY);
+        assertFalse(legacy.contains("qsMaterial"));
+        assertFalse(legacy.contains("brightShade"));
+    }
+
     @Test public void malformedSelectorsDisarm() {
         for (String bad : new String[] {null, "", "2145", ":1", "2145:", "0:1", "2145:0", "2145:8", "x:1",
                 "2145:a", "tile:1", "container@:1", "container@12x:1", "0x5:1", "foo@652x282:1"})
