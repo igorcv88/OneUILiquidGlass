@@ -104,3 +104,29 @@ The panel's whole colour stepped by 43/255 in one blur update.
 ### Limits
 - The ramp is in the module's time, not in the presentation time measured in SurfaceFlinger.
 - Not every flash is proven to be the dim.
+
+## Final collection (`tools/collect-shade-r5.sh`, Termux, manual)
+
+### Before running
+For the blur stages, do this in the app:
+1. Set Glass > Structure suppression in the blur (`sf.srstruct`) to 0.85.
+2. Install and self-test the compositor.
+3. Restart userspace yourself.
+
+The script never restarts anything. It accepts `sf.clear` exactly equal to the R4 identity, or that
+identity plus `,st:1`. Without `st:1` it skips the blur stages and says so.
+
+### What it changes
+Only `paneldimramp` and `shadestructpanel` (both live) and `trace`. All three are restored on exit.
+It also records the installed APK's SHA-256, the identity and the reference properties.
+
+### Stages
+
+| Stage | Setting | What it covers |
+|---|---|---|
+| `R5_direct_grey` | | Direct openings over intermediate backdrops |
+| `R5_direct_light` / `_step` / `_repeat` | `paneldimramp` 240 / 0 / 240 | Direct openings over a light backdrop |
+| `R5_dynamic` | | Dark → intermediate → light → intermediate within one session |
+| `R5_blur_panel_and_cards` / `_cards_only` / `_repeat` | `shadestructpanel` 1 / 0 / 1 | Clock, small text, colour patches, grid and video; Quick Settings once |
+| `R5_struct_diag` | | Only if `sf.srstructdiag` 1 was compiled |
+| `BENCH_struct_panel_*` | | No trace and no recording; SystemUI gfxinfo only. SurfaceFlinger's GPU cost is not measured here |
