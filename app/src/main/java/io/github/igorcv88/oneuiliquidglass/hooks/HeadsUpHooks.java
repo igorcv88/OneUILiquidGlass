@@ -2794,6 +2794,8 @@ public final class HeadsUpHooks {
             long requested = now;
             int arrival = popupArrival;
             if (policyOn) { popupPolicySample(v, requested, arrival, !entering, alpha); return; }
+            // The legacy gate owns the tone now: a later re-enable must reacquire what it displays.
+            if (popupPolicy.started() || popupPolicy.acquired()) popupPolicy.reset();
             ShadeTone.measure(v, luma -> {
                 if (!SURFACE_POPUP.equals(toneSurface) || arrival != popupArrival) return;
                 if (liveCardGlass != null && (!v.isAttachedToWindow() || !v.isShown())) return;
