@@ -1,6 +1,8 @@
 package io.github.igorcv88.oneuiliquidglass.diagnostics;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.os.Bundle;
 import android.graphics.Outline;
@@ -27,6 +29,78 @@ public final class ConnectivityDialogProbe {
         installed = true;
         installOwner(loader, "com.samsung.android.settings.bluetooth.BluetoothScanDialog");
         installOwner(loader, "com.samsung.android.settings.wifi.WifiPickerDialog");
+        installWindowRoute(loader);
+    }
+
+    private static boolean owns(Activity activity) {
+        String name = activity.getClass().getName();
+        return "com.samsung.android.settings.bluetooth.BluetoothScanDialog".equals(name)
+                || "com.samsung.android.settings.wifi.WifiPickerDialog".equals(name);
+    }
+
+    private static void installWindowRoute(ClassLoader loader) {
+        try {
+            Class<?> manager = Class.forName("android.view.WindowManagerImpl", false, loader);
+            XposedBridge.hookMethod(manager.getMethod("addView", View.class, android.view.ViewGroup.LayoutParams.class),
+                    new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.hasThrowable() || !(p.args[0] instanceof View view)
+                            || !(p.args[1] instanceof WindowManager.LayoutParams attrs)) return;
+                    Context context = view.getContext();
+                    while (context instanceof ContextWrapper wrapper && !(context instanceof Activity)) {
+                        Context base = wrapper.getBaseContext();
+                        if (base == context) return;
+                        context = base;
+                    }
+                    if (!(context instanceof Activity activity) || !owns(activity)) return;
+                    WindowManager.LayoutParams params = new WindowManager.LayoutParams();
+                    params.copyFrom(attrs);
+                    new WindowObserver(activity, view, params).start();
+                }
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Probe.error("CONNECTIVITY_WINDOW_HOOK_FAILED", e);
+        }
+    }
+
+    private static final class WindowObserver implements View.OnAttachStateChangeListener,
+            View.OnLayoutChangeListener {
+        final Activity activity;
+        final View root;
+        final WindowManager.LayoutParams attrs;
+        boolean reported;
+
+        WindowObserver(Activity activity, View root, WindowManager.LayoutParams attrs) {
+            this.activity = activity;
+            this.root = root;
+            this.attrs = attrs;
+        }
+
+        void start() {
+            Probe.log("CONNECTIVITY_WINDOW_ADDED", "owner=" + activity.getClass().getName()
+                    + " type=" + attrs.type + " attached=" + root.isAttachedToWindow());
+            root.addOnLayoutChangeListener(this);
+            root.addOnAttachStateChangeListener(this);
+            inspect();
+        }
+
+        private void inspect() {
+            if (reported || !root.isAttachedToWindow() || root.getWidth() <= 0 || root.getHeight() <= 0) return;
+            reported = true;
+            onViewDetachedFromWindow(root);
+            try {
+                Intent intent = activity.getIntent();
+                report(activity, activity.getWindow(), root, intent == null ? null : intent.getAction(), attrs, "added-root");
+            } catch (RuntimeException | LinkageError e) { Probe.error("CONNECTIVITY_DIALOG_DISCOVERY_FAILED", e); }
+        }
+
+        @Override public void onViewAttachedToWindow(View view) { inspect(); }
+        @Override public void onViewDetachedFromWindow(View view) {
+            view.removeOnAttachStateChangeListener(this);
+            view.removeOnLayoutChangeListener(this);
+        }
+        @Override public void onLayoutChange(View view, int l, int t, int r, int b,
+                int oldL, int oldT, int oldR, int oldB) { inspect(); }
     }
 
     private static void installOwner(ClassLoader loader, String owner) {
@@ -90,7 +164,8 @@ public final class ConnectivityDialogProbe {
             if (!decor.isLaidOut() || decor.getWidth() <= 0 || decor.getHeight() <= 0) return true;
             reported = true;
             Intent intent = activity.getIntent();
-            try { report(activity, activity.getWindow(), decor, intent == null ? null : intent.getAction()); }
+            try { report(activity, activity.getWindow(), decor, intent == null ? null : intent.getAction(),
+                    activity.getWindow().getAttributes(), "activity-decor"); }
             catch (RuntimeException | LinkageError e) { Probe.error("CONNECTIVITY_DIALOG_DISCOVERY_FAILED", e); }
             finally { stop(); }
             return true;
@@ -117,9 +192,9 @@ public final class ConnectivityDialogProbe {
         @Override public void onActivitySaveInstanceState(Activity a, Bundle state) {}
     }
 
-    private static void report(Activity activity, Window window, View decor, String action) {
+    private static void report(Activity activity, Window window, View decor, String action,
+            WindowManager.LayoutParams attrs, String route) {
         Drawable background = decor.getBackground();
-        WindowManager.LayoutParams attrs = window.getAttributes();
         StringBuilder shape = new StringBuilder();
         Drawable fill = background;
         if (fill instanceof InsetDrawable) fill = ((InsetDrawable) fill).getDrawable();
@@ -132,7 +207,7 @@ public final class ConnectivityDialogProbe {
             if (outline.getRect(bounds)) shape.append(" outline=").append(bounds.toShortString());
         }
         View panel = decor.findViewById(android.R.id.content);
-        Probe.log("CONNECTIVITY_DIALOG_DISCOVERY", "action=" + action + " activity=" + activity.getClass().getName()
+        Probe.log("CONNECTIVITY_DIALOG_DISCOVERY", "route=" + route + " action=" + action + " activity=" + activity.getClass().getName()
                 + " window=" + window.getClass().getName() + " type=" + attrs.type + " dim=" + attrs.dimAmount
                 + " decor=" + decor.getClass().getName() + " size=" + decor.getWidth() + "x" + decor.getHeight()
                 + " clip=" + decor.getClipToOutline() + " background="
