@@ -1596,54 +1596,89 @@ public final class HeadsUpHooks {
     /**
      * PR 235 R5: the panel's tag for the compositor's structure operator (sfhook/struct.h), set on the
      * info SystemUI (or this module) is applying. Only with sf.clear st:1; the gate is
-     * PanelStructTag.wanted (unlocked shade open, Quick Settings known to be collapsed, cards refracting).
+     * PanelStructTag.reason (unlocked shade open, the Quick Settings panel known not to be on screen expanded,
+     * cards refracting).
      */
     private PanelStructTag panelStructTag;
     private String lastPanelStruct;
     private WeakReference<Object> shadeController;
     private void panelStruct(Object info, Tuning tuning) {
         PanelStructTag tag = tuning.sfShadeStruct ? resolvePanelStruct(info) : panelStructTag;
-        float ambient = ambientQs(), compose = composeQs();
-        String gate = panelStructReason(tuning, ambient, compose);
+        float ambient = ambientQs();
+        PanelStructTag.Qs qs = PanelStructTag.qs(qsSurface());
+        String gate = panelStructReason(tuning, qs, ambient);
         String now = "";
         boolean changed = false;
         if (tag != null) {
             try {
                 changed = tag.apply(info, gate == null);
-                now = " now=" + java.util.Arrays.toString(tag.read(info));
+                // Read back only when the info changed: this runs on every blur info of every frame.
+                if (changed) now = " now=" + java.util.Arrays.toString(tag.read(info));
             } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_STRUCT_FAILED", e); }
         }
-        // configured / compiled / resolved / gate / tagged: one line per change of any of them.
+        panelStructHold.reset();
+        logPanelStruct(tuning, tag, gate, qs, ambient, " via=info changed=" + changed + now);
+        schedulePanelStructPoll(tag);
+    }
+    /**
+     * One PANEL_STRUCT line per change of a discrete state (compiled, resolved, gate, tagged, bar,
+     * expanded, the Quick Settings state, the ambient veto). R5b logged the raw expansion fractions in
+     * the key: one line per frame of every opening (139 in two stages) on the main thread. The raw
+     * values still ride on each line (qsSurface: shown, alpha, visible share, expansion).
+     */
+    private void logPanelStruct(Tuning tuning, PanelStructTag tag, String gate, PanelStructTag.Qs qs, float ambient, String extra) {
         String state = "compiled=" + tuning.sfShadeStruct + " panelSwitch=" + tuning.shadeStructPanel
                 + " resolved=" + (tag != null ? "yes" : panelStructAttempts.used() == 0 ? "notTried" : "no:" + panelStructAttempts.used())
                 + " gate=" + (gate == null ? "open" : gate) + " tagged=" + (tag != null && tag.tagged())
-                + " bar=" + barState + " expanded=" + shadeExpanded + " ambientQs=" + ambient + " composeQs=" + compose;
-        if (!state.equals(lastPanelStruct)) {
-            lastPanelStruct = state;
-            Probe.log("PANEL_STRUCT", state + " changed=" + changed + now + (tag == null ? "" : " " + tag.describe()));
-        }
-        main.removeCallbacks(panelStructPoll);
-        if (tag != null && tag.tagged()) main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
+                + " bar=" + barState + " expanded=" + shadeExpanded + " qs=" + qs
+                + " ambientQs=" + (ambient < 0f ? "unknown" : ambient > 0.001f ? "open" : "closed");
+        if (state.equals(lastPanelStruct)) return;
+        lastPanelStruct = state;
+        float[] q = qsSurfaceValues;
+        Probe.log("PANEL_STRUCT", state + " qsSurface=" + (q[0] < 0.5f ? "none" : "shown:" + (q[1] >= 0.5f)
+                + ",alpha:" + round2(q[2]) + ",share:" + round2(q[3]) + ",expansion:" + round2(q[4]))
+                + " ambient=" + round2(ambient) + extra + (tag == null ? "" : " " + tag.describe()));
     }
+    private static String round2(float v) { return String.format(java.util.Locale.ROOT, "%.2f", v); }
     /**
-     * Quick Settings can open over the tagged panel without SystemUI setting the panel's blur again:
-     * while the tag is on, the gate is read again every PANEL_STRUCT_POLL_MS (reflective reads only,
-     * never per frame) and the info is applied again when it closes.
+     * R5c: while the unlocked shade is open (and the tag's field is known) the gate is read again every
+     * PANEL_STRUCT_POLL_MS (reflective reads only, never per frame): Quick Settings can open over the
+     * panel, or close, without SystemUI setting the panel's blur again. Removing the tag is immediate
+     * (fail closed); putting it back needs the gate open on two polls in a row, so a page crossing
+     * does not toggle it every poll. R5b polled only while tagged: a panel kept untagged by the gate at
+     * the opening's first info was never tagged again until the shade closed.
      */
     private static final long PANEL_STRUCT_POLL_MS = 120;
-    private final Runnable panelStructPoll = () -> {
-        io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag tag = panelStructTag;
-        if (tag == null || !tag.tagged()) return;
-        if (!panelStructWanted(Tuning.get(), ambientQs(), composeQs())) refreshPanelStruct();
-        else main.postDelayed(this.panelStructPoll, PANEL_STRUCT_POLL_MS);
-    };
-    private boolean panelStructWanted(Tuning t, float ambient, float compose) {
-        return panelStructReason(t, ambient, compose) == null;
+    private final PanelStructTag.Hold panelStructHold = new PanelStructTag.Hold();
+    /** One poll in flight at most: callers (every shade update, every blur info) never postpone it. */
+    private boolean panelStructPollPosted;
+    private void schedulePanelStructPoll(PanelStructTag tag) {
+        if (panelStructPollPosted || tag == null || barState == null || barState != Eligibility.BAR_SHADE
+                || !Boolean.TRUE.equals(shadeExpanded)) return;
+        panelStructPollPosted = true;
+        main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
     }
-    private String panelStructReason(Tuning t, float ambient, float compose) {
+    private final Runnable panelStructPoll = () -> {
+        panelStructPollPosted = false;
+        PanelStructTag tag = panelStructTag;
+        if (tag == null) return;
+        Tuning t = Tuning.get();
+        float ambient = ambientQs();
+        PanelStructTag.Qs qs = PanelStructTag.qs(qsSurface());
+        String gate = panelStructReason(t, qs, ambient);
+        if (panelStructHold.refresh(gate == null, tag.tagged())) {
+            logPanelStruct(t, tag, gate, qs, ambient, " via=poll");
+            refreshPanelStruct();
+        }
+        schedulePanelStructPoll(tag);
+    };
+    private boolean panelStructWanted(Tuning t) {
+        return panelStructReason(t, PanelStructTag.qs(qsSurface()), ambientQs()) == null;
+    }
+    private String panelStructReason(Tuning t, PanelStructTag.Qs qs, float ambient) {
         boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
         return PanelStructTag.reason(t.sfShadeStruct, t.shadeStructPanel,
-                t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(), unlockedOpen, ambient, compose);
+                t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(), unlockedOpen, qs, ambient);
     }
     /** Applies the panel's last info again so a changed gate reaches the compositor now. */
     private void refreshPanelStruct() {
@@ -1660,14 +1695,12 @@ public final class HeadsUpHooks {
         if (!(f instanceof Float)) f = Reflect.read(controller, "mQsExpansionFraction");
         return f instanceof Float && Float.isFinite((Float) f) ? (Float) f : -1f;
     }
-    /** The Quick Settings panel's own expansion as the QS edge light reads it (read-only); -1 unknown. */
-    private float composeQs() {
-        Object edge = Reflect.read(quickSettings, "edge");
-        if (edge == null) return -1f;
-        try {
-            Object v = Reflect.call(edge, "expansion");
-            return v instanceof Float && Float.isFinite((Float) v) ? (Float) v : -1f;
-        } catch (ReflectiveOperationException | RuntimeException e) { return -1f; }
+    /** The Quick Settings root's presence (QuickSettingsEdgeLight.surface); null before the hooks exist. */
+    private final float[] qsSurfaceValues = new float[5];
+    private float[] qsSurface() {
+        if (quickSettings == null) { qsSurfaceValues[0] = 0f; return qsSurfaceValues; }
+        try { return quickSettings.surface(qsSurfaceValues); }
+        catch (RuntimeException e) { qsSurfaceValues[0] = 0f; return qsSurfaceValues; }
     }
     /**
      * The info's corner storage, found through the firmware's own builder (PanelStructTag.discover /
@@ -2387,10 +2420,13 @@ public final class HeadsUpHooks {
     }
     private void applyShade(Object controller) {
         if (controller != null && (shadeController == null || shadeController.get() != controller)) shadeController = new WeakReference<>(controller);
-        // R5: a shade update (Quick Settings collapsing back, say) can open the panel-struct gate without a
-        // blur call of SystemUI's; apply the info again then. Only once the tag's field is known.
-        if (panelStructTag != null && Boolean.TRUE.equals(shadeExpanded)
-                && panelStructWanted(Tuning.get(), ambientQs(), composeQs()) != panelStructTag.tagged()) refreshPanelStruct();
+        // R5/R5c: a shade update (Quick Settings opening over the panel, say) can close the panel-struct
+        // gate without a blur call of SystemUI's: remove the tag now. Putting it back is the poll's
+        // (two reads in a row), which this keeps running while the shade is open.
+        if (panelStructTag != null && Boolean.TRUE.equals(shadeExpanded)) {
+            if (panelStructTag.tagged() && !panelStructWanted(Tuning.get())) refreshPanelStruct();
+            schedulePanelStructPoll(panelStructTag);
+        }
         if (panelView == null || panelView.get() == null) {
             Object pv = Reflect.read(controller, "mView");
             if (pv instanceof View) {

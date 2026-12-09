@@ -174,26 +174,65 @@ public final class PanelStructTag {
         return s.append('}').toString();
     }
 
+    /** The Quick Settings panel as the gate sees it (R5c; see {@link #qs}). */
+    public enum Qs { UNKNOWN, HIDDEN, COLLAPSED, OPEN }
+    /** Below these the panel's root is not on screen: ancestor alpha, visible share of its area. */
+    public static final float QS_VISIBLE_ALPHA = 0.01f, QS_VISIBLE_SHARE = 0.02f;
+
     /**
-     * Whether the panel's blur carries the tag now: the operator compiled and wanted on the panel, the
-     * shade's cards refracting (so cards and panel get the same operator), the unlocked shade open, and
-     * Quick Settings known to be collapsed. An unknown Quick Settings state never tags (fails closed).
+     * The Quick Settings panel from its own root (QuickSettingsEdgeLight.surface: {host known, attached
+     * and shown, ancestor alpha, visible share, expansion}). R5b's device run: the compose adapter's
+     * expansion read 1.0 through whole notification-shade sessions with no Quick Settings grid on screen
+     * (it follows the shade window), so it says how far an on-screen panel is expanded, not whether the
+     * panel is on screen. Hidden: not attached / not shown / transparent / off screen. Unknown: no root
+     * seen yet, or on screen with an unreadable expansion. Never OPEN or COLLAPSED from a guess.
      */
-    public static boolean wanted(boolean compiled, boolean panelSwitch, boolean cardsRefract, boolean unlockedShadeOpen,
-                                 float ambientQs, float composeQs) {
-        return reason(compiled, panelSwitch, cardsRefract, unlockedShadeOpen, ambientQs, composeQs) == null;
+    public static Qs qs(float[] surface) {
+        if (surface == null || surface.length < 5 || !(surface[0] >= 0.5f)) return Qs.UNKNOWN;
+        if (!(surface[1] >= 0.5f) || !(surface[2] > QS_VISIBLE_ALPHA) || !(surface[3] > QS_VISIBLE_SHARE)) return Qs.HIDDEN;
+        float e = surface[4];
+        if (!(e >= 0f) || Float.isInfinite(e)) return Qs.UNKNOWN;
+        return e > QS_CLOSED ? Qs.OPEN : Qs.COLLAPSED;
     }
 
-    /** Why the gate is closed (null: open), for PANEL_STRUCT. */
+    /**
+     * Whether the panel's blur carries the tag now: the operator compiled and wanted on the panel, the
+     * shade's cards refracting (so cards and panel get the same operator), the unlocked shade open, the
+     * Quick Settings panel known not to be on screen expanded (hidden, or shown collapsed), and the
+     * notification stack not reporting a Quick Settings expansion. Unknown never tags (fails closed).
+     */
+    public static boolean wanted(boolean compiled, boolean panelSwitch, boolean cardsRefract, boolean unlockedShadeOpen,
+                                 Qs qs, float ambientQs) {
+        return reason(compiled, panelSwitch, cardsRefract, unlockedShadeOpen, qs, ambientQs) == null;
+    }
+
+    /** Why the gate is closed (null: open), for PANEL_STRUCT. ambientQs: -1 unreadable (no veto). */
     public static String reason(boolean compiled, boolean panelSwitch, boolean cardsRefract, boolean unlockedShadeOpen,
-                                float ambientQs, float composeQs) {
+                                Qs qs, float ambientQs) {
         if (!compiled) return "notCompiled";
         if (!panelSwitch) return "panelSwitchOff";
         if (!cardsRefract) return "cardsNotRefracting";
         if (!unlockedShadeOpen) return "shadeNotOpen";
-        if (ambientQs < 0f && composeQs < 0f) return "qsUnknown";
-        if (ambientQs > QS_CLOSED || composeQs > QS_CLOSED) return "qsOpen";
+        if (qs == null || qs == Qs.UNKNOWN) return "qsUnknown";
+        if (qs == Qs.OPEN) return "qsOpen";
+        if (ambientQs > QS_CLOSED) return "qsAmbientOpen";
         return null;
+    }
+
+    /**
+     * The poll's decision (HeadsUpHooks.panelStructPoll): removing the tag is immediate (fail closed);
+     * putting it back needs the gate open on two reads in a row, so a page crossing or one stale read
+     * does not toggle the panel's blur every poll.
+     */
+    public static final class Hold {
+        private int pending;
+        /** Whether to apply the panel's info again now. */
+        public boolean refresh(boolean want, boolean tagged) {
+            if (want == tagged) { pending = 0; return false; }
+            if (!want || ++pending >= 2) { pending = 0; return true; }
+            return false;
+        }
+        public void reset() { pending = 0; }
     }
 
     private final Slot slot;

@@ -139,31 +139,95 @@ public class PanelStructTagTest {
         assertEquals(3, a.used());
     }
 
-    @Test public void gateReasonsAreExplicit() {
-        assertNull(PanelStructTag.reason(true, true, true, true, 0f, 0f));
-        assertEquals("qsUnknown", PanelStructTag.reason(true, true, true, true, -1f, -1f));
-        assertEquals("qsOpen", PanelStructTag.reason(true, true, true, true, 0f, 0.4f));
-        assertEquals("notCompiled", PanelStructTag.reason(false, true, true, true, 0f, 0f));
-        assertEquals("panelSwitchOff", PanelStructTag.reason(true, false, true, true, 0f, 0f));
-        assertEquals("cardsNotRefracting", PanelStructTag.reason(true, true, false, true, 0f, 0f));
-        assertEquals("shadeNotOpen", PanelStructTag.reason(true, true, true, false, 0f, 0f));
+    private static final PanelStructTag.Qs HIDDEN = PanelStructTag.Qs.HIDDEN, OPEN = PanelStructTag.Qs.OPEN,
+            COLLAPSED = PanelStructTag.Qs.COLLAPSED, UNKNOWN = PanelStructTag.Qs.UNKNOWN;
+    /** {host known, shown, ancestor alpha, visible share, expansion}. */
+    private static float[] surface(float known, float shown, float alpha, float share, float expansion) {
+        return new float[] {known, shown, alpha, share, expansion};
     }
 
-    @Test public void gateFailsClosedAndExcludesQuickSettings() {
-        // Everything on, Quick Settings collapsed by both sources: tagged.
-        assertTrue(PanelStructTag.wanted(true, true, true, true, 0f, 0f));
-        // One known source suffices; the unknown one is ignored.
-        assertTrue(PanelStructTag.wanted(true, true, true, true, -1f, 0f));
-        assertTrue(PanelStructTag.wanted(true, true, true, true, 0f, -1f));
-        // Quick Settings opening by either source, or unknown by both: never tagged.
-        assertFalse(PanelStructTag.wanted(true, true, true, true, 0.01f, 0f));
-        assertFalse(PanelStructTag.wanted(true, true, true, true, 0f, 0.5f));
-        assertFalse(PanelStructTag.wanted(true, true, true, true, -1f, -1f));
-        // Not compiled (no st:1), switched off, cards not refracting, or not the open unlocked shade.
-        assertFalse(PanelStructTag.wanted(false, true, true, true, 0f, 0f));
-        assertFalse(PanelStructTag.wanted(true, false, true, true, 0f, 0f));
-        assertFalse(PanelStructTag.wanted(true, true, false, true, 0f, 0f));
-        assertFalse(PanelStructTag.wanted(true, true, true, false, 0f, 0f));
+    @Test public void gateReasonsAreExplicit() {
+        assertNull(PanelStructTag.reason(true, true, true, true, HIDDEN, 0f));
+        assertNull(PanelStructTag.reason(true, true, true, true, COLLAPSED, -1f));
+        assertEquals("qsUnknown", PanelStructTag.reason(true, true, true, true, UNKNOWN, 0f));
+        assertEquals("qsUnknown", PanelStructTag.reason(true, true, true, true, null, 0f));
+        assertEquals("qsOpen", PanelStructTag.reason(true, true, true, true, OPEN, 0f));
+        assertEquals("qsAmbientOpen", PanelStructTag.reason(true, true, true, true, HIDDEN, 0.4f));
+        assertEquals("notCompiled", PanelStructTag.reason(false, true, true, true, HIDDEN, 0f));
+        assertEquals("panelSwitchOff", PanelStructTag.reason(true, false, true, true, HIDDEN, 0f));
+        assertEquals("cardsNotRefracting", PanelStructTag.reason(true, true, false, true, HIDDEN, 0f));
+        assertEquals("shadeNotOpen", PanelStructTag.reason(true, true, true, false, HIDDEN, 0f));
+    }
+
+    /**
+     * R5b's device run: the compose adapter's expansion read 1.0 for the whole notification shade (no
+     * Quick Settings grid on screen) and kept the gate at qsOpen. The panel's own presence decides.
+     */
+    @Test public void quickSettingsStateComesFromTheRootOnScreen() {
+        // No root seen yet: unknown (fails closed).
+        assertEquals(UNKNOWN, PanelStructTag.qs(null));
+        assertEquals(UNKNOWN, PanelStructTag.qs(surface(0, 0, 0, 0, -1)));
+        // The R5b case: expansion 1 with the root not shown, transparent or off screen: hidden.
+        assertEquals(HIDDEN, PanelStructTag.qs(surface(1, 0, 0, 0, 1f)));
+        assertEquals(HIDDEN, PanelStructTag.qs(surface(1, 1, 0f, 1, 1f)));
+        assertEquals(HIDDEN, PanelStructTag.qs(surface(1, 1, 1, 0f, 1f)));
+        // On screen: the expansion says how far; unreadable or NaN on screen is unknown.
+        assertEquals(OPEN, PanelStructTag.qs(surface(1, 1, 1, 1, 1f)));
+        assertEquals(OPEN, PanelStructTag.qs(surface(1, 1, 0.5f, 0.4f, 0.2f)));
+        assertEquals(COLLAPSED, PanelStructTag.qs(surface(1, 1, 1, 1, 0f)));
+        assertEquals(UNKNOWN, PanelStructTag.qs(surface(1, 1, 1, 1, -1f)));
+        assertEquals(UNKNOWN, PanelStructTag.qs(surface(1, 1, 1, 1, Float.NaN)));
+    }
+
+    /**
+     * A replayed session: direct opening of the notification shade (expansion rising to 1, the Quick
+     * Settings root hidden), a lateral pass to Quick Settings and back, Quick Settings unknown for a
+     * read, then the closing. The tag follows the visible surface: on from the opening's first info,
+     * off at once when Quick Settings shows, back after two reads, never on with Quick Settings unknown
+     * or after the shade closes.
+     */
+    @Test public void replayedSessionTagsTheShadeOnlyWhileItIsTheVisibleSurface() {
+        PanelStructTag.Hold hold = new PanelStructTag.Hold();
+        boolean tagged = false;
+        // {shadeOpen, qs surface ..., ambient, expected tagged after this read}
+        float[][] reads = {
+                {1, 1, 0, 0, 0, 0.30f, 0, 1},   // first info of the opening: hidden root, expansion 0.30
+                {1, 1, 0, 0, 0, 0.58f, 0, 1},
+                {1, 1, 0, 0, 0, 1.00f, 0, 1},   // the R5b qsOpen case: shade fully open, QS not on screen
+                {1, 1, 0, 0, 0, 1.00f, 0, 1},
+                {1, 1, 1, 1, 0.3f, 1.00f, 0, 0}, // lateral pass: Quick Settings on screen -> off at once
+                {1, 1, 1, 1, 1, 1.00f, 0, 0},
+                {1, 1, 0, 0, 0, 1.00f, 0, 0},   // back to notifications: one read is not enough
+                {1, 1, 0, 0, 0, 1.00f, 0, 1},   // second read in a row: on again
+                {1, 1, 1, 1, 1, -1f, 0, 0},     // on screen, expansion unreadable: unknown -> off
+                {1, 1, 0, 0, 0, 1.00f, 0, 0},
+                {1, 1, 0, 0, 0, 1.00f, 0.5f, 0}, // the stack reports a Quick Settings expansion: veto
+                {1, 1, 0, 0, 0, 1.00f, 0, 0},
+                {1, 1, 0, 0, 0, 1.00f, 0, 1},
+                {0, 1, 0, 0, 0, 0.40f, 0, 0},   // closing: off at once
+                {0, 1, 0, 0, 0, 0.00f, 0, 0},
+        };
+        for (int i = 0; i < reads.length; i++) {
+            float[] r = reads[i];
+            PanelStructTag.Qs qs = PanelStructTag.qs(surface(r[1], r[2], r[3], r[4], r[5]));
+            boolean want = PanelStructTag.wanted(true, true, true, r[0] >= 0.5f, qs, r[6]);
+            // The first read is the opening's blur info: it applies the gate directly.
+            if (i == 0 ? want != tagged : hold.refresh(want, tagged)) tagged = want;
+            assertEquals("read " + i, r[7] >= 0.5f, tagged);
+        }
+    }
+
+    @Test public void holdRemovesAtOnceAndRestoresAfterTwoReads() {
+        PanelStructTag.Hold hold = new PanelStructTag.Hold();
+        assertFalse(hold.refresh(true, true));
+        assertTrue(hold.refresh(false, true));
+        assertFalse(hold.refresh(true, false));
+        assertTrue(hold.refresh(true, false));
+        // An interrupted pair starts over.
+        assertFalse(hold.refresh(true, false));
+        assertFalse(hold.refresh(false, false));
+        assertFalse(hold.refresh(true, false));
+        assertTrue(hold.refresh(true, false));
     }
 
     @Test public void compiledStateComesOnlyFromSt1() {
