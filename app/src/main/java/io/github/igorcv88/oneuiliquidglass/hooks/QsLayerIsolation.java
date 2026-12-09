@@ -30,7 +30,7 @@ import java.util.WeakHashMap;
 final class QsLayerIsolation {
     static final String PROP = "debug.oulg.qslayers";
     static final int SF_PROFILE3 = 1, AGSL = 2, COMPOSE_RIM = 4;
-    static final int AGSL_PROOF = 8, AGSL_LEGACY = 16, OBSERVE = 32, SF_PROOF = 128;
+    static final int AGSL_PROOF = 8, AGSL_LEGACY = 16, OBSERVE = 32, GRID_NO_REGION = 64, SF_PROOF = 128;
     static final long WINDOW_MS = 120_000L;
     static final float SIZE_TOLERANCE = 3f;
 
@@ -67,9 +67,13 @@ final class QsLayerIsolation {
         int mask;
         try { mask = Integer.parseInt(v.substring(colon + 1).trim()); }
         catch (NumberFormatException e) { return null; }
+        String sel = v.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+        if ("grid".equals(sel)) {
+            return mask == OBSERVE || mask == (OBSERVE | SF_PROFILE3) || mask == (OBSERVE | GRID_NO_REGION)
+                    ? new Selector(-1, sel, -1, -1, mask) : null;
+        }
         if (mask < 1 || (mask & ~191) != 0 || (mask & (AGSL_PROOF | AGSL_LEGACY)) == (AGSL_PROOF | AGSL_LEGACY)
                 || (mask & AGSL) != 0 && (mask & (AGSL_PROOF | AGSL_LEGACY)) != 0) return null;
-        String sel = v.substring(0, colon).trim().toLowerCase(Locale.ROOT);
         String role = null, size = null;
         int at = sel.indexOf('@');
         if (at >= 0) { role = sel.substring(0, at); size = sel.substring(at + 1); }
@@ -135,6 +139,12 @@ final class QsLayerIsolation {
     int diagnostic(long id, String role, float w, float h, long now) {
         Selector s = selector;
         return s != null && matches(id, role, w, h, now) ? s.mask & ~7 : 0;
+    }
+
+    int gridDiagnostic(String role, boolean popup, long now) {
+        Selector s = selector;
+        if (s == null || !active(now) || !"grid".equals(s.role) || popup) return 0;
+        return "container".equals(role) || "slider".equals(role) || "media-empty".equals(role) ? s.mask : 0;
     }
 
     boolean atRequestedSize(float w, float h) {

@@ -1874,6 +1874,9 @@ static char *oulg_rewrite_clip_cl(const char *src, int debug, const struct oulg_
     oulg_fix_params(p);
     struct oulg_clear cl = clear ? *clear : OULG_CLEAR_DEFAULT;
     oulg_fix_clear(&cl);
+    // Clip programs reconstruct geometry in fragment coordinates; they have no FillRRect varying.
+    // Leave this variant executable when the FillRRect-only marker is armed.
+    cl.qsproof = 0;
     oulg_shade_profiles(p, &cl);
     int flip = strstr(src, "u_skRTFlip") != NULL;
     char block[3584];

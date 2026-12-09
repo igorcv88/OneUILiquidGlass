@@ -207,6 +207,7 @@ final class QuickSettingsEdgeLight {
         boolean popupCovered;
         String diagnosticDraw;
         int diagnosticReports;
+        int gridWidth, gridHeight, gridReports;
         /** Report malformed Compose corner geometry at most once for this bound node. */
         boolean invalidCornerReported;
         Edge(Spec spec) { this.spec = spec; }
@@ -658,6 +659,13 @@ final class QuickSettingsEdgeLight {
             }
             float tag = QuickSettingsGlass.edgeTag(radius);
             long isoNow = android.os.SystemClock.uptimeMillis();
+            int gridDiagnostic = isolation.gridDiagnostic(e.spec.token.role, alignPopup, isoNow);
+            if ((gridDiagnostic & QsLayerIsolation.GRID_NO_REGION) != 0) {
+                logGridDraw(e, node, gridDiagnostic, left, top, right, bottom, -1f, 0);
+                e.release();
+                return false;
+            }
+            if (tag >= 0f && (gridDiagnostic & QsLayerIsolation.SF_PROFILE3) != 0) tag = (float) Math.floor(radius);
             int diagnosticMask = alignPopup ? isolation.diagnostic(e.spec.token.id, e.spec.token.role, w, h, isoNow) : 0;
             if (tag >= 0f && (diagnosticMask & QsLayerIsolation.SF_PROOF) != 0) tag = 125.8125f;
             if (isolation.matches(e.spec.token.id, e.spec.token.role, w, h, isoNow)) learnIsolated(e);
@@ -726,6 +734,7 @@ final class QuickSettingsEdgeLight {
             // the inner clip, and the light band then sits on Samsung's outline.
             e.region.set(left, top, right, bottom);
             e.bridge.draw((android.graphics.Canvas) raw, e.region);
+            if (gridDiagnostic != 0) logGridDraw(e, node, gridDiagnostic, left, top, right, bottom, tag, nodeAlpha);
             if (Probe.trace && e.geometryReports < 8 && (e.lastGeometryW != right - left || e.lastGeometryH != bottom - top
                     || e.lastGeometryRadius != requestedRadius || e.lastGeometryTag != tag)) {
                 e.geometryReports++;
@@ -880,6 +889,22 @@ final class QuickSettingsEdgeLight {
             }
         }
         observe(false);
+    }
+
+    private void logGridDraw(Edge edge, Object node, int mode, int left, int top, int right,
+            int bottom, float tag, int alpha) {
+        int width = right - left, height = bottom - top;
+        if (edge.gridReports >= 8 || edge.gridReports > 0 && Math.abs(edge.gridWidth - width) < 32
+                && Math.abs(edge.gridHeight - height) < 32) return;
+        edge.gridReports++;
+        edge.gridWidth = width;
+        edge.gridHeight = height;
+        Probe.log("QS_BACKDROP_GRID", "mode=" + mode + " role=" + edge.spec.token.role
+                + " token=" + edge.spec.token.id + " node=" + identity(node)
+                + " boundsLocal=" + left + "," + top + "," + right + "," + bottom
+                + " size=" + width + "x" + height + " tag=" + tag + " alpha=" + alpha
+                + " blurPx=" + (tag >= 0f ? blurPx : 0)
+                + " submitted=" + (tag >= 0f) + " expansion=" + lastExpansion);
     }
 
     private void logDiagnosticDraw(Edge edge, DrawFrame frame) {

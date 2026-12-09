@@ -10,6 +10,19 @@ import org.junit.Test;
  * an earlier session) and matched nothing: a size or role selector survives sessions.
  */
 public class QsLayerIsolationTest {
+    @Test public void gridIsolationDoesNotAffectPopupOrProtectedSurfaces() {
+        QsLayerIsolation isolation = new QsLayerIsolation();
+        assertNull(isolation.arm("container@1312x1372:96", 200));
+        assertNull(isolation.arm("grid:128", 200));
+        assertNotNull(isolation.arm("grid:96", 200));
+        assertEquals(96, isolation.gridDiagnostic("container", false, 201));
+        assertEquals(96, isolation.gridDiagnostic("slider", false, 201));
+        assertEquals(0, isolation.gridDiagnostic("container", true, 201));
+        assertEquals(0, isolation.gridDiagnostic("brightness-detail", false, 201));
+        assertEquals(0, isolation.gridDiagnostic("sound-detail", false, 201));
+        assertEquals(0, isolation.gridDiagnostic("container", false, 200 + QsLayerIsolation.WINDOW_MS));
+    }
+
     @Test public void compositionProofRequiresExplicitSizedContainer() {
         QsLayerIsolation i = new QsLayerIsolation();
         for (String rejected : new String[]{"", "container:8", "1312x1372:8", "slider@1312x1372:8",
