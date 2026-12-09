@@ -154,3 +154,38 @@ Use `sf.srstructdiag` 1 to check them; blue means the panel was recognised.
 - The R5 physical configuration (reach 64, 4 taps) passes the whole render check, including its own
   diagnostic.
 - The operator's mathematics is unchanged.
+
+## R5b collector (`tools/collect-shade-r5b.sh`)
+
+### Before running
+- Set the configuration in the app beforehand. The script only reads and records it:
+
+  | Setting | Value |
+  |---|---|
+  | panel | 40 px |
+  | cards | 20 px |
+  | `sf.srstruct` | 0.85 |
+  | `sf.srstructreach` | 64 |
+  | `sf.srstructlo` | 0.08 |
+  | `sf.srstructtaps` | 4 |
+  | `shadestructpanel` | 1 |
+  | `sf.srstructdiag` | 0 |
+  | `paneldim` | 0.17 |
+  | `paneldimramp` | 240 |
+  | `shadehdr` | 1 |
+
+- Install the compositor and restart userspace once, if it is needed.
+
+### What the script does
+- Preflight requires `sf.clear` to end in `,st:1` and no diagnostic. If it fails, it records the
+  reason and exits.
+- It keeps the whole OULG log buffer from before any filtering (startup lines).
+- The only property it changes is `trace`, which it restores.
+
+### Stages
+
+| Stage | Steps | Evidence recorded |
+|---|---|---|
+| BLUR | One opening over the reference image | When `PANEL_STRUCT tagged=true` or the acquisition appears, `dumpsys SurfaceFlinger` is filtered to blur and corner lines with the shade open |
+| CONTRAST | Without returning to Termux: grey, white (dim), the luminance video, then one HDR opening | Trace logs, screen recording |
+| PERF | Only if the tag is in the log and you confirm the blur: 10 open/close cycles, no trace, no recording | SystemUI gfxinfo, plus SurfaceFlinger missed-frame counters before and after |
