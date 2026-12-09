@@ -502,6 +502,75 @@ public final class ShadePerceptualPolicy {
         return new Material((lo << 24) | (proposed.veil & 0x00ffffff), true, true);
     }
 
+    /**
+     * PR 235 R5: the opening's choice between the two inks, made on its own sample with the prediction,
+     * margin and veil limits the revisions use. Device R5: direct openings over 0.4933/0.5473 (gen 23),
+     * 0.5081/0.5649 (gen 27) and 0.4059/0.6400 (gen 15) kept the luma-classified white ink 0.008-0.023
+     * past shadecap, while the same backdrop reached through a light history held dark ink with about
+     * 0.11 of margin: {@link #initial(Sample, Material, Model)} only trimmed the veil of one proposal.
+     *
+     * <p>Both candidates are judged with the opening's weight (as {@link #start} draws it) and with
+     * {@code swapGain}, the gain the swapped ink's body takes on this device: the panel dim is turned on
+     * with the swapped palette, and refracting cards then continue it as 1 - srdim. Rules:
+     * <ul>
+     * <li>the proposal is legible (margin >= 0): it stays, unless {@link #PREFER_GAIN} applies exactly
+     *   as a revision's preference does (margin below RELEVANT, the other at least RELEVANT and
+     *   PREFER_GAIN more);</li>
+     * <li>the proposal is short: the other ink if it has the larger margin and is legible; otherwise
+     *   the proposal with the smallest neutral veil (within maxVeil) that a revision would repair it
+     *   with, or, if that is still short, whichever of the two is less short.</li>
+     * </ul>
+     * No luma threshold is involved and nothing waits for a further sample.
+     */
+    public static Choice acquire(Sample sample, Material proposed, Material opposite, Model model, float swapGain) {
+        Material p = initial(sample, proposed, model);
+        if (sample == null || !sample.valid() || opposite == null) return new Choice(p, "single", Float.NaN, Float.NaN, Float.NaN);
+        Material o = initial(sample, opposite, model);
+        if (o.swap == p.swap) return new Choice(p, "sameInk", Float.NaN, Float.NaN, Float.NaN);
+        float w = BodyLift.adaptiveWeight(sample.mean, sample.bright);
+        float mp = margin(sample, p, model, w, swapGain), mo = margin(sample, o, model, w, swapGain);
+        if (mp >= 0f) {
+            boolean prefer = mp < RELEVANT && mo >= RELEVANT && mo - mp >= PREFER_GAIN;
+            return new Choice(prefer ? o : p, prefer ? "prefer" : "proposal", mp, mo, w);
+        }
+        if (mo >= 0f) return new Choice(o, "other", mp, mo, w);
+        Material repaired = veiled(sample, p, model, w, swapGain);
+        float mr = margin(sample, repaired, model, w, swapGain);
+        if (mr >= 0f || mr >= mo) return new Choice(repaired, repaired == p ? "proposal" : "veil", mp, mo, w);
+        return new Choice(o, "lessShort", mp, mo, w);
+    }
+
+    /** The opening's choice and why (SHADE_ACQUIRE_CHOICE): margins are luma, NaN when not compared. */
+    public record Choice(Material material, String reason, float proposalMargin, float otherMargin, float weight) {
+        public String describe() {
+            return String.format(java.util.Locale.ROOT, "choice=%s reason=%s marginProposal=%.4f marginOther=%.4f weight=%.3f",
+                    material.style() + "/" + Integer.toHexString(material.veil), reason, proposalMargin, otherMargin, weight);
+        }
+    }
+
+    /** Margin (luma, >= 0 legible) of a material on a sample, its swapped ink's body taking {@code swapGain}. */
+    static float margin(Sample sample, Material material, Model model, float weight, float swapGain) {
+        boolean lightInk = model.nativeLightInk != material.swap;
+        float luma = predictedLuma(sample, material, model, weight) * (material.swap ? swapGain : 1f);
+        return lightInk ? model.cap - luma : luma - model.lift;
+    }
+
+    /** The smallest neutral veil over {@code m} (within maxVeil, as {@link #repair}) that makes it legible. */
+    private static Material veiled(Sample sample, Material m, Model model, float weight, float swapGain) {
+        boolean lightInk = model.nativeLightInk != m.swap;
+        float max = Math.max(0f, Math.min(.75f, model.maxVeil));
+        float previous = (m.veil >>> 24) / 255f;
+        int upper = Math.round(255f * Math.max(0f, (max - previous) / Math.max(.001f, 1f - previous)));
+        int low = 0, high = upper;
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            Material test = new Material(VeilMath.over((mid << 24) | (lightInk ? 0 : 0x00ffffff), m.veil), m.swap, m.light);
+            if (margin(sample, test, model, weight, swapGain) >= 0f) high = mid;
+            else low = mid + 1;
+        }
+        return low == 0 ? m : new Material(VeilMath.over((low << 24) | (lightInk ? 0 : 0x00ffffff), m.veil), m.swap, m.light);
+    }
+
     public static float brightEdge(float mean, float bright, float cap) {
         // The two reported light openings already approach the configured light-ink ceiling.
         // Begin when the mean reaches that ceiling, then ramp over the observed highlight spread.

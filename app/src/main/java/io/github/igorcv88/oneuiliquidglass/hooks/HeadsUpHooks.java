@@ -92,6 +92,18 @@ public final class HeadsUpHooks {
                 t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain);
     }
 
+    /**
+     * PR 235 R5: the gain a swapped-ink card body takes in this opening if the swapped palette is chosen.
+     * The panel dim follows the swapped palette (adoptGrid -> panelDim), and refracting cards continue it
+     * as profile 2's level 1 (1 - sf.srdim). Non-refracting cards do not take the panel's colour: 1.
+     */
+    private float acquireSwapGain() {
+        Tuning t = Tuning.get();
+        boolean dims = t.textSwap && t.panelDim > 0f;
+        boolean refracting = t.shadeRefract && t.sfShadeRefract && !t.shadeRefractDiag;
+        return dims && refracting ? 1f - t.sfShadeDim : 1f;
+    }
+
     /** The shade's clock with the detection cadence of debug.oulg.shadesample (round R2); confirmations unchanged. */
     static ShadePerceptualPolicy.Timing shadeTiming(long idleMs) {
         ShadePerceptualPolicy.Timing s = ShadePerceptualPolicy.SHADE;
@@ -1267,7 +1279,14 @@ public final class HeadsUpHooks {
             if (accepted == null) {
                 configureShadePolicy();
                 ShadePerceptualPolicy.Sample sample = shadeSample(grid);
-                accepted = ShadePerceptualPolicy.initial(sample, ShadeTone.materialFor(whole, null, true), shadeModel());
+                // R5: both inks judged on the opening's own sample (ShadePerceptualPolicy.acquire).
+                Material proposed = ShadeTone.materialFor(whole, null, true);
+                ShadePerceptualPolicy.Choice choice = ShadePerceptualPolicy.acquire(sample, proposed,
+                        ShadeTone.oppositeFor(whole, proposed, true), shadeModel(), acquireSwapGain());
+                accepted = choice.material();
+                Probe.log("SHADE_ACQUIRE_CHOICE", "generation=" + shadeOpens + " luma=" + whole
+                        + " p90=" + sample.bright() + " proposed=" + proposed.style() + "/" + Integer.toHexString(proposed.veil)
+                        + " swapGain=" + acquireSwapGain() + " " + choice.describe());
                 shadePolicy.start(sample, accepted, shadeModel());
             }
             appliedOpticalRevision = shadePolicy.opticalRevision();
