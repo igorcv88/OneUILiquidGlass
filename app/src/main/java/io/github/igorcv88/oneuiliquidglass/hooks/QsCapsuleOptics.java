@@ -71,7 +71,8 @@ final class QsCapsuleOptics {
         final int diagnostic;
         ShaderState(int diagnostic) {
             this.diagnostic = diagnostic;
-            paint.setShader(new RuntimeShader(diagnosticSource(diagnostic)));
+            paint.setShader(diagnostic == 0 ? new RuntimeShader(LiquidGlassShader.SOURCE)
+                    : new RuntimeShader(diagnosticSource(diagnostic)));
         }
 
         void apply(GlassSpec spec, Tuning next, float w, float h, float r, float d,
