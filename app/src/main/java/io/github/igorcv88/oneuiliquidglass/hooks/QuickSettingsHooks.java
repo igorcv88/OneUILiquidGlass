@@ -254,8 +254,9 @@ public final class QuickSettingsHooks {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     QsDetailProbe.Snapshot detail = edge.detailProbe.capture(p.args);
                     if (detail != null) p.setObjectExtra("qsDetailProbe", detail);
+                    Object nativeFill = p.args[0];
                     if (clearDuplicateDetailFill(p.args)) {
-                        p.setObjectExtra("qsPopupOutline", Boolean.TRUE);
+                        p.setObjectExtra("qsPopupOutline", nativeFill);
                         return;
                     }
                     Pending q = pending.get();
@@ -301,8 +302,8 @@ public final class QuickSettingsHooks {
                         q.discRegistered=true;
                         discBackground.element(p.thisObject,q.discKind,q.nativeDiscFill,q.discModel);
                     }
-                    if (!p.hasThrowable() && p.getObjectExtra("qsPopupOutline") != null)
-                        edge.popupOutline(p.thisObject);
+                    if (!p.hasThrowable() && p.getObjectExtra("qsPopupOutline") instanceof Long color)
+                        edge.popupOutline(p.thisObject, color);
                     Object outer = p.getObjectExtra("oulgOuterDetail");
                     if (!p.hasThrowable() && outer instanceof String)
                         edge.element(p.thisObject, null, 0f, 1f, edge.selected((String) outer));

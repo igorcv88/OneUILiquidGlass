@@ -48,6 +48,45 @@ public final class QuickSettingsEdgeLightTest {
         activity.finish();
     }
 
+    @Test public void closingEitherPopupKeepsTheOtherTileVisibleAndRestoresOnlyItsOwnFill() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        edge.panel(new Controller(host, new Adapter()));
+        Object[] tiles = {new Object(), new Object()};
+        Object[] backgrounds = {new Object(), new Object()};
+        for (int i = 0; i < tiles.length; i++) {
+            Object element = new Object();
+            edge.element(element, new Object(), 1f, 1f, edge.selected("container"));
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, element, tiles[i]);
+            Object outer = new Object();
+            edge.popupOutline(outer, 0x3d20314b00000000L);
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, outer, backgrounds[i]);
+        }
+        Class<?>[] pairTypes = {nodes(edge).get(tiles[0]).getClass(), Object.class};
+        Class<?>[] coverageTypes = {pairTypes[0], boolean.class};
+        for (int i : new int[]{0, 1, 1, 0}) {
+            Object active = nodes(edge).get(tiles[i]);
+            BlurDrawable other = seed(edge, tiles[1 - i]);
+            seed(edge, tiles[i]);
+            call(edge, "associatePopup", pairTypes, active, backgrounds[i]);
+            assertFalse((Boolean) invoke(edge, "popupDrawn", backgrounds[i]));
+            call(edge, "publishPopupCoverage", coverageTypes, active, true);
+            assertTrue((Boolean) invoke(edge, "popupDrawn", backgrounds[i]));
+            assertFalse((Boolean) invoke(edge, "popupDrawn", backgrounds[1 - i]));
+            call(edge, "refresh", new Class<?>[]{});
+            assertTrue(other.getAlpha() > 0);
+            call(edge, "associatePopup", pairTypes, active, (Object) null);
+            assertFalse((Boolean) invoke(edge, "popupDrawn", backgrounds[i]));
+            call(edge, "refresh", new Class<?>[]{});
+            assertTrue(other.getAlpha() > 0);
+        }
+    }
+
+    private static Object invoke(Object target, String name, Object arg) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name, Object.class);
+        method.setAccessible(true);
+        return method.invoke(target, arg);
+    }
+
     /** Equal Compose values must remain independent; an equal unregistered value cannot bind. */
     @Test public void elementsAreMatchedByIdentityAndCompatibleRecompositionKeepsTheRegion() throws Exception {
         QuickSettingsEdgeLight edge = edge(true, true, true);
