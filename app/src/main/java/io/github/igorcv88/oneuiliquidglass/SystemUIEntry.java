@@ -16,7 +16,7 @@ public final class SystemUIEntry implements IXposedHookLoadPackage, IXposedHookZ
     }
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
         if ("com.android.settings".equals(p.packageName) && p.packageName.equals(p.processName)) {
-            io.github.igorcv88.oneuiliquidglass.diagnostics.ConnectivityDialogProbe.install();
+            io.github.igorcv88.oneuiliquidglass.diagnostics.ConnectivityDialogProbe.install(p.classLoader);
             return;
         }
         if (io.github.igorcv88.oneuiliquidglass.diagnostics.InstallerDialogProbe.admits(p.packageName, p.processName)) {

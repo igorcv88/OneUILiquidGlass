@@ -42,12 +42,20 @@ final class QsComposeGeometry {
         try {
             Method outer = localToRoot(outside.getClass()), inner = localToRoot(inside.getClass());
             if (outer == null || inner == null) return false;
-            long a = (Long) outer.invoke(outside, 0L), b = (Long) inner.invoke(inside, 0L);
-            return alignedInset(Float.intBitsToFloat((int) (b >>> 32)) - Float.intBitsToFloat((int) (a >>> 32)),
-                    Float.intBitsToFloat((int) b) - Float.intBitsToFloat((int) a), inset);
+            int bits = Float.floatToRawIntBits(inset);
+            long localInset = ((long) bits << 32) | (bits & 0xffffffffL);
+            long expected = (Long) outer.invoke(outside, localInset);
+            long actual = (Long) inner.invoke(inside, 0L);
+            return alignedPopupOrigin(expected, actual);
         } catch (ReflectiveOperationException | RuntimeException e) {
             return false;
         }
+    }
+
+    static boolean alignedPopupOrigin(long expected, long actual) {
+        return alignedInset(Float.intBitsToFloat((int) (actual >>> 32))
+                        - Float.intBitsToFloat((int) (expected >>> 32)),
+                Float.intBitsToFloat((int) actual) - Float.intBitsToFloat((int) expected), 0);
     }
 
     static boolean alignedInset(float x, float y, int inset) {

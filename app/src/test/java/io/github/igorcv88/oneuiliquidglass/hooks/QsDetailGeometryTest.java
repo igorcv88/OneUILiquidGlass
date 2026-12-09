@@ -4,6 +4,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class QsDetailGeometryTest {
+    @Test public void matchesPopupInsetInTransformedRootSpace() {
+        // The local 4px inset becomes 2px under a half-scale transition.
+        long expected = offset(102f, 202f);
+        assertTrue(QsComposeGeometry.alignedPopupOrigin(expected, offset(102.5f, 202f)));
+        assertFalse(QsComposeGeometry.alignedPopupOrigin(expected, offset(104f, 204f)));
+        assertFalse(QsComposeGeometry.alignedPopupOrigin(expected, offset(102f, 448f)));
+    }
+
+    private static long offset(float x, float y) {
+        return ((long) Float.floatToRawIntBits(x) << 32) | (Float.floatToRawIntBits(y) & 0xffffffffL);
+    }
+
     @Test public void matchesRecordedInsetButRejectsAdjacentTile() {
         assertTrue(QsComposeGeometry.alignedInset(4f, 4f, 4));
         assertFalse(QsComposeGeometry.alignedInset(4f, 238f, 4));

@@ -199,6 +199,7 @@ final class QuickSettingsEdgeLight {
         final Rect region = new Rect();
         final float[] regionRadii = new float[8];
         boolean drawn, invalidTag, clipRetryPosted, brightnessFillReported, awaitingVisibleDraw;
+        boolean registeredPopup;
         /** Report malformed Compose corner geometry at most once for this bound node. */
         boolean invalidCornerReported;
         Edge(Spec spec) { this.spec = spec; }
@@ -481,6 +482,7 @@ final class QuickSettingsEdgeLight {
             e.park();
             e.awaitingVisibleDraw = false;
             e.spec = s;
+            e.registeredPopup = false;
             e.clipRetryPosted = false;
             compatibleRebinds++;
         } else {
@@ -543,7 +545,7 @@ final class QuickSettingsEdgeLight {
         boolean outerDetail = QsDetailOwner.outer(e.spec.token.role);
         boolean popupCandidate = "container".equals(e.spec.token.role) && !popupNodes.isEmpty();
         int cachedAlpha = outerDetail ? 0 : edgeAlpha(edgeFade * traversal.alpha(node));
-        if (!outerDetail && !popupCandidate && cachedAlpha == 0) {
+        if (!outerDetail && !popupCandidate && !e.registeredPopup && cachedAlpha == 0) {
             e.awaitingVisibleDraw = e.bridge != null;
             e.park();
             return false;
@@ -559,6 +561,14 @@ final class QuickSettingsEdgeLight {
             // Samsung pads the background's box by the outline width (Compose rounds it to px).
             int out = QuickSettingsGlass.edgeOutset(e.spec.border, (Float) getDensity.invoke(scope));
             boolean alignPopup = popupCandidate && popupInset(node, e, w, h, out);
+            if (e.registeredPopup && !alignPopup) {
+                // During remeasurement, the two bounds may be published on different passes.
+                // Never grow a known popup back to the tile envelope in that interval.
+                e.park();
+                e.awaitingVisibleDraw = false;
+                return false;
+            }
+            e.registeredPopup = alignPopup;
             int nodeAlpha = alignPopup || outerDetail
                     ? edgeAlpha(edgeFade * QsComposeGeometry.alpha(node)) : cachedAlpha;
             if (nodeAlpha == 0) {
@@ -781,7 +791,8 @@ final class QuickSettingsEdgeLight {
             if (e.bridge == null || e.invalidTag) continue;
             int submitted = e.bridge.drawable.getAlpha();
             if (submitted == 0 && !e.awaitingVisibleDraw) continue;
-            int surfaceAlpha = edgeAlpha(f * traversal.alpha(entry.getKey()));
+            int surfaceAlpha = edgeAlpha(f * (e.registeredPopup
+                    ? QsComposeGeometry.alpha(entry.getKey()) : traversal.alpha(entry.getKey())));
             if (surfaceAlpha == 0) {
                 e.awaitingVisibleDraw = true;
                 e.park();
