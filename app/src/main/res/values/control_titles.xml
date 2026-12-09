@@ -38,6 +38,7 @@
     <string name="control_title_f6b5fd505d01">Light glass outline</string>
     <string name="control_title_45d9db06c0ee">Outline on light background</string>
     <string name="control_title_b11c820a9f04">Outline on colored background</string>
+    <string name="control_title_e285d27d0fd2">Contrast over HDR video</string>
     <string name="control_title_0b06eeda0ca8">Stable contrast</string>
     <string name="control_title_499d0bae04fb">Measured pop-up contrast</string>
     <string name="control_title_fb5a30ad181f">Status bar color</string>

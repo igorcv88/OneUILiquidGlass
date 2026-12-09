@@ -158,6 +158,10 @@
     "Time over which the shade panel's dim fades in after the opening's contrast decision, in ms. 0 applies it at once (previous behaviour).",
     "Tempo em que o escurecimento do painel da central entra depois da decisão de contraste ao abrir, em ms. 0 aplica de uma vez (comportamento anterior)."
   ],
+  "shadehdr": [
+    "While the display shows HDR content, the shade's contrast choice accounts for the system dimming its SDR surfaces (1 / HDR-SDR ratio).",
+    "Com conteúdo HDR na tela, a escolha de contraste da central considera o escurecimento que o sistema aplica às superfícies SDR (1 / razão HDR-SDR)."
+  ],
   "panelblurcap": [
     "Limits background blur behind notifications and Quick Settings. Native lets Samsung choose the blur.",
     "Limita o desfoque atrás das notificações e da central de controle. Nativo deixa a Samsung definir o desfoque."

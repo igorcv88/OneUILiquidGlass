@@ -43,7 +43,18 @@ public final class ShadePerceptualPolicy {
      * the body is then predicted from the native tint alone, and only an ink change can repair it.
      */
     public record Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
-                        float maxVeil, float bodyGain, boolean veilDrawn, float bodyNeutralGain, float bodyChromaGain) {
+                        float maxVeil, float bodyGain, boolean veilDrawn, float bodyNeutralGain, float bodyChromaGain,
+                        float displayDim) {
+        /**
+         * PR 235 R5 (HDR): {@code displayDim} is the factor (linear light, 0-1] the display applies to SDR
+         * layers while it shows HDR content, 1 / Display.getHdrSdrRatio(). The backdrop capture is SDR
+         * tone-mapped and reads as the app looks without HDR; on the screen the shade's SDR body is drawn
+         * that much dimmer than the HDR video around it, which the eye adapts to. 1: no HDR, no change.
+         */
+        public Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
+                     float maxVeil, float bodyGain, boolean veilDrawn, float bodyNeutralGain, float bodyChromaGain) {
+            this(nativeLightInk, nativeTint, fill, cap, lift, maxVeil, bodyGain, veilDrawn, bodyNeutralGain, bodyChromaGain, 1f);
+        }
         public Model(boolean nativeLightInk, int nativeTint, int fill, float cap, float lift,
                      float maxVeil, float bodyGain, boolean veilDrawn) {
             this(nativeLightInk, nativeTint, fill, cap, lift, maxVeil, bodyGain, veilDrawn, 1f, 1f);
@@ -590,9 +601,23 @@ public final class ShadePerceptualPolicy {
         BodyLift.body(rgb, new int[]{blurTint, model.fill}, body);
         BodyLift.delta(body, model.bodyLift(sample.r, sample.g, sample.b) * weight, lightInk, model.cap, illumination);
         BodyLift.limitHighlights(illumination, sample.bright);
-        return BodyLift.luma(clamp(body[0] + illumination[0]), clamp(body[1] + illumination[1]),
+        float luma = BodyLift.luma(clamp(body[0] + illumination[0]), clamp(body[1] + illumination[1]),
                 clamp(body[2] + illumination[2]));
+        return hdrDimmed(luma, model.displayDim);
     }
+
+    /** A body luma as seen beside HDR content: dimmed by {@code dim} in linear light (gamma 2.2). */
+    static float hdrDimmed(float luma, float dim) {
+        if (!(dim > 0f) || dim >= 1f) return luma;
+        return (float) Math.pow(Math.pow(clamp(luma), 2.2) * dim, 1 / 2.2);
+    }
+
+    /** The model's displayDim for a display HDR/SDR ratio: 1 below HDR_MIN_RATIO (no HDR shown). */
+    public static float displayDim(float hdrSdrRatio) {
+        return Float.isFinite(hdrSdrRatio) && hdrSdrRatio > HDR_MIN_RATIO ? 1f / hdrSdrRatio : 1f;
+    }
+    /** Below this ratio the display is taken as showing no HDR (rounding of an SDR-only screen). */
+    static final float HDR_MIN_RATIO = 1.05f;
 
     private static boolean unit(float v) { return Float.isFinite(v) && v >= 0f && v <= 1f; }
     private static boolean close(float a, float b) { return Math.abs(a - b) <= DEAD_BAND + 1e-6f; }

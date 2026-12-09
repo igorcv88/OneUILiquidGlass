@@ -528,6 +528,10 @@ public final class Controls {
                 .help("Tempo em que o escurecimento do painel entra depois da decisão de contraste."
                         + " 0 aplica de uma vez (comportamento anterior).")
                 .show(BEHAV, Channel.NONE));
+        put(c("shadehdr", "Contraste com vídeo HDR").fmt(Format.TOGGLE).in(COLOR, ADV).on(SH)
+                .help("Com conteúdo HDR na tela, considera o escurecimento que o sistema aplica à central"
+                        + " ao escolher a cor do texto.")
+                .show(BEHAV, Channel.NONE));
         put(c("panelblurcap", "Desfoque do fundo da central").fmt(Format.PX).auto("Nativo").in(GLASS, STD).on(SH)
                 .hint("Limita o blur atrás das notificações e controles")
                 .help("Até 52 px, como observado com Theme Park ligado. -1 deixa a Samsung decidir (250 px foram medidos com Theme Park desligado). Não altera o blur individual dos cartões.")

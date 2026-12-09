@@ -130,3 +130,41 @@ It also records the installed APK's SHA-256, the identity and the reference prop
 | `R5_blur_panel_and_cards` / `_cards_only` / `_repeat` | `shadestructpanel` 1 / 0 / 1 | Clock, small text, colour patches, grid and video; Quick Settings once |
 | `R5_struct_diag` | | Only if `sf.srstructdiag` 1 was compiled |
 | `BENCH_struct_panel_*` | | No trace and no recording; SystemUI gfxinfo only. SurfaceFlinger's GPU cost is not measured here |
+
+## C. Contrast over HDR video (`shadehdr`, default 1, live)
+
+### User report (09/12)
+- Over HDR video the shade showed a dark card body with black text on the screen.
+- A screenshot of the same moment shows light cards with dark text. The screenshot is the SDR
+  rendition and does not match what the display shows.
+
+### Hypothesis
+- While HDR content is shown, the display draws the SDR layers (the shade and its cards) at
+  1/hdrSdrRatio of the HDR peak.
+- The backdrop capture that the policy judges is SDR tone-mapped, so it reads the app as light and
+  chooses dark ink.
+- On the screen, beside the HDR highlights, the body looks dark.
+
+### Change
+- `Model.displayDim` is 1/hdrSdrRatio, read from `Display.getHdrSdrRatio()` (API 34) when the model is
+  built. It is 1 below a ratio of 1.05.
+- The body's predicted luma is dimmed by that factor in linear light (gamma 2.2), in both the
+  acquisition and the revisions.
+- No HDR (ratio 1) gives exactly the R5 model, which is tested. `shadehdr` 0 turns it off.
+- Logs: `hdrRatio` in `SHADE_ACQUIRE_CHOICE` and in `SHADE_POLICY_SAMPLE`.
+
+### Material coherence
+A sweep test shows the module never produces a dark-ink material with a black veil, or a light-ink
+material with a white veil (`ShadeHdrContrastTest.inkAndVeilNeverFight`). The "dark body + black ink"
+seen on the device therefore comes from the display or capture mismatch above, not from the module's
+own veil.
+
+### Not changed
+- The heads-up pop-up's tone path (`hupolicy`).
+- The header.
+- QS.
+
+These are not covered by this change.
+
+### Physical status
+Unvalidated. One HDR opening is part of the R5b collector's CONTRAST stage.

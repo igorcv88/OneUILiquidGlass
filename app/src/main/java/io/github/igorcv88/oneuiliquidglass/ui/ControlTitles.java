@@ -46,6 +46,7 @@ final class ControlTitles {
             case "Contorno no vidro claro": return R.string.control_title_f6b5fd505d01;
             case "Contorno sobre fundo claro": return R.string.control_title_45d9db06c0ee;
             case "Contorno sobre fundo colorido": return R.string.control_title_b11c820a9f04;
+            case "Contraste com vídeo HDR": return R.string.control_title_e285d27d0fd2;
             case "Contraste estável": return R.string.control_title_0b06eeda0ca8;
             case "Contraste medido no pop-up": return R.string.control_title_499d0bae04fb;
             case "Cor da barra de status": return R.string.control_title_fb5a30ad181f;

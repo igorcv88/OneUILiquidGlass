@@ -89,8 +89,10 @@ public final class HeadsUpHooks {
         int tint = lightInk ? (t.live ? spec.liveShadeDarkColor : spec.samsungDarkColor)
                 : spec.samsungLightColor;
         if (t.semAlpha >= 0) tint = (t.semAlpha << 24) | (tint & 0x00ffffff);
+        shadeHdrRatio = hdrSdrRatio();
         return new ShadePerceptualPolicy.Model(lightInk, tint, lightInk ? spec.shadeDarkFill : spec.shadeLightFill,
-                t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain);
+                t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain,
+                t.shadeHdr ? ShadePerceptualPolicy.displayDim(shadeHdrRatio) : 1f);
     }
 
     /**
@@ -103,6 +105,24 @@ public final class HeadsUpHooks {
         boolean dims = t.textSwap && t.panelDim > 0f;
         boolean refracting = t.shadeRefract && t.sfShadeRefract && !t.shadeRefractDiag;
         return dims && refracting ? 1f - t.sfShadeDim : 1f;
+    }
+
+    /** The last display HDR/SDR ratio the shade's model was built with (1: none or unknown). */
+    private float shadeHdrRatio = 1f;
+    /**
+     * PR 235 R5 (HDR): the shade display's current HDR/SDR ratio (Display.getHdrSdrRatio, API 34), or 1
+     * when unknown or not available. Read when the model is built (acquisition and each sample).
+     */
+    private float hdrSdrRatio() {
+        if (android.os.Build.VERSION.SDK_INT < 34) return 1f;
+        View v = panelHost == null ? null : panelHost.get();
+        if (v == null && panelView != null) v = panelView.get();
+        android.view.Display d = v == null ? null : v.getDisplay();
+        try {
+            if (d == null || !d.isHdrSdrRatioAvailable()) return 1f;
+            float r = d.getHdrSdrRatio();
+            return Float.isFinite(r) && r >= 1f ? r : 1f;
+        } catch (RuntimeException e) { return 1f; }
     }
 
     /** The shade's clock with the detection cadence of debug.oulg.shadesample (round R2); confirmations unchanged. */
@@ -1287,7 +1307,7 @@ public final class HeadsUpHooks {
                 accepted = choice.material();
                 Probe.log("SHADE_ACQUIRE_CHOICE", "generation=" + shadeOpens + " luma=" + whole
                         + " p90=" + sample.bright() + " proposed=" + proposed.style() + "/" + Integer.toHexString(proposed.veil)
-                        + " swapGain=" + acquireSwapGain() + " " + choice.describe());
+                        + " swapGain=" + acquireSwapGain() + " hdrRatio=" + shadeHdrRatio + " " + choice.describe());
                 shadePolicy.start(sample, accepted, shadeModel());
             }
             appliedOpticalRevision = shadePolicy.opticalRevision();
@@ -1883,7 +1903,7 @@ public final class HeadsUpHooks {
             if (Probe.trace && trace != null) Probe.log("SHADE_POLICY_SAMPLE", "generation=" + shadeOpens
                     + " source=" + source + " age=" + (android.os.SystemClock.uptimeMillis() - grid.takenAt)
                     + " up=" + android.os.SystemClock.uptimeMillis() + " " + trace.describe()
-                    + " optics=" + shadePolicy.opticsNote()
+                    + " optics=" + shadePolicy.opticsNote() + " hdrRatio=" + shadeHdrRatio
                     + " weight=" + String.format(java.util.Locale.ROOT, "%.3f", shadePolicy.bodyWeight()));
             if (accepted != null) adoptGrid(grid, "legibility", accepted.light, accepted);
             else if (shadePolicy.opticalRevision() != appliedOpticalRevision) applyShadeOptics(grid);

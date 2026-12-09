@@ -238,6 +238,7 @@ final class ControlDescriptions {
             case "shadeedgeneutralgain": return R.string.control_description_shadeedgeneutralgain;
             case "shadefadecut": return R.string.control_description_shadefadecut;
             case "shadeglint": return R.string.control_description_shadeglint;
+            case "shadehdr": return R.string.control_description_shadehdr;
             case "shadeinkprefer": return R.string.control_description_shadeinkprefer;
             case "shadelift": return R.string.control_description_shadelift;
             case "shadelightadapt": return R.string.control_description_shadelightadapt;
