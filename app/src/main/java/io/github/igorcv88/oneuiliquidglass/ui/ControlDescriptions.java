@@ -216,6 +216,11 @@ final class ControlDescriptions {
             case "sf.srlight": return R.string.control_description_sf_srlight;
             case "sf.srlong": return R.string.control_description_sf_srlong;
             case "sf.srrim": return R.string.control_description_sf_srrim;
+            case "sf.srstruct": return R.string.control_description_sf_srstruct;
+            case "sf.srstructdiag": return R.string.control_description_sf_srstructdiag;
+            case "sf.srstructlo": return R.string.control_description_sf_srstructlo;
+            case "sf.srstructreach": return R.string.control_description_sf_srstructreach;
+            case "sf.srstructtaps": return R.string.control_description_sf_srstructtaps;
             case "sf.taps": return R.string.control_description_sf_taps;
             case "sflens": return R.string.control_description_sflens;
             case "sfrefract": return R.string.control_description_sfrefract;
@@ -245,6 +250,7 @@ final class ControlDescriptions {
             case "shaderegionfade": return R.string.control_description_shaderegionfade;
             case "shadesample": return R.string.control_description_shadesample;
             case "shadescaleveil": return R.string.control_description_shadescaleveil;
+            case "shadestructpanel": return R.string.control_description_shadestructpanel;
             case "shadetone": return R.string.control_description_shadetone;
             case "statusdarkink": return R.string.control_description_statusdarkink;
             case "statusfixedink": return R.string.control_description_statusfixedink;

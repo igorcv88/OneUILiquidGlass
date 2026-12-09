@@ -1141,6 +1141,31 @@ public final class Controls {
                 .choice("0", "Ausente", "Nenhum programa contém o diagnóstico")
                 .choice("1", "Compilado", "O diagnóstico da refração pode ser ligado")
                 .help("Se o compositor compila a visualização diagnóstica da refração. Ausente, nenhuma tag a desenha." + restart));
+        // PR 235 R5 (sfhook/struct.h): structure suppression on the shade blur, panel and cards alike.
+        put(c("sf.srstruct", "Supressão de estruturas no blur").fmt(Format.PERCENT_1).in(GLASS, STD).on(SH).step(.05)
+                .help("Onde o blur ainda deixa reconhecível uma estrutura grande de alto contraste (um relógio,"
+                        + " faixas), o brilho vai para a média local; as cores ficam onde estão e o raio do painel não"
+                        + " muda. 0 desliga (compositor idêntico ao anterior). Referência inicial 0,85." + restart));
+        put(c("sf.srstructreach", "Alcance da supressão").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
+                .help("Raio da vizinhança em que a supressão mede a estrutura e calcula a média; maior alcança"
+                        + " estruturas maiores e suaviza mais os limites. Referência 48 px." + restart));
+        put(c("sf.srstructlo", "Limiar da supressão").fmt(Format.PLAIN).in(GLASS, ADV).on(SH).step(.01)
+                .help("Contraste relativo a partir do qual a supressão começa a agir (plena 0,17 acima);"
+                        + " menor também atenua bordas suaves. Referência 0,08." + restart));
+        put(c("sf.srstructtaps", "Amostras da supressão").fmt(Format.CHOICE).in(GLASS, ADV).on(SH)
+                .choice("4", "4", "Menor custo, mais padrão fixo")
+                .choice("6", "6", "Intermediário")
+                .choice("8", "8", "Referência: 9 leituras por pixel")
+                .choice("12", "12", "Maior custo")
+                .help("Leituras extras da textura por pixel coberto pela central." + restart));
+        put(c("sf.srstructdiag", "Diagnóstico da supressão").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
+                .choice("0", "Ausente", "Nenhum programa contém o diagnóstico")
+                .choice("1", "Compilado", "Vermelho = peso da supressão; azul = painel identificado")
+                .help("Mostra onde a supressão age e se o painel foi reconhecido pelo compositor. Desligue após a verificação." + restart));
+        put(c("shadestructpanel", "Supressão também no painel").fmt(Format.TOGGLE).in(GLASS, ADV).on(SH)
+                .help("Com a supressão compilada (sf.clear st:1), o blur do painel da central de notificações também"
+                        + " a recebe, com o Quick Settings recolhido, mantendo a continuidade com os cartões. Ao vivo;"
+                        + " desligado, só os cartões."));
         put(c("sf.hcblurexp", "Transição do desfoque").fmt(Format.PLAIN).in(GLASS, ADV).on(HU).step(.05)
                 .help("Com que rapidez o desfoque do pop-up sobe do contorno ao centro." + restart));
         put(c("sf.hcadapt", "Desfoque adaptativo").fmt(Format.PERCENT_1).in(GLASS, STD).on(HU).step(.05)

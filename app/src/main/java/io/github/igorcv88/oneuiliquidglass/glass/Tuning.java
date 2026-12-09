@@ -428,6 +428,19 @@ public final class Tuning {
      */
     public final boolean sfShadeRim;
     /**
+     * PR 235 R5 (sfhook/struct.h): whether the running compositor compiled the shade structure operator
+     * (sf.clear st:1: srstruct > 0 with shaderefract 1 and the native filter). Only then does the module
+     * tag the shade panel's own blur for it (HeadsUpHooks / PanelStructTag).
+     */
+    public final boolean sfShadeStruct;
+    /**
+     * PR 235 R5 (debug.oulg.shadestructpanel, default on, live): with sf.clear st:1, the panel's blur in
+     * the unlocked notification shade (Quick Settings collapsed) carries the operator's tag too, so the
+     * panel between and around the cards gets the same structure suppression as the cards. Off: cards
+     * only. Nothing changes while st:1 is absent.
+     */
+    public final boolean shadeStructPanel;
+    /**
      * Diagnostic view of the unlocked-shade refraction (debug.oulg.shaderefractdiag, default off, live):
      * admitted cards ask the compositor (optics 27) for the diagnostic level of profile 2's strength
      * channel, which overlays the band, a grid of the sampled texture and the displacement. Reversible.
@@ -628,6 +641,8 @@ public final class Tuning {
         sfShadeRefract = compiledShadeRefract(prop("sf.clear", ""));
         sfShadeFilter = compiledShadeFilter(prop("sf.clear", ""));
         sfShadeRim = compiledShadeRim(prop("sf.clear", ""));
+        sfShadeStruct = compiledShadeStruct(prop("sf.clear", ""));
+        shadeStructPanel = number("shadestructpanel", 1f) >= 1f;
         headerGap = clamp(number("headergap", 7f), 0f, 8f);
         energyMode = Math.round(clamp(number("energymode", 0f), 0f, 1f));
         energyThreshold = Math.round(clamp(number("energythreshold", 20f), 5f, 50f));
@@ -752,7 +767,7 @@ public final class Tuning {
                 + " kglinegain=" + lockscreenLineGain + " shadelinegain=" + shadeLineGain
                 + " popuplinebase=" + popupLineBase + " kglinebase=" + lockscreenLineBase + " shadelinebase=" + shadeLineBase
                 + " lockedshadetone=" + lockedShadeTone + " shadediffuse=" + shadeDiffuse + " shadediffreach=" + shadeDiffReach + " shadebodylift=" + shadeBodyLift
-                + " shadelightadapt=" + shadeLightAdapt + " shaderegionfade=" + shadeRegionFade + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs + " shadeinkprefer=" + shadeInkPrefer
+                + " shadelightadapt=" + shadeLightAdapt + " shaderegionfade=" + shadeRegionFade + " shadestructpanel=" + shadeStructPanel + " sfShadeStruct=" + sfShadeStruct + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs + " shadeinkprefer=" + shadeInkPrefer
                 + " shadebodyneutralgain=" + shadeBodyNeutralGain + " shadebodychromagain=" + shadeBodyChromaGain
                 + " shadeedgeneutralgain=" + shadeEdgeNeutralGain + " shadeedgechromagain=" + shadeEdgeChromaGain
                 + " energymode=" + energyMode + " energythreshold=" + energyThreshold + " energyhysteresis=" + energyHysteresis
@@ -826,6 +841,13 @@ public final class Tuning {
             if (part.equals("rf:0")) return 0;
         }
         return 1;
+    }
+
+    /** sf.clear's st:1 (PR 235 R5); absent: no structure operator compiled. */
+    static boolean compiledShadeStruct(String state) {
+        if (state == null) return false;
+        for (String raw : state.split(",")) if (raw.trim().equals("st:1")) return true;
+        return false;
     }
 
     /** sf.clear's rm:1 (optics 29); absent (older binaries) or rm:0: no compositor rim. */

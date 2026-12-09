@@ -7,6 +7,8 @@
     <string name="control_title_518f3cab69b3">Alcance da difusão (lente)</string>
     <string name="control_title_46d2388cabed">Alcance da luz</string>
     <string name="control_title_1a9d1f6ff979">Alcance da luz dinâmica</string>
+    <string name="control_title_64202c3c0b38">Alcance da supressão</string>
+    <string name="control_title_dda782810a2f">Amostras da supressão</string>
     <string name="control_title_9cbee42ce9d4">Amostras do bloqueio</string>
     <string name="control_title_e8d1e327dbeb">Amostras do pop-up</string>
     <string name="control_title_718b171c1c40">Ampliação do corpo</string>
@@ -75,6 +77,7 @@
     <string name="control_title_e5517b83cfa7">Desfoque sob a lente</string>
     <string name="control_title_9da9b5bce386">Diagnóstico compilado</string>
     <string name="control_title_9423b90dcad6">Diagnóstico da refração</string>
+    <string name="control_title_173054166d09">Diagnóstico da supressão</string>
     <string name="control_title_5bca8258941f">Difusão da borda</string>
     <string name="control_title_5bd5be28b271">Difusão da borda (lente)</string>
     <string name="control_title_92dd3029d906">Direção da luz</string>
@@ -117,6 +120,7 @@
     <string name="control_title_97edb54dcb0f">Largura do brilho do aro</string>
     <string name="control_title_5aaf82f5a308">Lente dinâmica</string>
     <string name="control_title_b43bb6ef2255">Lente do pop-up na entrada</string>
+    <string name="control_title_58ffd72555e5">Limiar da supressão</string>
     <string name="control_title_404a512dbeda">Limite da uniformidade</string>
     <string name="control_title_22006d89dbe8">Limite de bateria</string>
     <string name="control_title_b060e343d3f2">Limite para texto claro</string>
@@ -181,6 +185,8 @@
     <string name="control_title_1bc37966ed28">Seguir a Economia de bateria</string>
     <string name="control_title_5df7b3c6b57c">Sombra da borda no vidro claro</string>
     <string name="control_title_0f4c2427bf8c">Superfícies afetadas</string>
+    <string name="control_title_7a426f362d5f">Supressão de estruturas no blur</string>
+    <string name="control_title_89a00d64842f">Supressão também no painel</string>
     <string name="control_title_07e1a1d2614e">Suspender o vidro com bateria baixa</string>
     <string name="control_title_d6218cd33215">Tamanho dos ícones da barra de status</string>
     <string name="control_title_6fb27e5b7855">Tamanho dos ícones das notificações</string>

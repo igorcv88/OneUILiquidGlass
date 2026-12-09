@@ -308,6 +308,22 @@ public final class Applicability {
                 if (key.equals("sf.srrim") && number("sf.srfilter") >= 1)
                     return inactive("Só atua no filtro nativo (sf.srfilter 0)");
                 return restart();
+            case "sf.srstruct":
+            case "sf.srstructreach":
+            case "sf.srstructlo":
+            case "sf.srstructtaps":
+            case "sf.srstructdiag":
+                // sfhook/struct.h: emitted only with the refracting native path and srstruct > 0.
+                if (!lens) return inactive(NEEDS_LENS);
+                if (!on("sf.shaderefract")) return inactive(NEEDS_SR_MATERIAL);
+                if (number("sf.srfilter") >= 1) return inactive("Só atua no filtro nativo (sf.srfilter 0)");
+                if (!key.equals("sf.srstruct") && !(number("sf.srstruct") > 0)) return inactive(NEEDS_STRUCT);
+                return restart();
+            case "shadestructpanel":
+                // HeadsUpHooks.panelStruct: live, once the running compositor reports st:1.
+                if (!lens) return inactive(NEEDS_LENS);
+                if (!on("shaderefract")) return inactive(NEEDS_SHADE_REFRACT);
+                return compiledShadeStruct(v("sf.clear")) ? ACTIVE : new Result(Kind.NEEDS_RESTART, NEEDS_STRUCT_COMPILED);
             case "sf.shadecap":
             case "sf.shadelift":
             case "sf.shadediffuse":
@@ -368,6 +384,13 @@ public final class Applicability {
         return sr && optics >= SHADE_REFRACT_OPTICS;
     }
 
+    /** Tuning.compiledShadeStruct: sf.clear st:1 (PR 235 R5). */
+    static boolean compiledShadeStruct(String state) {
+        if (state == null) return false;
+        for (String raw : state.split(",")) if (raw.trim().equals("st:1")) return true;
+        return false;
+    }
+
     /** Tuning.compiledShadeRim: sf.clear rm:1 (optics 29). */
     static boolean compiledShadeRim(String state) {
         if (state == null) return false;
@@ -375,6 +398,8 @@ public final class Applicability {
         return false;
     }
 
+    static final String NEEDS_STRUCT = "Ligue a supressão de estruturas (sf.srstruct acima de 0)",
+            NEEDS_STRUCT_COMPILED = "Compile a supressão de estruturas (sf.srstruct acima de 0) e reinicie o userspace";
     static final String NEEDS_CLEAR = "Usado com o vidro Transparente",
             NEEDS_FROSTED = "Usado com o vidro Fosco",
             NEEDS_MENISCUS_OFF = "Só funciona com o menisco desligado",

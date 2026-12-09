@@ -254,6 +254,30 @@
     "How often the open unlocked shade reads its backdrop while no change is pending (detection cadence), in ms. Confirmation times are separate and unchanged (300 ms for a severe loss, 900 ms for a moderate one, 1800 ms to remove a correction); a faster cadence only notices a change sooner. 900 is the PR 233 cadence. Experiment of round R2. Live.",
     "Com que frequência a central desbloqueada aberta lê o fundo enquanto nenhuma mudança está pendente (cadência de detecção), em ms. As confirmações são separadas e não mudam (300 ms para perda grave, 900 ms para moderada, 1800 ms para remover uma correção); uma cadência menor só percebe a mudança antes. 900 é a cadência do PR 233. Experimento da rodada R2. Ao vivo."
   ],
+  "sf.srstruct": [
+    "Round R5. Structure suppression on the unlocked shade's blur, for the panel and the refracting cards alike. Where the blurred backdrop still shows a large high-contrast structure (a clock, bars), the luma moves toward the local mean over a disc around the pixel; the chroma left by the blur is kept, so colours stay where they are, and the panel radius does not change. 0 emits nothing (compositor identical to optics 29). Needs the refracting material with the native filter. Initial reference 0.85.",
+    "Rodada R5. Supressão de estruturas no blur da central desbloqueada, igual para o painel e para os cartões refrativos. Onde o fundo desfocado ainda mostra uma estrutura grande de alto contraste (um relógio, faixas), o brilho vai para a média local de um disco em volta do pixel; a croma deixada pelo blur é mantida, então as cores ficam onde estão, e o raio do painel não muda. 0 não emite nada (compositor idêntico ao optics 29). Exige o material refrativo com filtragem nativa. Referência inicial 0,85."
+  ],
+  "sf.srstructreach": [
+    "Round R5. Radius in screen px of the disc over which the structure suppression measures the local contrast and takes the mean (16–96). Larger reaches larger structures and softens their limits more. Reference 48.",
+    "Rodada R5. Raio em px de tela do disco em que a supressão de estruturas mede o contraste local e calcula a média (16–96). Maior alcança estruturas maiores e suaviza mais os limites. Referência 48."
+  ],
+  "sf.srstructlo": [
+    "Round R5. Relative luma deviation (deviation / (mean + 0.06)) at which the structure suppression starts; it is full 0.17 above (0.02–0.3). Lower also flattens soft luminance steps. Reference 0.08.",
+    "Rodada R5. Desvio relativo de luma (desvio / (média + 0,06)) a partir do qual a supressão de estruturas começa; plena 0,17 acima (0,02–0,3). Menor também achata degraus suaves de luminância. Referência 0,08."
+  ],
+  "sf.srstructtaps": [
+    "Round R5. Extra texture reads per pixel covered by the shade for the structure suppression: 4, 6, 8 (reference: 9 reads in all, against 1 without it) or 12. Fewer is cheaper but leaves more of the fixed sampling pattern.",
+    "Rodada R5. Leituras extras da textura por pixel coberto pela central para a supressão de estruturas: 4, 6, 8 (referência: 9 leituras no total, contra 1 sem ela) ou 12. Menos é mais barato, mas deixa mais do padrão fixo de amostragem."
+  ],
+  "sf.srstructdiag": [
+    "Round R5. Compiles a diagnostic into the structure suppression: red shows its weight, blue marks the panel the compositor recognised. 0 leaves it out of every program. Turn it off after the check.",
+    "Rodada R5. Compila um diagnóstico na supressão de estruturas: vermelho mostra o peso, azul marca o painel que o compositor reconheceu. 0 o deixa fora de todo programa. Desligue após a verificação."
+  ],
+  "shadestructpanel": [
+    "Round R5. With the structure suppression compiled (sf.clear st:1), the panel's own blur in the unlocked notification shade carries its tag too while Quick Settings is collapsed, so the panel around and between the cards gets the same treatment and stays continuous with them. Live. Off: cards only.",
+    "Rodada R5. Com a supressão de estruturas compilada (sf.clear st:1), o blur do próprio painel da central de notificações desbloqueada também recebe a marca enquanto o Quick Settings está recolhido, então o painel em volta e entre os cartões recebe o mesmo tratamento e continua com eles. Ao vivo. Desligado: só os cartões."
+  ],
   "shaderegionfade": [
     "Round R4. A refracting unlocked-shade card's blur region follows the card's shown opacity (the ancestors' alpha and, while it leaves, its content's) instead of staying whole until the fade cut and vanishing in one frame; an admitted card also keeps its region while the panel's blur falls from its settle, at the share of that blur left, instead of dropping to the panel at once. Non-refracting regions keep the cut. Off: the previous behaviour. Live.",
     "Rodada R4. A região de blur de um cartão refrativo da central desbloqueada acompanha a opacidade mostrada do cartão (a alpha dos ancestrais e, ao sair, a do conteúdo) em vez de ficar inteira até o corte do fade e sumir em um quadro; um cartão admitido também mantém a região enquanto o blur do painel recua do repouso, na fração do blur que resta, em vez de cair para o painel de uma vez. Regiões não refrativas mantêm o corte. Desligado: o comportamento anterior. Ao vivo."

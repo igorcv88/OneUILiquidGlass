@@ -1532,6 +1532,7 @@ public final class HeadsUpHooks {
             if (now != panelApplied) f.setInt(info, panelApplied);
             if (radius != null && nativeRadius != panelAppliedRadius) radius.setInt(info, panelAppliedRadius);
             if (gray != null && nativeAdjustment != panelAppliedAdjustment) gray.set(info, panelAppliedAdjustment);
+            panelStruct(info, tuning);
             // Stage A2: what a refracting shade card must match of this panel (its blur's progress and
             // the module's dim). Only the expanded unlocked shade counts.
             shadePanel(panelAppliedRadius, tuning.panelBlurCap, panelDim && dim > 0f ? dim : 0f,
@@ -1545,6 +1546,97 @@ public final class HeadsUpHooks {
                 if (!diag.equals(lastPanelPolicy)) { lastPanelPolicy=diag; Probe.log("PANEL_BLUR_POLICY",diag); }
             }
         } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); }
+    }
+
+    /**
+     * PR 235 R5: the panel's tag for the compositor's structure operator (sfhook/struct.h), set on the
+     * info SystemUI (or this module) is applying. Only with sf.clear st:1; the gate is
+     * PanelStructTag.wanted (unlocked shade open, Quick Settings known to be collapsed, cards refracting).
+     */
+    private io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag panelStructTag;
+    private boolean panelStructResolved;
+    private String lastPanelStruct;
+    private WeakReference<Object> shadeController;
+    private void panelStruct(Object info, Tuning tuning) {
+        io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag tag = tuning.sfShadeStruct ? resolvePanelStruct() : panelStructTag;
+        if (tag == null) return;
+        float ambient = ambientQs(), compose = composeQs();
+        boolean want = panelStructWanted(tuning, ambient, compose);
+        try {
+            boolean changed = tag.apply(info, want);
+            String state = "tagged=" + tag.tagged() + " bar=" + barState + " expanded=" + shadeExpanded
+                    + " ambientQs=" + ambient + " composeQs=" + compose + " compiled=" + tuning.sfShadeStruct
+                    + " panelSwitch=" + tuning.shadeStructPanel + " cards=" + (tuning.shadeRefract && tuning.sfShadeRefract);
+            if (!state.equals(lastPanelStruct)) {
+                lastPanelStruct = state;
+                Probe.log("PANEL_STRUCT", state + " changed=" + changed + " " + tag.describe());
+            }
+        } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_STRUCT_FAILED", e); }
+        main.removeCallbacks(panelStructPoll);
+        if (tag.tagged()) main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
+    }
+    /**
+     * Quick Settings can open over the tagged panel without SystemUI setting the panel's blur again:
+     * while the tag is on, the gate is read again every PANEL_STRUCT_POLL_MS (reflective reads only,
+     * never per frame) and the info is applied again when it closes.
+     */
+    private static final long PANEL_STRUCT_POLL_MS = 120;
+    private final Runnable panelStructPoll = () -> {
+        io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag tag = panelStructTag;
+        if (tag == null || !tag.tagged()) return;
+        if (!panelStructWanted(Tuning.get(), ambientQs(), composeQs())) refreshPanelStruct();
+        else main.postDelayed(this.panelStructPoll, PANEL_STRUCT_POLL_MS);
+    };
+    private boolean panelStructWanted(Tuning t, float ambient, float compose) {
+        boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
+        return io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.wanted(t.sfShadeStruct, t.shadeStructPanel,
+                t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(), unlockedOpen, ambient, compose);
+    }
+    /** Applies the panel's last info again so a changed gate reaches the compositor now. */
+    private void refreshPanelStruct() {
+        View host = panelHost == null ? null : panelHost.get();
+        if (host == null || panelInfo == null || !host.isAttachedToWindow()) return;
+        try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
+        catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_STRUCT_REFRESH_FAILED", e); }
+    }
+    /** AmbientState.mQsExpansionFraction through the shade controller (read-only); -1 unknown. */
+    private float ambientQs() {
+        Object controller = shadeController == null ? null : shadeController.get();
+        Object ambient = Reflect.read(controller, "mAmbientState");
+        Object f = Reflect.read(ambient, "mQsExpansionFraction");
+        if (!(f instanceof Float)) f = Reflect.read(controller, "mQsExpansionFraction");
+        return f instanceof Float && Float.isFinite((Float) f) ? (Float) f : -1f;
+    }
+    /** The Quick Settings panel's own expansion as the QS edge light reads it (read-only); -1 unknown. */
+    private float composeQs() {
+        Object edge = Reflect.read(quickSettings, "edge");
+        if (edge == null) return -1f;
+        try {
+            Object v = Reflect.call(edge, "expansion");
+            return v instanceof Float && Float.isFinite((Float) v) ? (Float) v : -1f;
+        } catch (ReflectiveOperationException | RuntimeException e) { return -1f; }
+    }
+    /** The info's corner-radius field, found once through the firmware's own builder (PanelStructTag.discover). */
+    private io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag resolvePanelStruct() {
+        if (panelStructResolved) return panelStructTag;
+        panelStructResolved = true;
+        try {
+            Class<?> info = Class.forName("android.view.SemBlurInfo");
+            Class<?> b = Class.forName("android.view.SemBlurInfo$Builder");
+            int mode = info.getField("BLUR_MODE_WINDOW").getInt(null);
+            Object builder;
+            try { builder = b.getConstructor(int.class).newInstance(mode); }
+            catch (NoSuchMethodException e) {
+                builder = b.getConstructor().newInstance();
+                b.getMethod("setBlurMode", int.class).invoke(builder, mode);
+            }
+            b.getMethod("setBackgroundCornerRadius", float.class).invoke(builder, io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.SENTINEL);
+            io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.Slot slot = io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.discover(
+                    b.getMethod("build").invoke(builder), io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag.SENTINEL);
+            panelStructTag = slot == null ? null : new io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag(slot);
+            Probe.log("PANEL_STRUCT_FIELD", "slot=" + (slot == null ? "none" : slot.toString()));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { Probe.error("PANEL_STRUCT_FIELD_FAILED", e); }
+        return panelStructTag;
     }
 
     /** Re-evaluates the panel's settle once its radius has stopped moving (ShadePanelState.STABLE_MS). */
@@ -2132,6 +2224,11 @@ public final class HeadsUpHooks {
         try { applyShade(controller); } finally { Perf.end(Perf.SHADE, started); }
     }
     private void applyShade(Object controller) {
+        if (controller != null && (shadeController == null || shadeController.get() != controller)) shadeController = new WeakReference<>(controller);
+        // R5: a shade update (Quick Settings collapsing back, say) can open the panel-struct gate without a
+        // blur call of SystemUI's; apply the info again then. Only once the tag's field is known.
+        if (panelStructTag != null && Boolean.TRUE.equals(shadeExpanded)
+                && panelStructWanted(Tuning.get(), ambientQs(), composeQs()) != panelStructTag.tagged()) refreshPanelStruct();
         if (panelView == null || panelView.get() == null) {
             Object pv = Reflect.read(controller, "mView");
             if (pv instanceof View) {

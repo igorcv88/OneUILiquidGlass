@@ -212,5 +212,11 @@
   "Borda sobre fundo neutro": "Edge over neutral backgrounds",
   "Borda sobre fundo colorido": "Edge over colourful backgrounds",
   "Preferir a tinta mais legível": "Prefer the more legible ink",
-  "Fade contínuo da região refrativa": "Continuous refractive region fade"
+  "Fade contínuo da região refrativa": "Continuous refractive region fade",
+  "Supressão de estruturas no blur": "Structure suppression in the blur",
+  "Alcance da supressão": "Suppression reach",
+  "Limiar da supressão": "Suppression threshold",
+  "Amostras da supressão": "Suppression samples",
+  "Diagnóstico da supressão": "Suppression diagnostic",
+  "Supressão também no painel": "Suppression on the panel too"
 }

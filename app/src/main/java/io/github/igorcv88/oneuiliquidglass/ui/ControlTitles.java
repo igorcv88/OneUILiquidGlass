@@ -15,6 +15,8 @@ final class ControlTitles {
             case "Alcance da difusão (lente)": return R.string.control_title_518f3cab69b3;
             case "Alcance da luz": return R.string.control_title_46d2388cabed;
             case "Alcance da luz dinâmica": return R.string.control_title_1a9d1f6ff979;
+            case "Alcance da supressão": return R.string.control_title_64202c3c0b38;
+            case "Amostras da supressão": return R.string.control_title_dda782810a2f;
             case "Amostras do bloqueio": return R.string.control_title_9cbee42ce9d4;
             case "Amostras do pop-up": return R.string.control_title_e8d1e327dbeb;
             case "Ampliação do corpo": return R.string.control_title_718b171c1c40;
@@ -83,6 +85,7 @@ final class ControlTitles {
             case "Desfoque sob a lente": return R.string.control_title_e5517b83cfa7;
             case "Diagnóstico compilado": return R.string.control_title_9da9b5bce386;
             case "Diagnóstico da refração": return R.string.control_title_9423b90dcad6;
+            case "Diagnóstico da supressão": return R.string.control_title_173054166d09;
             case "Difusão da borda": return R.string.control_title_5bca8258941f;
             case "Difusão da borda (lente)": return R.string.control_title_5bd5be28b271;
             case "Direção da luz": return R.string.control_title_92dd3029d906;
@@ -125,6 +128,7 @@ final class ControlTitles {
             case "Largura do brilho do aro": return R.string.control_title_97edb54dcb0f;
             case "Lente dinâmica": return R.string.control_title_5aaf82f5a308;
             case "Lente do pop-up na entrada": return R.string.control_title_b43bb6ef2255;
+            case "Limiar da supressão": return R.string.control_title_58ffd72555e5;
             case "Limite da uniformidade": return R.string.control_title_404a512dbeda;
             case "Limite de bateria": return R.string.control_title_22006d89dbe8;
             case "Limite para texto claro": return R.string.control_title_b060e343d3f2;
@@ -189,6 +193,8 @@ final class ControlTitles {
             case "Seguir a Economia de bateria": return R.string.control_title_1bc37966ed28;
             case "Sombra da borda no vidro claro": return R.string.control_title_5df7b3c6b57c;
             case "Superfícies afetadas": return R.string.control_title_0f4c2427bf8c;
+            case "Supressão de estruturas no blur": return R.string.control_title_7a426f362d5f;
+            case "Supressão também no painel": return R.string.control_title_89a00d64842f;
             case "Suspender o vidro com bateria baixa": return R.string.control_title_07e1a1d2614e;
             case "Tamanho dos ícones da barra de status": return R.string.control_title_d6218cd33215;
             case "Tamanho dos ícones das notificações": return R.string.control_title_6fb27e5b7855;

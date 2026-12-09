@@ -492,6 +492,14 @@ static void clear_params(struct oulg_clear *c) {
     // PR 233 final round: .srdiag 1 compiles the shade diagnostic in (refract.h OULG_SHADE_DIAG); 0
     // (default) leaves it out of every program, so no tag can select it. Read at compile: restart.
     c->sdiag = (int) prop_float("debug.oulg.sf.srdiag", 0.0f);
+    // PR 235 R5 (struct.h): .srstruct (structure suppression strength, 0 = nothing emitted), .srstructreach
+    // (px), .srstructlo (relative-deviation threshold), .srstructtaps (4, 6, 8, 12) and .srstructdiag
+    // (1 compiles the weight diagnostic in). Read at compile: restart.
+    c->sstruct = prop_float("debug.oulg.sf.srstruct", 0.0f);
+    c->sreach = prop_float("debug.oulg.sf.srstructreach", c->sreach);
+    c->slo = prop_float("debug.oulg.sf.srstructlo", c->slo);
+    c->staps = (int) prop_float("debug.oulg.sf.srstructtaps", (float) c->staps);
+    c->stdiag = (int) prop_float("debug.oulg.sf.srstructdiag", 0.0f);
     oulg_fix_clear(c);
 }
 
@@ -519,6 +527,12 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
     // Optics 29 appends rm:<0|1>, whether the shade rim is drawn; the module then hands it its diffusion.
     snprintf(state, sizeof state, "hu:%d,kg:%d,hl:%.3f,kl:%.3f,o:%s,t:%s,sr:%d,rf:%d,rm:%d", c->mode[0], c->mode[1], hl, kl,
              OULG_OPTICS_VERSION, OULG_TRACE_VERSION, c->smode, c->sfilter, oulg_shade_rim(c));
+    // PR 235 R5: st:1 only when the structure operator is compiled (absent otherwise, so the string is
+    // unchanged); the module tags the shade panel for it only after reading st:1 here.
+    if (oulg_struct_on(c)) {
+        size_t used = strlen(state);
+        snprintf(state + used, sizeof state - used, ",st:1");
+    }
     int rc = __system_property_set("debug.oulg.sf.clear", state);
     __android_log_print(ANDROID_LOG_INFO, TAG,
         "CLEAR_OPTICS version=%s state=%s hu=%d kg=%d published=%d"
@@ -544,6 +558,12 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
             (double) c->sedge, (double) c->score, c->sfilter == 0 ? "native" : "disc", c->sfilter == 0 ? 0 : OULG_SHADE_TAPS,
             oulg_shade_reads(c), 1.0 - (double) c->sdim, (double) c->slight, (double) c->slong,
             oulg_shade_rim(c) ? (double) c->srim : 0.0, c->sdiag, rc == 0);
+    if (oulg_struct_on(c))
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "SHADE_STRUCT_OPTICS version=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d panelRadius=%.2f diag=%d"
+            " scope=compiled-not-drawn",
+            OULG_OPTICS_VERSION, (double) c->sstruct, (double) c->sreach, (double) c->slo,
+            (double) (c->slo + OULG_STRUCT_REL_SPAN), c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
 }
 
 // Tells the module that this library's optics are live (debug.oulg.sf.optics = OULG_OPTICS_VERSION)

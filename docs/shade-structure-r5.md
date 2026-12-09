@@ -1,0 +1,99 @@
+# PR 235 R5: shade structure suppression (implementation)
+
+Status: implemented, tested off-device. **Not physically validated.** Baseline: optics 29 at 3dd7c3ed.
+Starting points: `docs/shade-blur-feasibility-r4.md` and `tools/blur_feasibility_sim.py`.
+
+## What it does
+
+`sfhook/struct.h` adds one operator to the shade's Clear Glass material. It runs on the blurred texture
+that the panel and the refracting cards already read, after the read and before the rim and the dim gain:
+
+1. Luma mean `m` and RMS deviation `d` over N Vogel taps (compile-time offsets: `reach x unit table`;
+   no libm in the hook).
+2. Weight `w = k * smoothstep(lo, lo + 0.17, d / (m + 0.06))`.
+3. `rgb += (m - luma) * w * alpha`, clamped to `[0, alpha]`. Only luma moves. Chroma, and with it the
+   spatial colour distribution of the backdrop, stays as it is.
+
+Where the backdrop is uniform, `d` is about 0, so `w` is 0 and there is no extra blur. On structure (clock digits, text
+blocks, icon grids), the luma goes to the local mean. The base radius (34 px, BLUR_34) is unchanged, and
+so is the refraction: the operator works on the colour the existing field already sampled.
+
+## Panel and cards
+
+- **Cards:** `oulg_shade` calls `oulg_struct` right after its read.
+- **Panel:** the panel's own blur is not a tagged card. The module sets the background corner of the
+  panel's `SemBlurInfo` to 44.25 px (`PanelStructTag`). That fraction is exact in fp16, and the clip
+  uniform is 44.75. The fragment shader recognises it from `voulg_tag.y` / the clip radius
+  (`oulg_sp`), and the untagged sample branch then calls the same operator.
+- **Continuity:** both read the same texture with the same parameters. The render check gives the
+  zero-field card equal to the panel (max 0/255).
+- **When the panel tag applies:** only in the unlocked shade, with the cards refracting and Quick
+  Settings known to be collapsed (from `AmbientState.mQsExpansionFraction`, or else the QS edge's
+  `expansion()`). It fails closed when neither is known. While the tag is on, a 120 ms poll takes it
+  off when QS starts to open. QS, the heads-up and the lockscreen are not touched.
+
+## Controls (Glass > advanced; compiled: change, then restart userspace)
+
+| Key | Default | Domain | Role |
+|---|---|---|---|
+| `sf.srstruct` | 0 (off) | 0–1 | strength k; 0.85 = simulated reference |
+| `sf.srstructreach` | 48 | 16–96 px | disc radius on the blurred image |
+| `sf.srstructlo` | 0.08 | 0.02–0.3 | relative deviation where suppression begins |
+| `sf.srstructtaps` | 8 | 4/6/8/12 | extra texture reads per pixel |
+| `sf.srstructdiag` | 0 | 0/1 | red = weight, blue = panel recognised |
+| `shadestructpanel` | 1 | toggle, live | also apply it to the panel (0 = cards only) |
+
+The operator is emitted only with `sf.srstruct > 0`, `sf.shaderefract` 1 and the native filter
+(`sf.srfilter` 0). `sf.clear` then gains `,st:1`. With `sf.srstruct` 0, the GLSL is byte-identical to optics
+29 (`inactive_identity_check.sh`, `clear_check`).
+
+## Cost
+
+- **Texture reads:** `1 + N` per covered pixel instead of 1. The default is N = 8, and 4 is the minimum.
+- **Arithmetic:** a few ALU per tap, with no transcendental functions.
+- **Where:** the operator is applied only on panel and card pixels. QS, the heads-up and the lockscreen
+  do not pay for it.
+- **Shader size:** the largest variant (12 taps + diagnostic) uses 22607 of 32768 bytes in the
+  rewrite buffer.
+
+Simulation (synthetic scene, proxies, not readability; `tools/blur_feasibility_sim.py`):
+
+| Filter | digit | text detail | chroma vs r34 | reads |
+|---|---|---|---|---|
+| r = 34 baseline | 0.376 | 0.0034 | 0 | 1 |
+| r = 52 (firmware) | 0.141 | 0.0016 | 0.0135 | 1 |
+| r = 34 + 4 taps | 0.130 | 0.0090 | 0.0002 | 5 |
+| r = 34 + 6 taps | 0.127 | 0.0098 | 0.0003 | 7 |
+| r = 34 + 8 taps | 0.132 | 0.0083 | 0.0001 | 9 |
+| r = 34 + 12 taps | 0.140 | 0.0079 | 0.0000 | 13 |
+| r = 34 + 8 taps, reach 64 | 0.029 | 0.0093 | 0.0006 | 9 |
+
+Readings:
+- **Tap count:** the clock's suppression barely depends on it. 4 taps give the same digit contrast as 8
+  for about half the reads, so 4 is the first reduction to try if the GPU cost shows on the device.
+- **Reach:** reach is what suppresses large structure. At 64, the clock's digit contrast falls to 3 %
+  with almost no chromatic spread (0.0006).
+- **Residual detail:** the fixed sparse disc leaves a stroke-scale residual of under 1 % of the original
+  (0.008 against 0.003 at baseline). Per-pixel disc rotation would remove the regular pattern
+  but add grain, so it was not done.
+
+## Tests (off-device)
+
+- `sfhook/tools/check.sh` passes in full. It includes:
+  - `struct_render_check.py` (Mesa EGL, both families): the panel matches the model within 1/255, the
+    operator removes up to 84/255 on structure and nothing inside a uniform patch, chroma is kept,
+    other radii and srstruct 0 leave the output identical, and the zero-field card equals the panel;
+  - glslang compile/link of the variants (both builds, both dumps);
+  - the clear_check domains and identity;
+  - inactive identity: 78 pairs.
+- App:
+  - `PanelStructTagTest`, `ShadeStructControlsTest`, `SfBuildIdentityContractTest`, `ControlMatrixTest`.
+
+## Unknowns that only the device can settle
+
+Use `sf.srstructdiag` 1 to check them; blue means the panel was recognised.
+1. Whether the window-mode corner radius reaches the blur rrect in RenderEngine, i.e. whether the panel
+   is recognised at all. If not, only the cards are treated, and the diagnostic shows no blue.
+2. Whether the display's own corner rounding hides 44 px corners on the panel.
+3. Whether the QS sources work in split QS. The tag fails closed when they do not.
+4. The GPU cost at 120 Hz with 8 taps.

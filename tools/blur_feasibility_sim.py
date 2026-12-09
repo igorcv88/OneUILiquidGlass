@@ -173,6 +173,11 @@ def run():
                ('global r=52 (native, uncapped)', lambda im: blur(im, sigma(52))), ('global r=80', lambda im: blur(im, sigma(80))),
                ('r=34 + adaptive 8 taps', lambda im: adaptive(blur(im, sigma(34)), 8)[0]),
                ('r=34 + adaptive 16 taps', lambda im: adaptive(blur(im, sigma(34)), 16)[0]),
+               # R5: the tap counts struct.h compiles (sf.srstructtaps) and a longer reach (sf.srstructreach).
+               ('r=34 + adaptive 4 taps', lambda im: adaptive(blur(im, sigma(34)), 4)[0]),
+               ('r=34 + adaptive 6 taps', lambda im: adaptive(blur(im, sigma(34)), 6)[0]),
+               ('r=34 + adaptive 12 taps', lambda im: adaptive(blur(im, sigma(34)), 12)[0]),
+               ('r=34 + adaptive 8 taps reach 64', lambda im: adaptive(blur(im, sigma(34)), 8, 64.0)[0]),
                ('r=24 + adaptive 8 taps', lambda im: adaptive(blur(im, sigma(24)), 8)[0])]
     d0 = luma(full); lit0 = d0[DIGIT['lit'][0]:DIGIT['lit'][1], DIGIT['lit'][2]:DIGIT['lit'][3]].mean()
     gap0 = d0[DIGIT['gap'][0]:DIGIT['gap'][1], DIGIT['gap'][2]:DIGIT['gap'][3]].mean()

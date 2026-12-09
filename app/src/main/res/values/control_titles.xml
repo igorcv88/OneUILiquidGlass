@@ -7,6 +7,8 @@
     <string name="control_title_518f3cab69b3">Diffusion reach (lens)</string>
     <string name="control_title_46d2388cabed">Light reach</string>
     <string name="control_title_1a9d1f6ff979">Dynamic light reach</string>
+    <string name="control_title_64202c3c0b38">Suppression reach</string>
+    <string name="control_title_dda782810a2f">Suppression samples</string>
     <string name="control_title_9cbee42ce9d4">Lock screen samples</string>
     <string name="control_title_e8d1e327dbeb">Pop-up samples</string>
     <string name="control_title_718b171c1c40">Body magnification</string>
@@ -75,6 +77,7 @@
     <string name="control_title_e5517b83cfa7">Blur under the lens</string>
     <string name="control_title_9da9b5bce386">Compiled diagnostic</string>
     <string name="control_title_9423b90dcad6">Refraction diagnostic</string>
+    <string name="control_title_173054166d09">Suppression diagnostic</string>
     <string name="control_title_5bca8258941f">Edge diffusion</string>
     <string name="control_title_5bd5be28b271">Edge diffusion (lens)</string>
     <string name="control_title_92dd3029d906">Light direction</string>
@@ -117,6 +120,7 @@
     <string name="control_title_97edb54dcb0f">Rim glow width</string>
     <string name="control_title_5aaf82f5a308">Dynamic lens</string>
     <string name="control_title_b43bb6ef2255">Pop-up lens while entering</string>
+    <string name="control_title_58ffd72555e5">Suppression threshold</string>
     <string name="control_title_404a512dbeda">Uniformity limit</string>
     <string name="control_title_22006d89dbe8">Battery limit</string>
     <string name="control_title_b060e343d3f2">Light text threshold</string>
@@ -181,6 +185,8 @@
     <string name="control_title_1bc37966ed28">Follow Battery saver</string>
     <string name="control_title_5df7b3c6b57c">Light glass edge shadow</string>
     <string name="control_title_0f4c2427bf8c">Affected surfaces</string>
+    <string name="control_title_7a426f362d5f">Structure suppression in the blur</string>
+    <string name="control_title_89a00d64842f">Suppression on the panel too</string>
     <string name="control_title_07e1a1d2614e">Pause the glass on low battery</string>
     <string name="control_title_d6218cd33215">Status bar icon size</string>
     <string name="control_title_6fb27e5b7855">Notification icon size</string>
