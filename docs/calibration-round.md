@@ -207,3 +207,136 @@ Enter; it sets nothing:
 | everything else | unchanged | approved PR 233 values | — |
 
 No merge or release without physical approval.
+
+## 6. Round R2 — stage 1 after the physical A/B of 09/12/2026 (stage 1 rejected)
+
+Device: SM-S938B, One UI 9 / Android 17, APK `0.1.133-pr235+g973d403fe9`, compositor identity
+`hu:1,kg:1,hl:0.300,kl:0.350,o:29,t:3,sr:1,rf:0,rm:1` (unchanged by this round). The user saw a
+smoother transition (keep it) but a slow opening, slow in-session changes and imperfect contrast
+choices. Heads-up (stage 2 stays default off, its clock untouched) and stage 3 are out of scope;
+no compositor, Quick Settings, approved property or dimming change.
+
+### 6.1 What the evidence and the code showed
+
+| Finding | Evidence | Cause in code |
+|---|---|---|
+| No pre-open capture at the first frame | 13/13 `SHADE_OPEN_BEGIN preValid=false preAge=-1`; the gesture's capture lands 77–134 ms *after* the opening starts (`SHADE_PREFETCH state=preopen tFromOpen=77..134`) | The capture asked for on ACTION_DOWN takes ~100–180 ms; the opening starts 35–205 ms after the touch. Nothing was invalid: `preGrid` was still in flight. The shared 8 Hz preview was stale at every opening (`PANEL_PREVIEW_MISS ageMs` 256 ms – 36 s); why it stops while the shade is closed is **not established** (no `CAPTURE_SKIP` in the selected log). R2 logs it per opening (`previewAgeMs`, `preInFlightMs`, `capture`). |
+| Previous palette on the first frames | gen 95: `SHADE_PALETTE_HOLD age=3686 swap=true`, first visible material `heldPalette` native then light at 89/92 ms, the opening's own dark capture at 231 ms | `beginShadeTone` held the last palette for up to 30 s whenever the foreground task had not changed. |
+| Post-open capture confirmed against stale state | a held palette has the new generation, so `updateShadeGrid` sent the opening's first capture to `shadePolicy.offer` with the previous opening's reference | `updateShadeGrid` only checked the palette's generation. |
+| Slow detection | gen 92: 4 accepts, `pendingMs` 391–491 ms on capture timestamps, `confirmMs=300` | idle cadence 900 ms + capture age + 300 ms confirmation. |
+| Weight frozen between accepts | gen 92: hold over 0.4902/0.5282 kept weight 1 (target 0.553) when reached from dark, 0.035 when reached from light; 0.8804/0.9516 kept 0.035 (target 0) | `accept()` re-weighed; a hold changed nothing optical. |
+| No 360 ms ramp after the opening | gen 92: 12 `opening-now/0`, 96 `prepare/0`, no `later-ease` | `GlassDrawable.setBodyLift` judged visibility from a draw within 100 ms; a settled card in the open shade is not redrawn while nothing changes. |
+
+### 6.2 Changes
+
+1. **Acquisition** (`HeadsUpHooks.beginShadeTone`, `updateShadeGrid`, `paletteHoldAllowed`).
+   - The held palette now covers an opening only when capture is unavailable or within
+     `UNLOCK_HOLD_MS` = 2.5 s of an unlock (the secure lockscreen's capture gap it was written
+     for). Otherwise it is refused (`SHADE_PALETTE_HOLD state=refused`) and the cards keep their
+     native look until the opening's own capture lands; no wallpaper, no retained panel.
+   - A capture that arrives before this opening has adopted one (held palette or nothing) is an
+     acquisition (`SHADE_ACQUIRE`), never a confirmation against the previous opening's policy.
+   - The locked-shade path is unchanged.
+2. **Detection cadence** (`shadesample`, ms, default 250, live).
+   - Only the idle interval between in-session reads changes. The confirmations stay 300 ms
+     (extreme), 900 ms (persistent) and 1800 ms (relax), on capture timestamps.
+   - A shared preview newer than the last sample is still reused instead of a new capture.
+   - Deduplication, task-change bursts, suspension outside the shade and contrary-sample
+     cancellation are unchanged. 900 restores the PR 233 cadence. This is an experiment, not an
+     approved constant.
+   - Cost: up to 4 one-shot captures/s at 1/8 resolution while the shade is open and the preview
+     is stale. Not measured on the device yet: the BENCH stage collects SystemUI frame stats.
+3. **Optics independent of polarity** (`ShadePerceptualPolicy.trackOptics`, on with
+   `shadelightadapt`).
+   - A fresh, valid sample whose weight differs by more than 0.05 from the drawn one, or whose
+     mean or p90 differs by more than 0.03, starts a candidate. Near the endpoints the weight band
+     is 0.005, so a very light backdrop reaches 0 and a dark one reaches 1.
+   - The candidate is adopted after 300 ms of consistent captures. A contrary sample drops it
+     (`suppressed:returned`); an inconsistent one restarts it.
+   - Adoption updates the weight and the whole-viewport basis (mean, p90, RGB: the basis the
+     material is decided on). `applyShadeOptics` re-lights each shade card from it and BodyRamp
+     retargets from what is on screen. Palette, rows and foreground are not touched; a hold is
+     not promoted to a revision. `SHADE_OPTICS` logs each change.
+   - `shadelightadapt=0` is the #233 path: no re-weighing, no tracking. A replay test verifies
+     that the weight stays the opening's.
+4. **Contrast model** (`ShadePerceptualPolicy.offer`).
+   - With tracking on, the current material and every candidate are judged with the weight the
+     optics converge to on the sample, because that is what persists whichever polarity wins.
+     Without tracking, the drawn weight is used as before.
+   - The weight drawn during easing is not used for decisions. Deficit, repair, the opposite ink
+     and relax are all evaluated with that one weight.
+   - Thresholds, `initial()` (weight 0 for the light-glass veil search, which is conservative)
+     and the oscillation rules are unchanged. Polarity on the device's samples is identical (test
+     below).
+   - Luminances are the sampler's sRGB proxy, not WCAG or panel photometry.
+5. **BodyRamp visibility** (`BodyRamp.hiddenReason`, `GlassDrawable.setBodyLift(..., ownerVisible)`).
+   - Visibility comes from the card's view: attached, window visible, `isShown`, the product of
+     ancestor alphas above 0.01, and a non-empty global visible rect. The last-draw rule remains
+     only for owners that report nothing.
+   - A visible settled card eases over 360 ms; one hidden or reused is prepared at once; the
+     120 ms opening correction is unchanged. A retarget during easing starts from the current
+     value, and the same target never restarts the ramp.
+   - `BODY_LIFT` adds `visible=<yes|reason>` and `up=` (uptime).
+   - The invalidation path is unchanged: `setBodyLift` calls the owner's
+     `postInvalidateOnAnimation`, and every easing draw asks for the next frame.
+6. **Instrumentation** (single lines, no per-frame trace in normal mode).
+   - New events: `SHADE_OPEN_BEGIN` (preview age, capture in flight, availability, time since
+     unlock), `SHADE_PRECAPTURE` (gesture capture landed, request→land, consumed or late),
+     `SHADE_ACQUIRE`, `SHADE_PALETTE_HOLD state=refused`, `SHADE_OPTICS` (old→new weight,
+     mean/p90/RGB, cards, hidden cards), and `SHADE_POLICY_SAMPLE` (`optics=` and `weight=`,
+     trace only).
+   - New fields carry `up=` (uptime ms), the clock of `captured`. The `t=` field of every line is
+     elapsed realtime: do not subtract one from the other.
+   - `BODY_LIGHT_DRAWN` is a draw, not a proven presentation time.
+
+### 6.3 Tests (host)
+
+- `ShadeR2ReplayTest` replays the device's 192 samples (`app/src/test/resources/pr235_r2_policy.csv`)
+  for gens 91/92/95/97/99. It checks that:
+  - every sustained backdrop ends at its opening weight within the band, whatever came before;
+  - the 0.4902/0.5282 backdrop gets one weight from both histories;
+  - 0.8804 takes no lift;
+  - gen 92's four polarity revisions match the device's, with tracking on and off;
+  - the 0.51/0.47 oscillation changes no ink;
+  - `shadelightadapt=0` keeps the opening weight.
+- `ShadeR2PolicyTest` covers the optical candidate (flash, restart, stale, applied), checks that
+  faster detection confirms on the same capture-time rules, and that `retime` keeps a pending
+  start. It also pins the shade's confirmation clock and the heads-up `TIMING`.
+- `BodyRampVisibilityTest` covers:
+  - hidden reasons;
+  - owner visibility winning over the last draw;
+  - a visible revision 5 s after the last draw easing over 360 ms and ending;
+  - a retarget with no jump;
+  - a hidden row prepared at once;
+  - the 120 ms opening correction;
+  - the same target not restarting the ramp.
+- `ShadePaletteHoldTest` (Robolectric, CI) covers `paletteHoldAllowed` and `shadeTiming`.
+- `ShadePerceptualPolicyTest`, `HeadsUpPerceptualPolicyTest` and `ShadeLightCalibrationTest` run
+  unchanged. Tracking is off by default in the class, so the heads-up and older expectations keep
+  their behaviour.
+
+### 6.4 Physical collection R2 (`tools/collect-shade-r2.sh`)
+
+Termux, root, manual. Each step starts and ends with Enter and `p` skips it. The script opens no
+app, sets no countdown and imports no settings, restores `shadelightadapt`, `shadesample` and
+`trace` on exit, and writes `Download/OULG_PR235_SHADE_R2_<stamp>.tar.gz`. It refuses to run on
+a different compositor identity or with a diagnostic on. It uses the same video and the same rows
+as the 09/12 run.
+
+| Stage | shadelightadapt | shadesample | Purpose |
+|---|---|---|---|
+| A_dynamic | 1 | 900 | R2 fixes with PR 233's detection cadence |
+| B_dynamic | 1 | 250 | R2 fixes with the 250 ms experiment |
+| B_direct | 1 | 250 | openings over each fixed backdrop (dark, two intermediates, light, near white) |
+| BENCH_B | 1 | 250 | no trace, no recording: 5 + 5 openings, SystemUI `gfxinfo` |
+
+To read from the log, measured separately per change:
+- detection: first `SHADE_POLICY_SAMPLE` with `pending`, minus the capture that first saw the
+  change;
+- confirmation: `accept` `pendingMs`;
+- first correct foreground: `TEXT_REAPPLY` / `FIRST_VISIBLE_MATERIAL`;
+- end of easing: `BODY_LIGHT_DRAWN` after a `BODY_LIFT phase=later-ease`.
+
+The latency targets are experimental: first valid reading at or before the first draw where
+possible, then detection at about 250 ms plus capture age. Compare against the 09/12 baseline and
+check that stability holds. Physical approval is required before any merge.

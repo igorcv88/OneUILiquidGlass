@@ -339,6 +339,13 @@ public final class Tuning {
      */
     public final boolean huPolicy;
     /**
+     * Round R2 (debug.oulg.shadesample, ms, default 250, live): how often the open unlocked shade
+     * looks at its backdrop while nothing is pending (the detection cadence). Confirmation times
+     * are separate (ShadePerceptualPolicy.SHADE) and unchanged; 900 restores the PR 233 cadence.
+     * An experiment, not an approved constant.
+     */
+    public final long shadeSampleMs;
+    /**
      * A row with no card of its own in the open shade (a minimised group's) takes the scene's text
      * tone at its own pre-draw (debug.oulg.orphandraw, default 1, 26/10); 0 waits for the passes at
      * the capture and 300 ms / 1 s after, which left it white for a few frames.
@@ -574,6 +581,7 @@ public final class Tuning {
         popupLock = number("popuplock", 1f) >= 1f;
         shadeLightAdapt = number("shadelightadapt", 1f) >= 1f;
         huPolicy = number("hupolicy", 0f) >= 1f;
+        shadeSampleMs = Math.round(Math.max(100f, Math.min(900f, number("shadesample", 250f))));
         orphanDraw = number("orphandraw", 1f) >= 1f;
         shadeLocal = number("shadelocal", 0f) >= 1f;
         panelDim = clamp(number("paneldim", 0.08f), 0f, 0.4f);
@@ -720,7 +728,7 @@ public final class Tuning {
                 + " kglinegain=" + lockscreenLineGain + " shadelinegain=" + shadeLineGain
                 + " popuplinebase=" + popupLineBase + " kglinebase=" + lockscreenLineBase + " shadelinebase=" + shadeLineBase
                 + " lockedshadetone=" + lockedShadeTone + " shadediffuse=" + shadeDiffuse + " shadediffreach=" + shadeDiffReach + " shadebodylift=" + shadeBodyLift
-                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy
+                + " shadelightadapt=" + shadeLightAdapt + " hupolicy=" + huPolicy + " shadesample=" + shadeSampleMs
                 + " energymode=" + energyMode + " energythreshold=" + energyThreshold + " energyhysteresis=" + energyHysteresis
                 + " energysurfaces=" + energySurfaces + " energycharging=" + energyCharging + " energysaver=" + energySaver;
     }

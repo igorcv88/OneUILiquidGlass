@@ -88,6 +88,12 @@ public final class ShadeTone implements CaptureHub.Client {
         return fresh?grid:null;
     }
 
+    /** Age of the shared preview's latest grid in ms (-1: none), any age (diagnostics; SHADE_OPEN_BEGIN). */
+    public static long liveAge() {
+        ToneGrid grid=liveGrid;
+        return grid==null?-1:android.os.SystemClock.uptimeMillis()-grid.takenAt;
+    }
+
     /** Read the palette paired with a live preview without advancing the scene's tone gate.
      * The shelf can use this when its own shade-opening callback has not committed a grid yet. */
     public static Boolean liveBodyLight(ToneGrid grid) {

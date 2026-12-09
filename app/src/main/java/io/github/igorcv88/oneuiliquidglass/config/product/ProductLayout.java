@@ -158,10 +158,11 @@ public final class ProductLayout {
                 new Group("light", R.string.group_light, "shadelinegain", "shadelinebase", "shadediffuse", "shadediffreach", "lightoutline"),
                 new Group("color", R.string.group_color, "lighttone", "panelcolor", "panelnativegray"),
                 new Group("tone", R.string.group_tone, "mediaart", "paneldim", "shadetone", "lockedshadetone", "textswap", "veilmax", "stylelo", "stylehi", "shadecap", "shadelift"));
-        BEHAVIOR.put(Controls.Surface.SHADE, Collections.unmodifiableList(Arrays.asList("shadeblur", "shadelocal", "shadelightadapt", "shadescaleveil", "orphandraw", "shadefadecut", "headertone", "headergap")));
+        BEHAVIOR.put(Controls.Surface.SHADE, Collections.unmodifiableList(Arrays.asList("shadeblur", "shadelocal", "shadelightadapt", "shadesample", "shadescaleveil", "orphandraw", "shadefadecut", "headertone", "headergap")));
         dest(Destination.BEHAVIOR,
                 "headergap", "headertone", "hufadecut", "hupolicy", "kgwinblur", "orphandraw",
-                "popuplock", "shadeblur", "shadefadecut", "shadelightadapt", "shadelocal", "shadescaleveil");
+                "popuplock", "shadeblur", "shadefadecut", "shadelightadapt", "shadelocal", "shadesample",
+                "shadescaleveil");
         dest(Destination.DETAIL,
                 "kgdarkalpha", "kglinebase", "kglinegain", "lightedge", "lightoutline", "lighttone",
                 "livedarkalpha", "liveoptics", "livesheen", "lockedshadetone", "mediaart", "panelcolor",

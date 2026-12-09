@@ -194,9 +194,17 @@ public final class GlassDrawable extends Drawable {
      * @return the ramp's duration for this change in ms (0: applied at once), or -1 when nothing changed
      */
     public float setBodyLift(float lift, float[] backdrop, float bright, boolean lightText, float cap, boolean opening) {
+        return setBodyLift(lift, backdrop, bright, lightText, cap, opening, null);
+    }
+    /**
+     * @param ownerVisible the owner's view is really on screen (BodyRamp.hiddenReason); null: unknown,
+     *                     the drawable's last draw decides as before
+     */
+    public float setBodyLift(float lift, float[] backdrop, float bright, boolean lightText, float cap, boolean opening,
+                             Boolean ownerVisible) {
         boolean known = BodyRamp.known(backdrop != null, lift, bodyRamp.known());
         long now = android.os.SystemClock.uptimeMillis();
-        boolean visible = bodyDrawnAt != 0 && now - bodyDrawnAt < 100;
+        boolean visible = BodyRamp.visible(ownerVisible, bodyDrawnAt, now);
         boolean textChanged = bodyLightText != lightText || bodyCap != cap;
         float ms = bodyRamp.set(known, backdrop, lift, bright, visible, opening, now);
         if (ms < 0f && !textChanged) return -1f;

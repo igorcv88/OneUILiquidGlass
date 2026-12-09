@@ -29,6 +29,7 @@ final class ControlTitles {
             case "Brilho do vidro escuro": return R.string.control_title_bf8389203ea5;
             case "Brilho especular": return R.string.control_title_f40464148fea;
             case "Brilho no topo": return R.string.control_title_6953361f458b;
+            case "Cadência de detecção": return R.string.control_title_0fd6485cb487;
             case "Clareamento": return R.string.control_title_2e1203abba9d;
             case "Compressão de realces": return R.string.control_title_d4ce8bbac89b;
             case "Contenção de brilho": return R.string.control_title_9c77baea15a5;

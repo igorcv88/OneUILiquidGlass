@@ -66,7 +66,7 @@ public final class ShadePerceptualPolicy {
         }
     }
 
-    private final Timing timing;
+    private Timing timing;
     /**
      * Calibration round (stage 1): whether an accepted revision re-weighs Body brightness from its own
      * sample (debug.oulg.shadelightadapt, default on). Off, the weight stays the opening's, the #233
@@ -83,6 +83,77 @@ public final class ShadePerceptualPolicy {
     /** See {@link #reweigh}. */
     public void reweighOnRevision(boolean on) { reweigh = on; }
     public Timing timing() { return timing; }
+    /**
+     * Round R2: replaces the clock (the shade's detection cadence is a property, see
+     * HeadsUpHooks.shadeTiming). A change waiting for confirmation keeps its start: confirmations
+     * are measured on the captures' timestamps, never on how many samples arrived.
+     */
+    public void retime(Timing next) { if (next != null) timing = next; }
+
+    /**
+     * Round R2 (stage 1, physically rejected round): Body brightness follows the backdrop
+     * independently of the text polarity. The PR 235 round re-weighed it only when a revision was
+     * accepted, so a hold kept the weight of the last accept: gen 92 held weight 1 over a 0.49/0.53
+     * backdrop (target 0.553) and weight 0.035 over the same backdrop after a light accept, two
+     * optical histories for one sample. With tracking on (shadelightadapt), a fresh valid sample
+     * whose weight or basis differs past OPTICAL_WEIGHT_BAND / OPTICAL_LUMA_BAND for
+     * OPTICAL_CONFIRM_MS (on the captures' timestamps, one consistent candidate) becomes the
+     * optical state, whatever the polarity decides; a contrary sample (a flash) drops the
+     * candidate. Off, the weight changes only with an accepted revision (reweigh) or never (#233).
+     */
+    private boolean trackOptics;
+    public void trackOptics(boolean on) { trackOptics = on; if (!on) opticalSince = -1; }
+    static final float OPTICAL_WEIGHT_BAND = .05f, OPTICAL_ENDPOINT_BAND = .005f, OPTICAL_LUMA_BAND = .03f;
+    static final long OPTICAL_CONFIRM_MS = 300;
+    private Sample opticalBasis, opticalCandidate;
+    private long opticalSince = -1;
+    private int opticalRevision;
+    private String opticsNote = "none";
+    /** Incremented whenever the optical state (weight and basis) changes outside an accept. */
+    public int opticalRevision() { return opticalRevision; }
+    /** The sample the current Body brightness was taken from (an accept's, the opening's or a tracked one). */
+    public Sample opticalBasis() { return opticalBasis; }
+    /** One-word account of the last sample's optical step (trace). */
+    public String opticsNote() { return opticsNote; }
+    public boolean opticsPending() { return opticalSince >= 0; }
+
+    static boolean weightDiffers(float ideal, float weight) {
+        float band = ideal <= 0f || ideal >= 1f ? OPTICAL_ENDPOINT_BAND : OPTICAL_WEIGHT_BAND;
+        return Math.abs(ideal - weight) > band;
+    }
+    private static boolean basisDiffers(Sample a, Sample b) {
+        return a == null || Math.abs(a.mean - b.mean) > OPTICAL_LUMA_BAND || Math.abs(a.bright - b.bright) > OPTICAL_LUMA_BAND;
+    }
+    /** The optical step for a fresh valid sample; returns whether the optical state changed. */
+    private boolean track(Sample next) {
+        if (!trackOptics) { opticsNote = "off"; return false; }
+        float ideal = BodyLift.adaptiveWeight(next.mean, next.bright);
+        if (!weightDiffers(ideal, bodyWeight) && !basisDiffers(opticalBasis, next)) {
+            opticsNote = opticalSince >= 0 ? "suppressed:returned" : "steady";
+            opticalSince = -1; opticalCandidate = null;
+            return false;
+        }
+        if (opticalSince < 0 || opticalCandidate == null
+                || weightDiffers(ideal, BodyLift.adaptiveWeight(opticalCandidate.mean, opticalCandidate.bright))
+                || basisDiffers(opticalCandidate, next)) {
+            opticsNote = opticalSince < 0 ? "candidate" : "candidate:restart";
+            opticalCandidate = next; opticalSince = next.captured;
+            return false;
+        }
+        if (next.captured - opticalSince < OPTICAL_CONFIRM_MS) { opticsNote = "candidate:waiting"; return false; }
+        opticsNote = String.format(java.util.Locale.ROOT, "applied:%.3f>%.3f", bodyWeight, ideal);
+        bodyWeight = ideal; opticalBasis = next;
+        opticalSince = -1; opticalCandidate = null;
+        opticalRevision++;
+        return true;
+    }
+    /**
+     * The weight a material is judged with on {@code sample}: with tracking, the weight the optics
+     * converge to on it whatever the polarity (the look that persists); otherwise the weight drawn.
+     */
+    private float judgeWeight(Sample sample) {
+        return trackOptics ? BodyLift.adaptiveWeight(sample.mean, sample.bright) : bodyWeight;
+    }
 
     private Sample reference;
     private Material current;
@@ -105,6 +176,7 @@ public final class ShadePerceptualPolicy {
         pendingSeverity = 0f;
         last = null;
         bodyWeight = BodyLift.adaptiveWeight(sample.mean, sample.bright);
+        opticalBasis = sample; opticalCandidate = null; opticalSince = -1; opticsNote = "start";
         baseline = model == null || sample == null || !sample.valid() ? 0f : Math.max(0f, deficit(sample, material, model, bodyWeight));
     }
 
@@ -171,8 +243,10 @@ public final class ShadePerceptualPolicy {
      * confirmation (at least MIN_SAMPLE_MS) while a change waits for it.
      */
     public long nextSampleMs() {
-        if (pendingSince < 0) return timing.idleSampleMs();
-        return Math.max(timing.minSampleMs(), Math.min(timing.idleSampleMs(), pendingConfirm() / 3));
+        long next = timing.idleSampleMs();
+        if (pendingSince >= 0) next = Math.min(next, pendingConfirm() / 3);
+        if (opticalSince >= 0) next = Math.min(next, OPTICAL_CONFIRM_MS / 3);
+        return next == timing.idleSampleMs() ? next : Math.max(timing.minSampleMs(), next);
     }
 
     private long pendingConfirm() {
@@ -218,15 +292,17 @@ public final class ShadePerceptualPolicy {
             return null;
         }
         seen = next.captured;
+        track(next);
+        float judged = judgeWeight(next);
         boolean lightInk = model.nativeLightInk != current.swap;
-        float usage = predictedLuma(next, current, model, bodyWeight);
+        float usage = predictedLuma(next, current, model, judged);
         float target = lightInk ? model.cap : model.lift;
         float deficit = lightInk ? usage - target : target - usage;
         String reason = null;
         if (next.near(reference)) reason = "nearReference";
         else if (deficit <= DEAD_BAND) reason = "deadBand";
         else if (deficit - baseline <= RELEVANT) reason = "belowBaseline";
-        if (reason != null) return relaxOrHold(next, alternative, model, deficit, reason);
+        if (reason != null) return relaxOrHold(next, alternative, model, deficit, reason, judged);
         float severity = deficit - baseline;
         int direction = lightInk ? WORSE_LIGHT : WORSE_DARK;
         if (pendingSince < 0 || direction != pendingDirection) {
@@ -240,18 +316,18 @@ public final class ShadePerceptualPolicy {
         long confirm = timing.confirm(pendingSeverity);
         if (next.captured - pendingSince < confirm)
             return trace(next, deficit, "pending", "worse", "waiting", alternative, null);
-        Material repair = repair(next, model, lightInk, target);
+        Material repair = repair(next, model, lightInk, target, judged);
         int step = Math.abs((repair.veil >>> 24) - (current.veil >>> 24));
         Material other = alternative.swap != current.swap ? alternative : opposite;
         boolean switchesInk = other.swap != current.swap;
         boolean otherLightInk = model.nativeLightInk != other.swap;
-        float otherLuma = predictedLuma(next, other, model, bodyWeight);
+        float otherLuma = predictedLuma(next, other, model, judged);
         boolean otherLegible = otherLightInk ? otherLuma <= model.cap : otherLuma >= model.lift;
-        float repairedLuma = predictedLuma(next, repair, model, bodyWeight);
+        float repairedLuma = predictedLuma(next, repair, model, judged);
         boolean needsMore = lightInk ? repairedLuma > target + DEAD_BAND : repairedLuma < target - DEAD_BAND;
         Material accepted = (step > SMALL_VEIL_STEP || needsMore) && switchesInk && otherLegible
                 ? other : repair;
-        float result = predictedLuma(next, accepted, model, bodyWeight);
+        float result = predictedLuma(next, accepted, model, judged);
         boolean acceptedLightInk = model.nativeLightInk != accepted.swap;
         float remaining = acceptedLightInk ? result - model.cap : model.lift - result;
         if (deficit - remaining <= DEAD_BAND) {
@@ -262,7 +338,7 @@ public final class ShadePerceptualPolicy {
     }
 
     /** No worsening: remove a correction the sample no longer needs, after RELAX_CONFIRM_MS. */
-    private Material relaxOrHold(Sample next, Material alternative, Model model, float deficit, String reason) {
+    private Material relaxOrHold(Sample next, Material alternative, Model model, float deficit, String reason, float judged) {
         boolean sameInk = alternative.swap == current.swap;
         int have = current.veil >>> 24, want = alternative.veil >>> 24;
         boolean sameColour = have == 0 || want == 0 || (current.veil & 0x00ffffff) == (alternative.veil & 0x00ffffff);
@@ -270,7 +346,7 @@ public final class ShadePerceptualPolicy {
         float altDeficit = Float.NaN;
         if (lighter) {
             boolean altLightInk = model.nativeLightInk != alternative.swap;
-            float luma = predictedLuma(next, alternative, model, bodyWeight);
+            float luma = predictedLuma(next, alternative, model, judged);
             altDeficit = altLightInk ? luma - model.cap : model.lift - luma;
             lighter = altDeficit <= 0f;
         }
@@ -304,7 +380,9 @@ public final class ShadePerceptualPolicy {
             // and its accepted deficit is measured with that weight (as start() does).
             bodyWeight = BodyLift.adaptiveWeight(next.mean, next.bright);
             baseline = Math.max(0f, deficit(next, accepted, model, bodyWeight));
+            opticalBasis = next;
         }
+        opticalSince = -1; opticalCandidate = null;
         last = new Trace(next.captured, next.mean, next.bright, next.mean, deficit, baseline, "accept", reason,
                 "confirmed", pendingMs, confirm, from, accepted.style() + "/" + Integer.toHexString(accepted.veil));
         return accepted;
@@ -320,7 +398,7 @@ public final class ShadePerceptualPolicy {
         return accepted;
     }
 
-    private Material repair(Sample sample, Model model, boolean lightInk, float target) {
+    private Material repair(Sample sample, Model model, boolean lightInk, float target, float weight) {
         // Existing source-over tint semantics. Keep hue where possible and add only enough
         // neutral attenuation to enter the configured legibility envelope.
         float max = Math.max(0f, Math.min(.75f, model.maxVeil));
@@ -330,7 +408,7 @@ public final class ShadePerceptualPolicy {
         while (low < high) {
             int mid = (low + high) >>> 1;
             Material test = neutral(mid, lightInk);
-            float luma = predictedLuma(sample, test, model, bodyWeight);
+            float luma = predictedLuma(sample, test, model, weight);
             if (lightInk ? luma <= target : luma >= target) high = mid;
             else low = mid + 1;
         }

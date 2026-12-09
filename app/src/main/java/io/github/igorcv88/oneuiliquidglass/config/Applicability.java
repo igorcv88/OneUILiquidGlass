@@ -253,6 +253,7 @@ public final class Applicability {
             case "lockedshadetone":
             case "shadebodylift":
             case "shadelightadapt":
+            case "shadesample":
             case "shadelocal":
             case "paneldim":
                 return adaptiveShade() ? ACTIVE : inactive("Use a proteção Adaptativa");

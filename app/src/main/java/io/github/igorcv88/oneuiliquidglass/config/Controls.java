@@ -611,6 +611,11 @@ public final class Controls {
                 .help("Quando a central aberta muda de material, o brilho do corpo segue o novo"
                         + " fundo em vez do fundo da abertura. Desligado, mantém o peso da abertura.")
                 .show(BEHAV, Channel.NONE));
+        put(c("shadesample", "Cadência de detecção").fmt(Format.MS)
+                .in(BEHAVIOR, ADV).on(SH)
+                .help("Intervalo entre leituras do fundo com a central aberta. Menor detecta"
+                        + " mudanças antes; as confirmações continuam iguais.")
+                .show(BEHAV, Channel.NONE));
         put(c("orphandraw", "Tom certo desde o primeiro quadro").fmt(Format.TOGGLE)
                 .in(BEHAVIOR, ADV).on(SH)
                 .help("Linhas de grupos minimizados recebem o tom da central já no primeiro"

@@ -13,7 +13,7 @@ for line in text.splitlines():
  if key=='sf.clear': default=''; domain='readonly'; desc='Último programa compilado: modos Clear Glass e clareamentos efetivos (hu:<modo>,kg:<modo>,hl:<lift>,kl:<lift>,o:<optics>,t:<trace>; só hu/kg = biblioteca anterior à rodada 8); ausente = desconhecido, não confirma ativação.'
  rows[key]=(default,domain,desc or domain)
 READONLY=('sf.optics','sf.clear','sf.qslight')
-assert len(rows)==243,len(rows)
+assert len(rows)==244,len(rows)
 # Literal bounds follow Tuning; native limits are deliberately conservative UI limits, not C clamps.
 bools=set('lockedshadetone livelens shadeblur sfrefract liveblur kgwinblur kgsharedoptics pillglass textswap headertone icontone popuptone popuplock hupolicy shadelightadapt orphandraw shadelocal panelnativegray perf trace sf.norewrite sf.kgfixedrim qs.tilelight qs.tiledark qs.hideoffdiscs'.split())
 ints=set('qs.edgeblur rimhz hz hzkg tint lensmaxage lenssettle lenstransition liveradius liveshaderadius semradius semradiuslens semalpha kgblurpath shadeblurpath hublurpath kgblurradius pillblur kgoptics huoptics livedarkalpha livedarkfill kgdarkalpha kgdarkfill shadescaleveil panelblurcap sf.taps sf.kgtaps edgepremul'.split())
@@ -40,7 +40,8 @@ titles.update({'sf.huclear':'Clear Glass no pop-up','sf.kgclear':'Clear Glass no
                'sf.kcsat':'Saturação do Clear Glass','sf.kccool':'Matiz fria do Clear Glass'})
 # Unlocked-shade refraction (optics 26): oulg_fix_clear's sr* domains; the module's own switch and radius.
 bools.update(('shaderefract','shaderefractdiag','shadelightadapt','hupolicy'))
-titles.update({'shadelightadapt':'Brilho do corpo nas revisões','hupolicy':'Política perceptual do pop-up'})
+titles.update({'shadesample':'Cadência de detecção da central','shadelightadapt':'Brilho do corpo nas revisões','hupolicy':'Política perceptual do pop-up'})
+ints.update(('shadesample',));
 ints.update(('shaderefractradius','sf.shaderefract','sf.srfilter','sf.srdiag'))
 native.update({'shaderefract':(0,1),'shaderefractdiag':(0,1),'srband':(.42,1),'sramp':(0,.5),'srbody':(0,.15),'sredge':(0,64),'srcore':(0,64),'srdim':(0,.3),'srlight':(0,2),'srfilter':(0,1),'srlong':(1,2.5),'srrim':(0,1.5),'srdiag':(0,1)})
 titles.update({'shaderefract':'Refração na central desbloqueada','shaderefractdiag':'Diagnóstico da refração','shaderefractradius':'Blur da região refrativa',
@@ -106,7 +107,7 @@ for key,(default,domain,desc) in rows.items():
   if key=='liveradius': default='80'
   if key=='liveshaderadius': default='60'
  scope='shade' if key.startswith('qs.') else 'headsup' if key in ('popuplock','hupolicy','popuplinegain','popuplinebase') else 'shade' if key in ('orphandraw','lockedshadetone') else 'keyguard' if key.startswith(('kg','pill','sf.kg')) or key=='hzkg' else 'shade' if key.startswith(('shade','sf.shade','sf.qs')) or key in ('headertone','paneldim','panelblurcap','panelnativegray','panelcolor') else 'headsup' if key.startswith(('hu','sf.hu')) or key in ('liveglint','liverim','livedarkalpha','livedarkfill','sf.core','sf.taps','sf.ramp','sf.edgeblur') else 'all'
- group='Central de controle' if key.startswith('qs.') else 'Compositor' if sf else 'Diagnóstico' if key in ('sf.optics','sf.clear','trace','perf','edgepremul') else 'Captura' if key in 'backdrop profile lens refract rimhz rimblur ior blur sat disp hz hzkg tint livelens lensmaxage lenssettle lenstransition lensgate lensregiondiff'.split() else 'Cor e contraste' if key in 'shadetone shadecap shadelift veilmax stylelo stylehi lightglass lighttone shadelightglass livedarkalpha livedarkfill kgdarkalpha kgdarkfill textswap headertone icontone popuptone popuplock hupolicy shadelightadapt orphandraw lockedshadetone shadescaleveil shadelocal paneldim panelnativegray panelcolor semcurve semalpha'.split() else 'Bordas e luz' if key in 'liveoptics livesheen liveglint shadeglint liverim kgrim kgglint lightedge lightoutline sflens kglens kgoptics huoptics kgsharedoptics popuplinegain kglinegain shadelinegain popuplinebase kglinebase shadelinebase shadediffuse shadediffreach'.split() else 'Blur e material'
+ group='Central de controle' if key.startswith('qs.') else 'Compositor' if sf else 'Diagnóstico' if key in ('sf.optics','sf.clear','trace','perf','edgepremul') else 'Captura' if key in 'backdrop profile lens refract rimhz rimblur ior blur sat disp hz hzkg tint livelens lensmaxage lenssettle lenstransition lensgate lensregiondiff'.split() else 'Cor e contraste' if key in 'shadetone shadecap shadelift veilmax stylelo stylehi lightglass lighttone shadelightglass livedarkalpha livedarkfill kgdarkalpha kgdarkfill textswap headertone icontone popuptone popuplock hupolicy shadelightadapt shadesample orphandraw lockedshadetone shadescaleveil shadelocal paneldim panelnativegray panelcolor semcurve semalpha'.split() else 'Bordas e luz' if key in 'liveoptics livesheen liveglint shadeglint liverim kgrim kgglint lightedge lightoutline sflens kglens kgoptics huoptics kgsharedoptics popuplinegain kglinegain shadelinegain popuplinebase kglinebase shadelinebase shadediffuse shadediffreach'.split() else 'Blur e material'
  if key=='shadedarkglass': group='Cor e contraste'
  if key=='sf.qslight': group='Compositor'
  if key=='iconmode' or key.startswith(('icon','statusicon','statusmax','statusfixed','statuslight','statusdark')): group='Ícones'

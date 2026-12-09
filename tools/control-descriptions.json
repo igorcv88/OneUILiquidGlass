@@ -250,6 +250,10 @@
     "When the open unlocked shade revises its material (the backdrop changed and the text swapped or the veil changed), Body brightness takes the weight a shade opened over the new backdrop would take: full over dark backgrounds, progressively less over bright ones. Off, the weight decided at the opening is kept, so a shade opened over a dark app kept its whole lift on the light glass it switched to. Live.",
     "Quando a central desbloqueada aberta revisa o material (o fundo mudou e o texto ou o véu mudou), o brilho do corpo assume o peso que uma central aberta sobre o novo fundo teria: total sobre fundos escuros, progressivamente menor sobre fundos claros. Desligado, mantém o peso decidido na abertura, e uma central aberta sobre um app escuro mantinha todo o clareamento no vidro claro para o qual mudou. Ao vivo."
   ],
+  "shadesample": [
+    "How often the open unlocked shade reads its backdrop while no change is pending (detection cadence), in ms. Confirmation times are separate and unchanged (300 ms for a severe loss, 900 ms for a moderate one, 1800 ms to remove a correction); a faster cadence only notices a change sooner. 900 is the PR 233 cadence. Experiment of round R2. Live.",
+    "Com que frequência a central desbloqueada aberta lê o fundo enquanto nenhuma mudança está pendente (cadência de detecção), em ms. As confirmações são separadas e não mudam (300 ms para perda grave, 900 ms para moderada, 1800 ms para remover uma correção); uma cadência menor só percebe a mudança antes. 900 é a cadência do PR 233. Experimento da rodada R2. Ao vivo."
+  ],
   "orphandraw": [
     "Applies the shade tone to collapsed group rows on their first draw.",
     "Aplica o tom da central às linhas de grupos minimizados desde o primeiro desenho."

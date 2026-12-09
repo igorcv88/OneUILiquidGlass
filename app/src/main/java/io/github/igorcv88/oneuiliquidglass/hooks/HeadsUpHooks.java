@@ -92,6 +92,38 @@ public final class HeadsUpHooks {
                 t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift);
     }
 
+    /** The shade's clock with the detection cadence of debug.oulg.shadesample (round R2); confirmations unchanged. */
+    static ShadePerceptualPolicy.Timing shadeTiming(long idleMs) {
+        ShadePerceptualPolicy.Timing s = ShadePerceptualPolicy.SHADE;
+        return new ShadePerceptualPolicy.Timing(s.persistentMs(), s.extremeMs(), s.relaxMs(), s.minSampleMs(), idleMs);
+    }
+    /** Round R2: the policy's rules for this sample (clock, optics tracking, re-weighing), from the tuning. */
+    private void configureShadePolicy() {
+        Tuning t = Tuning.get();
+        shadePolicy.retime(shadeTiming(t.shadeSampleMs));
+        shadePolicy.reweighOnRevision(t.shadeLightAdapt);
+        shadePolicy.trackOptics(t.shadeLightAdapt);
+    }
+    /**
+     * Round R2: the capture whose whole-viewport basis the cards' Body brightness was last taken
+     * from outside an accepted revision (SHADE_OPTICS), and the policy's optical revision applied.
+     */
+    private ToneGrid shadeOpticsGrid;
+    private int appliedOpticalRevision;
+    /** Uptime of the last keyguard to unlocked-shade transition (the secure capture backoff window). */
+    private long unlockedAt;
+    /** A held palette may cover the opening only within this time of an unlock, or while capture is unavailable. */
+    static final long UNLOCK_HOLD_MS = 2500;
+    /**
+     * Round R2: when the previous opening's palette may stand in for the first frames. The device
+     * held it over a different backdrop of the same app (gen 95: held native/light at 89-92 ms,
+     * then the opening's own dark capture at 231 ms), so it is kept for the cases it was made for:
+     * capture unavailable, or the secure lockscreen's capture gap right after an unlock.
+     */
+    static boolean paletteHoldAllowed(boolean captureAvailable, long sinceUnlockMs) {
+        return !captureAvailable || (sinceUnlockMs >= 0 && sinceUnlockMs <= UNLOCK_HOLD_MS);
+    }
+
     private static final class ShadeDecision {
         final ToneGrid grid;
         final int first, last, config;
@@ -1182,6 +1214,11 @@ public final class HeadsUpHooks {
         // A newer gesture's capture replaces an older one that was never adopted.
         preGrid = null;
         ShadeTone.prefetch(anchor, -1, grid -> {
+            if (grid != null) Probe.log("SHADE_PRECAPTURE", "up=" + android.os.SystemClock.uptimeMillis()
+                    + " requestMs=" + (android.os.SystemClock.uptimeMillis() - requested)
+                    + " captured=" + grid.takenAt + " current=" + (gesture == preGesture)
+                    + " opened=" + Boolean.TRUE.equals(shadeExpanded)
+                    + " tFromOpen=" + (Boolean.TRUE.equals(shadeExpanded) && shadeOpenAt != 0 ? android.os.SystemClock.uptimeMillis() - shadeOpenAt : -1));
             if (grid == null || gesture != preGesture) return;
             // Opened by this gesture while the capture was in flight: adopted if the opening has none yet.
             if (Boolean.TRUE.equals(shadeExpanded)) {
@@ -1225,11 +1262,14 @@ public final class HeadsUpHooks {
         boolean lockedOpening = lockedOpenings == shadeOpens;
         if (!lockedOpening) {
             ShadeDecision previous = acceptedShadeDecision;
+            shadeOpticsGrid = null;
             if (accepted == null) {
+                configureShadePolicy();
                 ShadePerceptualPolicy.Sample sample = shadeSample(grid);
                 accepted = ShadePerceptualPolicy.initial(sample, ShadeTone.materialFor(whole, null, true), shadeModel());
                 shadePolicy.start(sample, accepted, shadeModel());
             }
+            appliedOpticalRevision = shadePolicy.opticalRevision();
             scene = accepted.light;
             acceptedShadeDecision = new ShadeDecision(grid, 0, 0, Collections.emptySet(), whole, accepted);
             if (Probe.trace) Probe.log("SHADE_OPTICAL_REVISION", "generation=" + shadeOpens
@@ -1572,8 +1612,16 @@ public final class HeadsUpHooks {
     private void updateShadeGrid(ToneGrid grid, String source, boolean light) {
         if (lockedOpenings != shadeOpens) {
             ShadePalette current = shadePalette;
+            // Round R2: no capture of this opening adopted yet (a held palette, or nothing): this sample is
+            // the opening's acquisition, never a confirmation against the previous opening's policy state.
+            boolean acquired = shadeGrid != null && shadeGrid.generation == shadeOpens;
             if (current == null || current.generation != shadeOpens || current.tuningGeneration != Tuning.generation
-                    || current.nativeLightText != ShadeTone.lightText()) {
+                    || current.nativeLightText != ShadeTone.lightText() || !acquired) {
+                if (!acquired) Probe.log("SHADE_ACQUIRE", "generation=" + shadeOpens + " source=" + source
+                        + " up=" + android.os.SystemClock.uptimeMillis() + " captured=" + grid.takenAt
+                        + " ageMs=" + (android.os.SystemClock.uptimeMillis() - grid.takenAt)
+                        + " tFromOpen=" + (shadeOpenAt == 0 ? -1 : android.os.SystemClock.uptimeMillis() - shadeOpenAt)
+                        + " held=" + (current != null && current.generation == shadeOpens));
                 adoptGrid(grid, source, light);
                 return;
             }
@@ -1583,13 +1631,16 @@ public final class HeadsUpHooks {
                     ShadeTone.materialFor(grid.whole(), current.lightBackdrop, true), model);
             Material opposite = ShadePerceptualPolicy.initial(sample,
                     ShadeTone.oppositeFor(grid.whole(), current.material, true), model);
-            shadePolicy.reweighOnRevision(Tuning.get().shadeLightAdapt);
+            configureShadePolicy();
             Material accepted = shadePolicy.offer(sample, proposal, opposite, model);
             ShadePerceptualPolicy.Trace trace = shadePolicy.lastTrace();
             if (Probe.trace && trace != null) Probe.log("SHADE_POLICY_SAMPLE", "generation=" + shadeOpens
                     + " source=" + source + " age=" + (android.os.SystemClock.uptimeMillis() - grid.takenAt)
-                    + " " + trace.describe());
+                    + " up=" + android.os.SystemClock.uptimeMillis() + " " + trace.describe()
+                    + " optics=" + shadePolicy.opticsNote()
+                    + " weight=" + String.format(java.util.Locale.ROOT, "%.3f", shadePolicy.bodyWeight()));
             if (accepted != null) adoptGrid(grid, "legibility", accepted.light, accepted);
+            else if (shadePolicy.opticalRevision() != appliedOpticalRevision) applyShadeOptics(grid);
             return;
         }
         Material next = ShadeTone.materialFor(grid.whole(), light, true);
@@ -1604,6 +1655,31 @@ public final class HeadsUpHooks {
             shadeGrid = grid;
             headerTone(grid);
         }
+    }
+
+    /**
+     * Round R2: Body brightness follows a tracked optical change (ShadePerceptualPolicy.track)
+     * without a polarity decision: each shade card takes the new whole-viewport basis (the basis
+     * the material was decided on) and the policy's weight, and BodyRamp retargets from what is on
+     * screen. The palette, the rows and the foreground are not touched.
+     */
+    private void applyShadeOptics(ToneGrid grid) {
+        appliedOpticalRevision = shadePolicy.opticalRevision();
+        shadeOpticsGrid = grid;
+        int cards = 0, hidden = 0;
+        for (State st : stateSnapshot()) {
+            int r = st.applyOptics(grid);
+            if (r > 0) cards++; else if (r == 0) hidden++;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        float[] rgb = new float[3];
+        if (!grid.wholeColor(rgb)) java.util.Arrays.fill(rgb, grid.whole());
+        Probe.log("SHADE_OPTICS", "generation=" + shadeOpens + " up=" + now + " captured=" + grid.takenAt
+                + " ageMs=" + (now - grid.takenAt) + " " + shadePolicy.opticsNote()
+                + " mean=" + String.format(java.util.Locale.ROOT, "%.4f", grid.whole())
+                + " p90=" + String.format(java.util.Locale.ROOT, "%.4f", grid.wholeBright())
+                + " rgb=" + String.format(java.util.Locale.ROOT, "%.3f/%.3f/%.3f", rgb[0], rgb[1], rgb[2])
+                + " cards=" + cards + " hiddenCards=" + hidden);
     }
 
     private void restoreHeader() {
@@ -1733,8 +1809,14 @@ public final class HeadsUpHooks {
         long preAge = pre == null ? -1 : shadeOpenAt - pre.takenAt;
         boolean preOk = pre != null && preValid(preGridGesture, pre)
                 && BackdropEvents.foregroundChangedAt() <= pre.takenAt;
+        // Round R2: why no pre-open capture was ready (13/13 device openings had preValid=false
+        // preAge=-1): the gesture's capture, when one was asked for, is reported in flight with its age.
+        boolean preInFlight = pre == null && preGesture == gestureDown && preRequestAt > 0;
         Probe.log("SHADE_OPEN_BEGIN", "generation=" + generation + " adaptive=" + adaptive + " locked=" + locked
-                + " bar=" + barState + " preAge=" + preAge + " preValid=" + preOk);
+                + " bar=" + barState + " preAge=" + preAge + " preValid=" + preOk
+                + " up=" + shadeOpenAt + " preInFlightMs=" + (preInFlight ? shadeOpenAt - preRequestAt : -1)
+                + " previewAgeMs=" + ShadeTone.liveAge() + " capture=" + io.github.igorcv88.oneuiliquidglass.glass.CaptureHub.available()
+                + " sinceUnlockMs=" + (unlockedAt == 0 ? -1 : shadeOpenAt - unlockedAt));
         if (!adaptive) return;
         if (locked) {
             lockedOpenings = generation;
@@ -1761,10 +1843,15 @@ public final class HeadsUpHooks {
             return;
         }
         if (preOk) { adoptGrid(pre.forGeneration(generation), "preopen"); return; }
-        if (prior != null && paletteHoldValid(prior.sampledAt, shadeOpenAt,
+        boolean holdValid = prior != null && paletteHoldValid(prior.sampledAt, shadeOpenAt,
                 BackdropEvents.foregroundChangedAt(), prior.configRevision,
                 io.github.igorcv88.oneuiliquidglass.config.ConfigClient.revision(),
-                prior.tuningGeneration, Tuning.generation, prior.nativeLightText, ShadeTone.lightText())) {
+                prior.tuningGeneration, Tuning.generation, prior.nativeLightText, ShadeTone.lightText());
+        boolean holdAllowed = paletteHoldAllowed(io.github.igorcv88.oneuiliquidglass.glass.CaptureHub.available(),
+                unlockedAt == 0 ? -1 : shadeOpenAt - unlockedAt);
+        if (holdValid && !holdAllowed) Probe.log("SHADE_PALETTE_HOLD", "generation=" + generation
+                + " state=refused reason=captureAvailable ageMs=" + (shadeOpenAt - prior.sampledAt));
+        if (holdValid && holdAllowed) {
             // A secure lockscreen can interrupt capture for ~2 seconds after unlock.
             // Hold the last complete palette instead of drawing native-white first
             // and moving text/icons asynchronously. A new capture replaces it at once.
@@ -1866,7 +1953,7 @@ public final class HeadsUpHooks {
                 + " cards=" + shadeCards + " earlyDraws=" + shadeEarlyDraws + " sampled=" + (shadeGrid != null) + " source=" + shadeGridState
                 + " intercepted=" + Foreground.interceptions());
         stopResample();
-        shadeGrid = null; shadeOpenAt = 0; shadeGridState = null;
+        shadeGrid = null; shadeOpenAt = 0; shadeGridState = null; shadeOpticsGrid = null;
         main.removeCallbacks(prefetchWatch);
         prefetchAttempt++;
         if (prefetchCancel != null) { Runnable c = prefetchCancel; prefetchCancel = null; c.run(); }
@@ -1966,6 +2053,8 @@ public final class HeadsUpHooks {
                 Object state = Reflect.read(p.thisObject, "mState");
                 if (!(state instanceof Integer) || state.equals(barState)) return;
                 boolean stayedLocked = Eligibility.locked(barState) && Eligibility.locked((Integer) state);
+                if (Eligibility.locked(barState) && Integer.valueOf(Eligibility.BAR_SHADE).equals(state))
+                    unlockedAt = android.os.SystemClock.uptimeMillis();
                 int previousLockedMode = lockedP3Mode;
                 barState = (Integer) state;
                 io.github.igorcv88.oneuiliquidglass.clock.ClockHooks.onStatusBarStateChanged(barState == Eligibility.BAR_SHADE);
@@ -2626,6 +2715,10 @@ public final class HeadsUpHooks {
                     bodyMeasured = true;
                     bodyMeanLuma = luma;
                     bodyBright = decision.bright >= 0f ? decision.bright : Float.NaN;
+                    // Round R2: a tracked optical basis newer than the decision lights the card.
+                    ToneGrid optics = shadeOpticsGrid;
+                    if (optics != null && optics.generation == shadeOpens && optics.takenAt > decision.grid.takenAt)
+                        opticsBasis(optics);
                     if (bodyWeightOpen != shadeOpens || appliedShadeDecision != null
                             && (decision.config != appliedShadeDecision.config
                             || decision.material.swap != appliedShadeDecision.material.swap
@@ -3157,6 +3250,26 @@ public final class HeadsUpHooks {
             bodyBright = p90;
             bodyMeanLuma = mean;
         }
+        /** Round R2: the body's reading from {@code grid}'s whole viewport (the material's own basis). */
+        void opticsBasis(ToneGrid grid) {
+            float mean = grid.whole(), hi = grid.wholeBright();
+            if (!grid.wholeColor(bodyBackdrop)) java.util.Arrays.fill(bodyBackdrop, mean);
+            bodyMeasured = mean >= 0f;
+            bodyMeanLuma = mean;
+            bodyBright = hi >= 0f ? hi : Float.NaN;
+        }
+        /**
+         * Round R2 (applyShadeOptics): a shade card of this opening with a decided material takes
+         * the tracked basis and the policy's weight. 1: applied to a visible card, 0: applied while
+         * hidden (prepared at once), -1: not a card of the decided unlocked shade.
+         */
+        int applyOptics(ToneGrid grid) {
+            if (!SURFACE_SHADE.equals(toneSurface) || toneOpen != shadeOpens || appliedShadeDecision == null
+                    || lockedShadeOpening() || glass == null) return -1;
+            opticsBasis(grid);
+            pushBodyLift();
+            return bodyVisibleReason() == null ? 1 : 0;
+        }
         /** setTone's decision: light glass taken over a light backdrop (dark text), see BodyLift.weightFor. */
         boolean decidedLightSwap;
         /** BodyLift.weightFor on the body's basis and the decided material, held by BodyLift.hold. */
@@ -3169,6 +3282,18 @@ public final class HeadsUpHooks {
          * text tone (light text holds the body under shadecap) and the lift; 0 on every other
          * surface and on a card without a measurement.
          */
+        private final android.graphics.Rect visibleRect = new android.graphics.Rect();
+        /** Null when this card's background is really on screen (BodyRamp.hiddenReason), else why not. */
+        String bodyVisibleReason() {
+            View b = background.get();
+            if (b == null) return io.github.igorcv88.oneuiliquidglass.glass.BodyRamp.hiddenReason(false, false, false, false, 0f, false);
+            boolean attached = b.isAttachedToWindow();
+            boolean window = attached && b.getWindowVisibility() == View.VISIBLE;
+            boolean shown = attached && b.isShown();
+            float alpha = shown ? shownAlpha(b) : 0f;
+            boolean onScreen = shown && b.getGlobalVisibleRect(visibleRect);
+            return io.github.igorcv88.oneuiliquidglass.glass.BodyRamp.hiddenReason(true, attached, window, shown, alpha, onScreen);
+        }
         String fmt3(float v) { return Float.isFinite(v) ? String.format(java.util.Locale.ROOT, "%.3f", v) : "nan"; }
         void pushBodyLift() {
             if (glass == null) return;
@@ -3190,7 +3315,10 @@ public final class HeadsUpHooks {
             long now = android.os.SystemClock.uptimeMillis();
             boolean opening = shade && shadeOpenAt != 0 && now - shadeOpenAt < BODY_OPENING_MS;
             // A measured shade card passes its backdrop even at lift 0, so a lift that falls to 0 eases.
-            float ramp = glass.setBodyLift(lift, lift > 0f || (shade && bodyMeasured) ? bodyBackdrop : null, bodyBright, !lightGlass, tn.shadeCap, opening);
+            // Round R2: the ramp's visibility is this card's real state, not the drawable's last draw.
+            String hidden = bodyVisibleReason();
+            float ramp = glass.setBodyLift(lift, lift > 0f || (shade && bodyMeasured) ? bodyBackdrop : null, bodyBright,
+                    !lightGlass, tn.shadeCap, opening, hidden == null);
             // The premultiplied routes compensate the light against this card's measured backdrop
             // (MaterialResolver.exactLight); unmeasured, they assume DEFAULT_UNDER.
             glass.setMeasuredUnder(shade && bodyMeasured ? bodyBackdrop : null);
@@ -3207,7 +3335,8 @@ public final class HeadsUpHooks {
                         + " mean=" + fmt3(bodyMeanLuma) + " p90=" + fmt3(bodyBright) + " y=" + toneXy[1]
                         + " lightText=" + !lightGlass + " cap=" + fmt3(tn.shadeCap)
                         + " phase=" + (ramp == 0f ? (opening ? "opening-now" : "prepare") : opening ? "opening-ease" : "later-ease")
-                        + " rampMs=" + Math.round(ramp) + " shownLight=" + String.format(java.util.Locale.ROOT, "%.4f", glass.bodyLightLuma()));
+                        + " rampMs=" + Math.round(ramp) + " shownLight=" + String.format(java.util.Locale.ROOT, "%.4f", glass.bodyLightLuma())
+                        + " visible=" + (hidden == null ? "yes" : hidden) + " up=" + now);
             }
         }
         /**

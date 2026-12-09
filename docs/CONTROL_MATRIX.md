@@ -211,6 +211,7 @@ Gerada por `ControlMatrixTest` a partir de `SettingsRegistry`, `Controls`, `Appl
 | `sf.srlong` | Bordas longas | Central | Técnico · technical | float · 1–2.5 · 2.0 | sfhook/oulg_sf.c | reinício | inativo: Usado com a lente dinâmica | ao reiniciar | inativo: Usado com a lente dinâmica |  | none | CM, CV, LH, SC |
 | `sf.srrim` | Luz da cor amostrada | Central | Técnico · technical | float · 0–1.5 · 0.5 | sfhook/oulg_sf.c | reinício | inativo: Usado com a lente dinâmica | ao reiniciar | inativo: Usado com a lente dinâmica |  | none | CM, CV, LH, SC |
 | `sf.srdiag` | Diagnóstico compilado | Central | Técnico · technical | int · 0–1 · 0 | sfhook/oulg_sf.c | reinício | inativo: Usado com a lente dinâmica | ao reiniciar | inativo: Usado com a lente dinâmica |  | none | CM, CV, LH, SC |
+| `shadesample` | Cadência de detecção | Central | Comportamento · advanced | int · 100–900 · 250 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM, SC |
 | `shadelightadapt` | Brilho do corpo nas revisões | Central | Comportamento · advanced | boolean · 1 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `hupolicy` | Política perceptual | Pop-up | Comportamento · advanced | boolean · 0 | hooks/HeadsUpHooks | ao vivo | ativo | ativo | ativo |  | behavior | CM |
 | `sf.clear` | Modos Clear Glass compilados | Pop-up, Bloqueio, Central | Técnico · internal | readonly ·  | sfhook/oulg_sf.c, glass/BackgroundBlurBridge, glass/SemBlurBridge, hooks/HeadsUpHooks | leitura | leitura | leitura | leitura |  | none | CM, CV |
