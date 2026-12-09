@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""PR 235 R5c: host simulation of a refracting shade card crossing a large clock (numpy only).
+
+The R5b device frames showed a card over an app's 15:46 clock drawing "stretched" bright copies of the
+digits, while the panel around it hid the clock. This model reproduces that path off the device and
+compares operator designs before any of them is compiled:
+
+  panel(x) = OP(T_panel)(x)                       panel texture: the backdrop blurred at the panel radius
+  card(x)  = OP(T_card)(x + F(x - card centre))   card texture: blurred at the card region's radius;
+                                                  F = the approved profile-2 field (optics 29, CPU twin of
+                                                  OULG_FS_SHADE_FIELD_FMT, the device's sf.clear defaults)
+
+OP reads only the blurred texture, at the refracted coordinate, with taps at screen-pixel offsets (the
+texture Jacobian oulg_jx / oulg_jy maps one screen pixel to one texel here): exactly what the generated
+GLSL does (struct_render_check.py proves the GLSL equals the numpy operator within 2/255).
+
+Stand-ins, not device data: RenderEngine's Kawase blur is a Gaussian of AOSP's sigma (0.57735 r + 0.5);
+the texture is not downsampled; no dim gain, no rim. The numbers are proxies on a synthetic scene: they
+rank designs, they do not measure legibility on the phone.
+
+Metrics, over the card's interior (depth > 3 px) or the panel around it:
+  digit   correlation of the output luma with the clock's own shape, seen through the same field
+          (1 = the digits are drawn as they are; what makes them readable);
+  ghost   RMS of the output's structure (luma minus a 24 px Gaussian of it) that is NOT explained by
+          that shape (regression residual): stretched duplicate contours the operator adds;
+  edge    max |card - panel| just inside the outline where the field is ~0 (the card does not continue
+          the panel when the two textures differ);
+  chroma  RMS change of the chroma (rgb - luma) against the same path without the operator;
+  flicker mean |frame-to-frame change| inside the card while it scrolls 4 px per frame over the clock,
+          against the operator-off path (1 = no added temporal change).
+Usage: python3 tools/shade_card_struct_sim.py [--png DIR] [--more]   (table)
+       python3 tools/shade_card_struct_sim.py --check                    (CI assertions, a 1440 x 480 crop)
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+H, W = 1000, 1440
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+
+def sigma(radius):
+    return 0.57735 * radius + 0.5 if radius > 0 else 0.0
+
+
+def gauss(img, s):
+    if s <= 0:
+        return img.copy()
+    fy = np.fft.fftfreq(img.shape[0])[:, None]
+    fx = np.fft.fftfreq(img.shape[1])[None, :]
+    g = np.exp(-2.0 * np.pi ** 2 * s ** 2 * (fx ** 2 + fy ** 2))
+    if img.ndim == 2:
+        return np.real(np.fft.ifft2(np.fft.fft2(img) * g))
+    return np.real(np.fft.ifft2(np.fft.fft2(img, axes=(0, 1)) * g[..., None], axes=(0, 1)))
+
+
+def blurred(img, radius):
+    """Edge-padded Gaussian (the FFT is circular): the frame's own edge colour continues outside."""
+    pad = int(4 * sigma(radius)) + 2
+    p = np.pad(img, ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    return gauss(p, sigma(radius))[pad:-pad, pad:-pad]
+
+
+SEG = {'1': 'bc', '4': 'bcfg', '5': 'acdfg', '6': 'acdefg'}
+
+
+def digit(mask, ch, x0, y0, h=290, w=160, t=44):
+    m = h // 2
+    r = {'a': (x0, y0, x0 + w, y0 + t), 'g': (x0, y0 + m - t // 2, x0 + w, y0 + m + t // 2),
+         'd': (x0, y0 + h - t, x0 + w, y0 + h), 'f': (x0, y0, x0 + t, y0 + m), 'b': (x0 + w - t, y0, x0 + w, y0 + m),
+         'e': (x0, y0 + m, x0 + t, y0 + h), 'c': (x0 + w - t, y0 + m, x0 + w, y0 + h)}
+    for s in SEG[ch]:
+        a, b, c, d = r[s]
+        mask[b:d, a:c] = 1.0
+
+
+def scene():
+    """A dark app (the collector's clock pattern): white 15:46 at about the device's size, coloured
+    patches, small text lines."""
+    y = np.linspace(0, 1, H)[:, None, None]
+    img = np.broadcast_to(np.array([0.09, 0.11, 0.15]) * (1 - y) + np.array([0.16, 0.19, 0.24]) * y, (H, W, 3)).copy()
+    clock = np.zeros((H, W))
+    for i, ch in enumerate('1546'):
+        digit(clock, ch, 180 + i * 230 + (70 if i > 1 else 0), 110)
+    clock[180:224, 686:730] = 1.0
+    clock[300:344, 686:730] = 1.0
+    img = img * (1 - clock[..., None]) + 0.97 * clock[..., None]
+    for (yy, xx), c in zip(((560, 90), (600, 900), (760, 480)), ((0.95, 0.60, 0.15), (0.20, 0.80, 0.70), (0.85, 0.20, 0.40))):
+        img[yy:yy + 120, xx:xx + 200] = c
+    # a saturated patch beside the clock, inside the card's band: chroma and clipping under the field
+    img[160:330, 1215:1385] = (0.98, 0.52, 0.05)
+    rng = np.random.default_rng(5)
+    text = np.zeros((H, W))
+    for row in range(450, 530, 22):
+        for col in range(60, 1380, 13):
+            if rng.random() < 0.2:
+                continue
+            x0 = col + rng.integers(0, 9)
+            text[row:row + 14, x0:x0 + 3] = 1.0
+    img = img * (1 - text[..., None]) + 0.85 * text[..., None]
+    return img, clock
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def field(qx, qy, hs, r, band_f=0.60, amp=0.30, l0=0.03, g=2.0):
+    """Vectorised twin of OULG_FS_SHADE_FIELD_FMT (sfhook/tools/shade_field_check.py `field`)."""
+    a = int(min(amp, (0.75 - l0) / 1.5) * 1e4) / 1e4
+    wx, wy = np.abs(qx) - (hs[0] - r), np.abs(qy) - (hs[1] - r)
+    vx, vy = np.maximum(wx, 0.0), np.maximum(wy, 0.0)
+    l = np.hypot(vx, vy)
+    bevel = np.clip(r * 0.42, 16, 56)
+    depth = r - l - np.minimum(np.maximum(wx, wy), 0.0)
+    band = np.clip(band_f * r, bevel, r)
+    big = min(hs)
+    sx, sy = -big * (qx / hs[0]) * l0, -big * (qy / hs[1]) * l0
+    ok = (l > 0) & (depth > 0)
+    ls = np.where(l > 0, l, 1.0)
+    nx, ny = (vx / ls) * np.sign(qx), (vy / ls) * np.sign(qy)
+    cap = int((0.75 - l0) / 1.5 * 1e4) / 1e4
+    m = (ny * ny if hs[0] >= hs[1] else nx * nx) * smoothstep(1.25, 2.0, max(hs) / max(min(hs), 1.0))
+    bl = min(band * g, r)
+    bw = band + (bl - band) * m
+    aw = a + (min(a * g * band / bl, cap) - a) * m
+    t = 1 - depth / bw
+    d = np.where(ok & (depth < bw), aw * bw * t * t * (3 - 2 * t), 0.0)
+    return sx - nx * d, sy - ny * d, depth
+
+
+def bilinear(img, x, y):
+    x = np.clip(x, 0, img.shape[1] - 1.001); y = np.clip(y, 0, img.shape[0] - 1.001)
+    x0 = np.floor(x).astype(int); y0 = np.floor(y).astype(int)
+    fx = (x - x0)[..., None]; fy = (y - y0)[..., None]
+    a, b, c, d = img[y0, x0], img[y0, x0 + 1], img[y0 + 1, x0], img[y0 + 1, x0 + 1]
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+def vogel(n, reach):
+    i = np.arange(n) + 0.5
+    rad = reach * np.sqrt(i / n)
+    ang = i * 2.399963
+    return [(float(a), float(b)) for a, b in np.stack([rad * np.cos(ang), rad * np.sin(ang)], 1)]
+
+
+# The operator family. Each design is (taps [(dx, dy, weight)], include_centre_weight) and the struct.h
+# weight w = k smoothstep(lo, lo + 0.17, d / (m + 0.06)), luma moved toward m by w, same offset on rgb.
+def design_vogel(n, reach):
+    return [(dx, dy, 1.0) for dx, dy in vogel(n, reach)], 0.0
+
+
+def design_rings(n, reach, centre=1.0):
+    """R5c: point-symmetric taps (pairs at +o and -o) on rings at reach/2 and reach, the centre
+    included, Gaussian-like weights: a zero-phase low-pass of the texture (no net shift of any
+    structure), whose sparse sampling the source blur already band-limits when the tap spacing stays
+    under ~2 sigma of it."""
+    taps = []
+    half = n // 2
+    inner = half // 2
+    for i in range(inner):
+        a = np.pi * (i + 0.25) / inner
+        o = (0.5 * reach * np.cos(a), 0.5 * reach * np.sin(a))
+        taps += [(o[0], o[1], 1.0), (-o[0], -o[1], 1.0)]
+    outer = half - inner
+    for i in range(outer):
+        a = np.pi * (i + 0.75) / outer
+        o = (reach * np.cos(a), reach * np.sin(a))
+        taps += [(o[0], o[1], 0.5), (-o[0], -o[1], 0.5)]
+    return taps, centre
+
+
+def operate(tex, xs, ys, design, k=0.85, lo=0.08):
+    taps, centre = design
+    c = bilinear(tex, xs, ys)
+    tw = sum(t[2] for t in taps) + centre
+    m = centre * (c @ LUMA)
+    m2 = centre * (c @ LUMA) ** 2
+    for dx, dy, wt in taps:
+        l = bilinear(tex, xs + dx, ys + dy) @ LUMA
+        m = m + wt * l; m2 = m2 + wt * l * l
+    m /= tw
+    d = np.sqrt(np.maximum(m2 / tw - m * m, 0))
+    w = k * smoothstep(lo, lo + 0.17, d / (m + 0.06))
+    return np.clip(c + ((m - c @ LUMA) * w)[..., None], 0, 1), w
+
+
+CARD = dict(cx=720.0, hs=(660.0, 108.0), r=100.0)
+
+
+def render(src, clock, panel_r, card_r, design, card_cy, struct=True):
+    """The panel everywhere, the card over it (pixel-exact composition at the card's interior)."""
+    tp = blurred(src, panel_r)
+    tc = tp if card_r == panel_r else blurred(src, card_r)
+    ys, xs = np.mgrid[0:H, 0:W].astype(float)
+    panel = operate(tp, xs, ys, design)[0] if struct and design else tp.copy()
+    qx, qy = xs - CARD['cx'], ys - card_cy
+    fx, fy, depth = field(qx, qy, CARD['hs'], CARD['r'])
+    inside = depth > 0
+    sx, sy = xs[inside] + fx[inside], ys[inside] + fy[inside]
+    out = panel.copy()
+    out[inside] = operate(tc, sx, sy, design)[0] if struct and design else bilinear(tc, sx, sy)
+    shape = gauss(clock, 6.0)
+    seen = np.zeros_like(clock)
+    seen[inside] = bilinear(shape[..., None], sx, sy)[..., 0]
+    seen[~inside] = shape[~inside]
+    return out, depth, seen, np.hypot(fx, fy)
+
+
+def metrics(out, ref_off, depth, seen, panel_ref, field_mag):
+    inner = depth > 3
+    yl = out @ LUMA
+    hp = yl - gauss(yl, 24.0)
+    sh = seen - gauss(seen, 24.0)
+    a, b = hp[inner], sh[inner]
+    beta = (a * b).sum() / max((b * b).sum(), 1e-9)
+    ghost = float(np.sqrt(np.mean((a - beta * b) ** 2)))
+    yi = yl[inner]; si = seen[inner]
+    corr = float(np.corrcoef(yi, si)[0, 1])
+    # where the field is about zero (the card's middle) the card should be the panel's own pixel
+    still = (depth > 40) & (np.abs(field_mag) < 0.5)
+    edge = float(np.abs(out[still] - panel_ref[still]).max())
+    ch = (out - (out @ LUMA)[..., None]) - (ref_off - (ref_off @ LUMA)[..., None])
+    chroma = float(np.sqrt(np.mean(ch[inner] ** 2)))
+    return corr, ghost, edge, chroma
+
+
+def panel_digit(out, clock):
+    """Panel only (outside the card): correlation of the luma with the clock's shape in the clock box."""
+    box = (slice(100, 420), slice(160, 1300))
+    return float(np.corrcoef((out @ LUMA)[box].ravel(), gauss(clock, 6.0)[box].ravel())[0, 1])
+
+
+def flicker(src, clock, panel_r, card_r, design, base=None):
+    frames = [render(src, clock, panel_r, card_r, design, cy)[0] for cy in (250.0, 254.0, 258.0)]
+    _, depth, _, _ = render(src, clock, panel_r, card_r, None, 254.0, struct=False)
+    inner = depth > 3
+    change = float(np.mean([np.abs(frames[i + 1] - frames[i])[inner].mean() for i in range(2)]))
+    return change
+
+
+CONFIGS = [
+    # name, panel radius, card radius, design (None: operator off)
+    ("R4 approved: 40/40, off", 40, 40, None),
+    ("R5b device: 40/20, off", 40, 20, None),
+    ("R5b device: 40/20, vogel4 r64", 40, 20, design_vogel(4, 64)),
+    ("matched 40/40, vogel4 r64", 40, 40, design_vogel(4, 64)),
+    ("matched 40/40, vogel8 r48", 40, 40, design_vogel(8, 48)),
+    ("matched 40/40, vogel8 r64", 40, 40, design_vogel(8, 64)),
+    ("matched 40/40, rings8 r48", 40, 40, design_rings(8, 48)),
+    ("matched 40/40, rings8 r64", 40, 40, design_rings(8, 64)),
+    ("matched 40/40, rings12 r64", 40, 40, design_rings(12, 64)),
+    ("40/20, rings8 r48", 40, 20, design_rings(8, 48)),
+]
+if "--more" in sys.argv:
+    CONFIGS = [CONFIGS[0], CONFIGS[2], CONFIGS[7],
+               ("matched 40/40, rings8 r56", 40, 40, design_rings(8, 56)),
+               ("matched 40/40, rings8 r64 c2", 40, 40, design_rings(8, 64, 2.0)),
+               ("matched 40/40, rings6 r64", 40, 40, design_rings(6, 64)),
+               ("matched 40/40, rings4 r48", 40, 40, design_rings(4, 48)),
+               ("40/20, rings8 r64", 40, 20, design_rings(8, 64))]
+
+
+def ring_table(path, n):
+    """OULG_STRUCT_RING<n> as struct.h compiles it."""
+    import re
+    text = Path(path).read_text()
+    body = re.search(r"OULG_STRUCT_RING%d\[%d\]\[3\] = \{(.*?)\};" % (n, n), text, re.S).group(1)
+    return [tuple(float(v) for v in row.split(",")) for row in re.findall(r"\{([^{}]+)\}", body)]
+
+
+def check():
+    """CI (sfhook/tools/check.sh): a 1440 x 480 crop (the clock, the card, a saturated patch), the
+    approved field, the device's 40 px panel. Asserts the R5c choice against R4's baseline and R5b's
+    device configuration, and that struct.h compiles the taps this model evaluates."""
+    global H
+    H = 480
+    root = Path(__file__).resolve().parents[1]
+    for n in (4, 6, 8, 12):
+        got = ring_table(root / "sfhook/struct.h", n)
+        want = [(round(x, 6), round(y, 6), w) for x, y, w in design_rings(n, 1.0)[0]]
+        assert len(got) == n and all(abs(a - c) < 2e-6 and abs(b - d) < 2e-6 and e == f
+                                     for (a, b, e), (c, d, f) in zip(got, want)), (n, got, want)
+    src, clock = scene()
+    cy = 254.0
+    res = {}
+    for key, pr, cr, design in (("r4", 40, 40, None), ("r5b", 40, 20, design_vogel(4, 64)),
+                                ("r5c", 40, 40, design_rings(8, 64)), ("r5c_mismatch", 40, 20, design_rings(8, 64))):
+        out, depth, seen, fm = render(src, clock, pr, cr, design, cy, struct=design is not None)
+        off, _, _, _ = render(src, clock, pr, cr, None, cy, struct=False)
+        tp = blurred(src, pr)
+        ys, xs = np.mgrid[0:H, 0:W].astype(float)
+        panel_ref = operate(tp, xs, ys, design)[0] if design else tp
+        corr, ghost, middle, chroma = metrics(out, off, depth, seen, panel_ref, fm)
+        res[key] = dict(digit=corr, ghost=ghost, middle=middle, chroma=chroma, flicker=flicker(src, clock, pr, cr, design))
+        print(key, " ".join(f"{k}={v:.4f}" for k, v in res[key].items()))
+    r4, r5b, r5c, mis = res["r4"], res["r5b"], res["r5c"], res["r5c_mismatch"]
+    assert r5c["ghost"] <= 0.75 * r5b["ghost"] and r5c["ghost"] <= r4["ghost"], ("duplicate contours", r5c, r5b, r4)
+    assert r5c["middle"] <= 0.01, ("card does not continue the panel", r5c)
+    assert r5c["digit"] <= r4["digit"] - 0.08, ("operator does not reduce the clock", r5c, r4)
+    assert r5c["flicker"] <= r4["flicker"], ("temporal change while scrolling", r5c, r4)
+    assert r5c["chroma"] <= 0.01, ("chroma changed", r5c)
+    assert r5b["middle"] >= 0.05 and mis["middle"] >= 0.03, ("unequal radii must show as a discontinuity", r5b, mis)
+    print("shade card struct sim: R5c rings (8 taps, 64 px, matched 40 px) vs R4 / R5b: ghost "
+          f"{r5c['ghost']:.4f} (R4 {r4['ghost']:.4f}, R5b {r5b['ghost']:.4f}), card middle = panel within {r5c['middle']:.3f}, "
+          f"clock correlation {r5c['digit']:.3f} (R4 {r4['digit']:.3f}), flicker {r5c['flicker']:.5f} (R4 {r4['flicker']:.5f}), "
+          f"chroma {r5c['chroma']:.4f}; unequal radii 40/20 break continuity ({mis['middle']:.3f}); struct.h taps = model")
+
+
+def main():
+    if "--check" in sys.argv:
+        return check()
+    png = Path(sys.argv[sys.argv.index("--png") + 1]) if "--png" in sys.argv else None
+    src, clock = scene()
+    cy = 254.0
+    rows = []
+    for name, pr, cr, design in CONFIGS:
+        out, depth, seen, fm = render(src, clock, pr, cr, design, cy, struct=design is not None)
+        off, _, _, _ = render(src, clock, pr, cr, None, cy, struct=False)
+        # the panel as drawn by the same config, without the card: the continuity metric's reference
+        tp = blurred(src, pr)
+        ys, xs = np.mgrid[0:H, 0:W].astype(float)
+        panel_ref = operate(tp, xs, ys, design)[0] if design else tp
+        corr, ghost, edge, chroma = metrics(out, off, depth, seen, panel_ref, fm)
+        fl = flicker(src, clock, pr, cr, design)
+        rows.append((name, corr, ghost, edge, chroma, fl, panel_digit(out, clock)))
+        if png is not None:
+            png.mkdir(parents=True, exist_ok=True)
+            img = (np.clip(out[60:440, 100:1400], 0, 1) * 255).astype(np.uint8)
+            write_png(png / (name.replace(':', '').replace(' ', '_').replace('/', '-').replace(',', '') + '.png'), img)
+    print(f"{'config':34s} {'digit':>6s} {'ghost':>7s} {'middle':>6s} {'chroma':>7s} {'flicker':>8s} {'panel':>6s}")
+    for name, corr, ghost, edge, chroma, fl, pd in rows:
+        print(f"{name:34s} {corr:6.3f} {ghost:7.4f} {edge:6.3f} {chroma:7.4f} {fl:8.5f} {pd:6.3f}")
+    return rows
+
+
+def write_png(path, img):
+    import struct
+    import zlib
+    h, w, _ = img.shape
+    raw = b"".join(b"\x00" + img[y].tobytes() for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+if __name__ == "__main__":
+    main()

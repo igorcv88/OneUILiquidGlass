@@ -183,10 +183,16 @@ def render(p, family, cx, cy, hw, hh, radius):
 
 
 def constants(fragment):
-    taps = [(float(a), float(b)) for a, b in re.findall(r"oulg_jx \* (-?[\d.]+) \+ oulg_jy \* (-?[\d.]+), 0\.0\)\); m \+= l", fragment)]
+    """The operator's generated constants: taps (dx, dy, weight), the centre's weight, k, lo, hi."""
+    taps = [(float(a), float(b), float(c)) for a, b, c, _ in re.findall(
+        r"oulg_jx \* (-?[\d.]+) \+ oulg_jy \* (-?[\d.]+), 0\.0\)\); m \+= ([\d.]+) \* l; m2 \+= ([\d.]+) \* l \* l;", fragment)]
+    centre = float(re.search(r"mediump float m = ([\d.]+) \* l0, m2 = ([\d.]+) \* l0 \* l0;", fragment).group(1))
     k, lo, hi = map(float, re.search(r"mediump float w = ([\d.]+) \* smoothstep\(([\d.]+), ([\d.]+), d / \(m \+ 0\.06\)\);", fragment).groups())
     assert len(taps) in (4, 6, 8, 12), taps
-    return taps, k, lo, hi
+    # R5c: point-symmetric pairs (each tap's mirror is present with the same weight).
+    for x, y, w in taps:
+        assert any(abs(x + a) < 1e-3 and abs(y + b) < 1e-3 and w == c for a, b, c in taps), (x, y, w)
+    return taps, centre, k, lo, hi
 
 
 def bilinear(img, x, y):
@@ -200,19 +206,22 @@ def bilinear(img, x, y):
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
-def model(xs, ys, taps, k, lo, hi):
-    """oulg_struct at pixel centres (xs + 0.5, ys + 0.5): taps at fractional pixel offsets."""
+def model(xs, ys, taps, centre, k, lo, hi):
+    """oulg_struct at pixel centres (xs + 0.5, ys + 0.5): the centre and weighted taps at fractional
+    pixel offsets."""
     t = TEX.astype(np.float64) / 255.0
     c = t[ys, xs]
-    m = np.zeros(len(xs)); m2 = np.zeros(len(xs))
-    for ox, oy in taps:
+    l0 = c @ LUMA
+    m = centre * l0; m2 = centre * l0 * l0
+    total = centre
+    for ox, oy, wt in taps:
         l = bilinear(t, xs + ox, ys + oy) @ LUMA
-        m += l; m2 += l * l
-    m /= len(taps)
-    d = np.sqrt(np.maximum(m2 / len(taps) - m * m, 0))
+        m += wt * l; m2 += wt * l * l; total += wt
+    m /= total
+    d = np.sqrt(np.maximum(m2 / total - m * m, 0))
     u = np.clip((d / (m + 0.06) - lo) / (hi - lo), 0, 1)
     w = k * u * u * (3 - 2 * u)
-    raw = c + ((m - c @ LUMA) * w)[:, None]
+    raw = c + ((m - l0) * w)[:, None]
     return np.clip(raw, 0, 1) * 255, raw, w
 
 
@@ -226,7 +235,7 @@ def main():
     for family in ("fill", "clip"):
         f_on = (on / frag[family]).read_text()
         assert "oulg_sp = " in f_on and "oulg_struct(s, uv, c)" in f_on, family
-        taps, k, lo, hi = constants(f_on)
+        taps, centre, k, lo, hi = constants(f_on)
         p_on = program(vertex[family], f_on)
         p_off = program(vertex[family], (off / frag[family]).read_text())
         p_orig = program((on / "orig_001.vert").read_text() if family == "fill" else CLIP_VERTEX,
@@ -234,7 +243,7 @@ def main():
         cx, cy, hw, hh = W / 2, H / 2, W / 2, H / 2
         plain = render(p_orig, family, cx, cy, hw, hh, 44.25)
         got = render(p_on, family, cx, cy, hw, hh, 44.25)
-        want, raw, w = model(xs, ys, taps, k, lo, hi)
+        want, raw, w = model(xs, ys, taps, centre, k, lo, hi)
         g = got[ys, xs, :3].astype(float); base = plain[ys, xs, :3].astype(float)
         err = np.abs(g - want).max()
         assert err <= 2, (family, "panel != model", err)

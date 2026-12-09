@@ -212,6 +212,7 @@ static void publish_health(int rewrite) {
 #endif
 #define OULG_TRACE_VERSION "3"
 #define OULG_BUILD_FILE "/data/misc/surfaceflinger/oulg_build"
+#define OULG_STRUCT_FILE "/data/misc/surfaceflinger/oulg_struct"
 static void announce_build(void) {
     char id[PROP_VALUE_MAX];
     snprintf(id, sizeof id, "%s/o%s/t%s/%s/%d", OULG_LIB_VERSION, OULG_OPTICS_VERSION, OULG_TRACE_VERSION, OULG_SRC_ID, lift_trace);
@@ -558,12 +559,25 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
             (double) c->sedge, (double) c->score, c->sfilter == 0 ? "native" : "disc", c->sfilter == 0 ? 0 : OULG_SHADE_TAPS,
             oulg_shade_reads(c), 1.0 - (double) c->sdim, (double) c->slight, (double) c->slong,
             oulg_shade_rim(c) ? (double) c->srim : 0.0, c->sdiag, rc == 0);
-    if (oulg_struct_on(c))
+    if (oulg_struct_on(c)) {
         __android_log_print(ANDROID_LOG_INFO, TAG,
-            "SHADE_STRUCT_OPTICS version=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d panelRadius=%.2f diag=%d"
+            "SHADE_STRUCT_OPTICS version=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d pattern=rings panelRadius=%.2f diag=%d"
             " scope=compiled-not-drawn",
             OULG_OPTICS_VERSION, (double) c->sstruct, (double) c->sreach, (double) c->slo,
             (double) (c->slo + OULG_STRUCT_REL_SPAN), c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
+        // R5c: the same constants in a file (pid and start time, as oulg_build): the R5b archive had no
+        // OULG_SF line left in the log buffer by the time the collector ran, so nothing recorded what
+        // was compiled. Written once per compile of the shade programs; best effort (SELinux).
+        char tmp[128]; snprintf(tmp, sizeof tmp, "%s.%d.tmp", OULG_STRUCT_FILE, getpid());
+        FILE *f = fopen(tmp, "w");
+        if (f) {
+            fprintf(f, "pid=%d start=%llu version=%s optics=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d"
+                       " pattern=rings panelRadius=%.2f diag=%d\n", getpid(), oulg_start(getpid()), OULG_LIB_VERSION,
+                    OULG_OPTICS_VERSION, (double) c->sstruct, (double) c->sreach, (double) c->slo,
+                    (double) (c->slo + OULG_STRUCT_REL_SPAN), c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
+            if (fclose(f) != 0 || rename(tmp, OULG_STRUCT_FILE) != 0) unlink(tmp);
+        }
+    }
 }
 
 // Tells the module that this library's optics are live (debug.oulg.sf.optics = OULG_OPTICS_VERSION)

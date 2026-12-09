@@ -9,8 +9,9 @@
 //
 // Operator (host model: tools/blur_feasibility_sim.py, `adaptive`), on RenderEngine's blurred texture
 // at the panel's radius, the only image a region program receives:
-//  - local luma mean m and RMS deviation d over a fixed Vogel disc of N taps and reach R px (screen px,
-//    through the texture Jacobian oulg_jx / oulg_jy), the centre excluded;
+//  - local luma mean m and RMS deviation d, weighted, over the pixel and N point-symmetric taps on two
+//    rings (reach / 2 and reach R, screen px through the texture Jacobian oulg_jx / oulg_jy; R5c, see
+//    OULG_STRUCT_RING8);
 //  - w = k smoothstep(lo, lo + 0.17, d / (m + 0.06)): high where the blur left a structure with a
 //    strong relative luma contrast, 0 over a uniform area and over a smooth gradient;
 //  - the pixel's luma moves toward m by w; the same offset is added to R, G and B, so the chroma the
@@ -53,12 +54,26 @@
 struct oulg_clear;
 static int oulg_append(char *out, size_t cap, size_t *at, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 
-// Unit Vogel disc per tap count, (i + 0.5) / N area steps at the golden angle 2.399963 rad (the
-// host model's `disc`); generated, so the library needs no libm.
-static const double OULG_STRUCT_DISC4[4][2] = {{0.128119, 0.329523}, {-0.549165, -0.270957}, {0.759061, -0.220968}, {-0.485647, 0.799467}};
-static const double OULG_STRUCT_DISC6[6][2] = {{0.104609, 0.269055}, {-0.448391, -0.221235}, {0.619771, -0.180419}, {-0.396529, 0.652762}, {-0.168436, -0.849488}, {0.771690, 0.566710}};
-static const double OULG_STRUCT_DISC8[8][2] = {{0.090594, 0.233008}, {-0.388318, -0.191595}, {0.536737, -0.156248}, {-0.343404, 0.565309}, {-0.145870, -0.735678}, {0.668304, 0.490785}, {-0.896116, 0.097343}, {0.639147, -0.727318}};
-static const double OULG_STRUCT_DISC12[12][2] = {{0.073969, 0.190250}, {-0.317061, -0.156437}, {0.438244, -0.127576}, {-0.280388, 0.461572}, {-0.119102, -0.600678}, {0.545668, 0.400725}, {-0.731676, 0.079481}, {0.521861, -0.593852}, {0.017392, 0.841446}, {-0.614452, -0.643518}, {0.933324, 0.062505}, {-0.764416, 0.611556}};
+// R5c: the taps. R5b's Vogel disc (one tap per (i + 0.5) / N area step at the golden angle, the centre
+// excluded) was a one-sided, sparse sample: with 4 taps at 64 px over RenderEngine's 40 px blur (sigma
+// ~24 px) the local mean m was the average of 4 shifted copies of the structure and the deviation d an
+// estimate from 4 values, so where a clock crossed the disc the operator pulled each pixel toward a
+// different mixture of displaced digits: dark holes, bright blotches and duplicate contours, which the
+// card's field then magnifies (tools/shade_card_struct_sim.py reproduces them; the device frames of R5b
+// show them inside the card over the 15:46 clock). Now:
+//  - point-symmetric pairs (a tap at +o has its mirror at -o): the mean is a zero-phase low-pass, it
+//    never moves a structure, it only spreads it symmetrically;
+//  - two rings, half the pairs at reach / 2 with weight 1 and half at reach with weight 1/2, a coarse
+//    Gaussian-like falloff, and the centre (the read the caller already made) in the statistics with
+//    weight 1: m and d are a weighted low-pass of the texture around the pixel, smooth in position.
+// Rows {x, y, weight} on the unit reach; generated (tools/shade_card_struct_sim.py design_rings), so the
+// library needs no libm. Reads stay 1 + N (the centre is the caller's read).
+static const double OULG_STRUCT_RING4[4][3] = {{0.353553, 0.353553, 1.0}, {-0.353553, -0.353553, 1.0}, {-0.707107, 0.707107, 0.5}, {0.707107, -0.707107, 0.5}};
+static const double OULG_STRUCT_RING6[6][3] = {{0.353553, 0.353553, 1.0}, {-0.353553, -0.353553, 1.0}, {0.382683, 0.923880, 0.5}, {-0.382683, -0.923880, 0.5}, {-0.923880, 0.382683, 0.5}, {0.923880, -0.382683, 0.5}};
+static const double OULG_STRUCT_RING8[8][3] = {{0.461940, 0.191342, 1.0}, {-0.461940, -0.191342, 1.0}, {-0.191342, 0.461940, 1.0}, {0.191342, -0.461940, 1.0}, {0.382683, 0.923880, 0.5}, {-0.382683, -0.923880, 0.5}, {-0.923880, 0.382683, 0.5}, {0.923880, -0.382683, 0.5}};
+static const double OULG_STRUCT_RING12[12][3] = {{0.482963, 0.129410, 1.0}, {-0.482963, -0.129410, 1.0}, {0.129410, 0.482963, 1.0}, {-0.129410, -0.482963, 1.0}, {-0.353553, 0.353553, 1.0}, {0.353553, -0.353553, 1.0}, {0.707107, 0.707107, 0.5}, {-0.707107, -0.707107, 0.5}, {-0.258819, 0.965926, 0.5}, {0.258819, -0.965926, 0.5}, {-0.965926, 0.258819, 0.5}, {0.965926, -0.258819, 0.5}};
+// The centre's weight in m and d.
+#define OULG_STRUCT_CENTRE_W 1.0
 static int oulg_struct_taps_ok(int n) { return n == 4 || n == 6 || n == 8 || n == 12; }
 
 // Out of range: the defaults (off, 48 px, 0.08, 8 taps). The operator needs the refracting native
@@ -78,23 +93,26 @@ static inline int oulg_struct_reads(const struct oulg_clear *c) { return oulg_st
 
 // The operator: N unrolled taps at compile-time offsets (no per-pixel trigonometry, no loop).
 static int oulg_struct_text(char *out, size_t cap, size_t *at, const struct oulg_clear *c) {
-    if (!oulg_append(out, cap, at, "%s",
+    if (!oulg_append(out, cap, at,
             "mediump float oulg_sl(mediump vec4 t) { return dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(t.a, 1e-3); }\n"
             "mediump vec4 oulg_struct(sampler2D s, highp vec2 uv, mediump vec4 c) {\n"
-            "  mediump float m = 0.0, m2 = 0.0, l;\n")) return 0;
+            "  mediump float l0 = oulg_sl(c), l;\n"
+            "  mediump float m = %.4f * l0, m2 = %.4f * l0 * l0;\n", OULG_STRUCT_CENTRE_W, OULG_STRUCT_CENTRE_W)) return 0;
+    double total = OULG_STRUCT_CENTRE_W;
     for (int i = 0; i < c->staps; i++) {
-        const double *u = c->staps == 4 ? OULG_STRUCT_DISC4[i] : c->staps == 6 ? OULG_STRUCT_DISC6[i]
-                        : c->staps == 12 ? OULG_STRUCT_DISC12[i] : OULG_STRUCT_DISC8[i];
+        const double *u = c->staps == 4 ? OULG_STRUCT_RING4[i] : c->staps == 6 ? OULG_STRUCT_RING6[i]
+                        : c->staps == 12 ? OULG_STRUCT_RING12[i] : OULG_STRUCT_RING8[i];
+        total += u[2];
         if (!oulg_append(out, cap, at,
-                "  l = oulg_sl(textureLod(s, uv + oulg_jx * %.3f + oulg_jy * %.3f, 0.0)); m += l; m2 += l * l;\n",
-                c->sreach * u[0], c->sreach * u[1])) return 0;
+                "  l = oulg_sl(textureLod(s, uv + oulg_jx * %.3f + oulg_jy * %.3f, 0.0)); m += %.4f * l; m2 += %.4f * l * l;\n",
+                c->sreach * u[0], c->sreach * u[1], u[2], u[2])) return 0;
     }
-    double inv = 1.0 / c->staps;
+    double inv = 1.0 / total;
     if (!oulg_append(out, cap, at,
             "  m *= %.6f;\n"
             "  mediump float d = sqrt(max(m2 * %.6f - m * m, 0.0));\n"
             "  mediump float w = %.4f * smoothstep(%.4f, %.4f, d / (m + 0.06));\n"
-            "  c.rgb = clamp(c.rgb + (m - oulg_sl(c)) * w * c.a, vec3(0.0), vec3(c.a));\n",
+            "  c.rgb = clamp(c.rgb + (m - l0) * w * c.a, vec3(0.0), vec3(c.a));\n",
             inv, inv, (double) c->sstruct, (double) c->slo, (double) (c->slo + OULG_STRUCT_REL_SPAN))) return 0;
     // Diagnostic (srstructdiag 1): red = w / k (where the operator acts), blue = the panel decode.
     if (c->stdiag == 1 && !oulg_append(out, cap, at, "  return vec4(mix(c.rgb, vec3(w / %.4f, 0.0, oulg_sp) * c.a, 0.6), c.a);\n",

@@ -134,12 +134,14 @@ for build in rc nowbar; do
 done
 [ $fail -eq 0 ] && echo "glsl: structure operator compiles and links (12 taps + diagnostic, both builds, both dumps)"
 for v in "on:shaderefract=1,srstruct=0.85" "off:shaderefract=1" "zero:shaderefract=1,srstruct=0.85,sramp=0,srbody=0,srlong=1,srrim=0" \
-         "diag:shaderefract=1,srstruct=0.85,srstructdiag=1" "dev:shaderefract=1,srstruct=0.85,srstructreach=64,srstructtaps=4" \
-         "devdiag:shaderefract=1,srstruct=0.85,srstructreach=64,srstructtaps=4,srstructdiag=1"; do
+         "diag:shaderefract=1,srstruct=0.85,srstructdiag=1" "dev:shaderefract=1,srstruct=0.85,srstructreach=64,srstructtaps=8" \
+         "devdiag:shaderefract=1,srstruct=0.85,srstructreach=64,srstructtaps=8,srstructdiag=1"; do
   mkdir -p "$OUT/sr-${v%%:*}"
   "$OUT/nowbar" "$DUMP" "$OUT/sr-${v%%:*}" 0 "${v#*:}" >/dev/null
 done
 python3 struct_render_check.py "$OUT/sr-on" "$OUT/sr-off" "$OUT/sr-zero" "$OUT/sr-diag" || fail=1
-# The configuration of the R5 physical round (reach 64, 4 taps) through the same checks.
+# The configuration of the R5c physical round (reach 64, 8 taps) through the same checks.
 python3 struct_render_check.py "$OUT/sr-dev" "$OUT/sr-off" "$OUT/sr-zero" "$OUT/sr-devdiag" || fail=1
+# R5c: a card crossing a large clock under the approved field, the device's radii, scrolling (host model).
+python3 ../../tools/shade_card_struct_sim.py --check || fail=1
 exit $fail
