@@ -611,3 +611,20 @@ Look for:
 - no card-shaped blur or rim after the content is gone;
 - no white or sharp frame;
 - no pop when the panel's blur begins to fall.
+
+### R4 collector (`tools/collect-shade-r4.sh`, Termux, manual)
+- Enter starts and ends each step; `p` skips. No UI automation, no countdowns, no restart.
+- No compositor change: it expects the R3 identity `sf.clear` and logs the installed APK's SHA-256,
+  identity, raw properties and a reference check.
+- It changes only three live keys and restores them on exit: `shaderegionfade`, `shaderefractradius`
+  and `panelblurcap` (34 in every stage).
+- Stages:
+  - fade with `shaderegionfade` 1, 0, 1 (ABA), with the open/close, reversal, QS, tap, removal and
+    group-scroll sequence;
+  - blur with the region automatic, explicit 24, automatic again, over grid, small text, large clock,
+    colour patches and video;
+  - lock → shade;
+  - four benchmark stages (`shaderegionfade` 0/1/0/1) with trace off, no recording and no detail
+    probe; SystemUI gfxinfo only, not the compositor's GPU cost.
+- The script and the tar are saved in Download.
+- Use test notifications only: recordings and the trace keep the screen.
