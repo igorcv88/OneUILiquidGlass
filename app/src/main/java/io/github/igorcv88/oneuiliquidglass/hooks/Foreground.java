@@ -809,6 +809,17 @@ final class Foreground {
         lastDrift = null;
         return null;
     }
+    /**
+     * PR 235 R5i: the colour {@code t} rests at: the one this class gave it (also while animating
+     * towards it), the one it is being restored to, or its own.
+     */
+    static int restingTextColor(TextView t) {
+        Rec r = swapped.get(t);
+        if (r != null) return r.applied;
+        Rec leaving = restoring.get(t);
+        if (leaving != null) return new Text(t).colorOf(leaving.saved);
+        return t.getCurrentTextColor();
+    }
     /** Whether a view swapped by this class shows a colour other than the one it was given. */
     static boolean drifted(Ink ink, Map<Object, Rec> swapped) {
         Rec r = swapped.get(ink.key());

@@ -3504,6 +3504,7 @@ public final class HeadsUpHooks {
         /** The text lines relative to the background view, with the size and time they were read for. */
         int[] plateRel;
         int plateRelW = -1, plateRelH = -1;
+        boolean plateRelLight;
         long plateRelAt;
         /** What the plate was last evaluated for (a pre-draw with the same inputs does nothing). */
         long plateKey;
@@ -3520,25 +3521,35 @@ public final class HeadsUpHooks {
         void updatePlate(View v, ShadeDecision d) {
             plateTouched = true;
             View r = row.get();
-            ToneGrid grid = d.grid;
+            // The capture that lights the card (a tracked optical basis newer than the decision, as
+            // in shadeTone) is the one its text sits on.
+            ToneGrid grid = d.grid, optics = shadeOpticsGrid;
+            if (grid != null && optics != null && optics.generation == shadeOpens && optics.spatial()
+                    && optics.takenAt > grid.takenAt) grid = optics;
             if (pill || r == null || grid == null || !grid.spatial() || grid.generation != shadeOpens
                     || MediaArtGlass.shadeArtAlpha(r) < .999f || v.getWidth() <= 0 || v.getHeight() <= 0) { clearPlate(); return; }
             long now = android.os.SystemClock.uptimeMillis();
             int w = v.getWidth(), h = v.getHeight();
-            if (plateRel == null || w != plateRelW || h != plateRelH || now - plateRelAt > PLATE_LINES_MS || foregroundRebound) {
+            ShadePerceptualPolicy.Model model = shadeModel();
+            boolean white = io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.plateLight(d.material, model);
+            // Light ink is protected by a black plate: only text resting at a light colour is under it.
+            boolean lightInk = !white;
+            if (plateRel == null || w != plateRelW || h != plateRelH || lightInk != plateRelLight
+                    || now - plateRelAt > PLATE_LINES_MS || foregroundRebound) {
                 int[] vXy = new int[2];
                 v.getLocationOnScreen(vXy);
                 int[] list = new int[4 * PLATE_MAX_RECTS];
                 int[] n = {0};
-                textLines(r, vXy, w, h, 0, list, n);
+                textLines(r, vXy, w, h, 0, lightInk, list, n);
                 int[] next = java.util.Arrays.copyOf(list, 4 * n[0]);
                 if (plateRel == null || !java.util.Arrays.equals(next, plateRel)) plateRel = next;
-                plateRelW = w; plateRelH = h; plateRelAt = now;
+                plateRelW = w; plateRelH = h; plateRelAt = now; plateRelLight = lightInk;
             }
             if (plateRel.length == 0) { clearPlate(); return; }
             boolean dimmed = io.github.igorcv88.oneuiliquidglass.glass.ShadePanelState.SHADE.dimmed();
             long key = grid.takenAt * 31 + System.identityHashCode(d);
             key = key * 31 + System.identityHashCode(plateRel); key = key * 31 + toneXy[0]; key = key * 31 + toneXy[1];
+            key = key * 31 + Float.floatToIntBits(shadePolicy.bodyWeight());
             key = key * 31 + (dimmed ? 1 : 0) + 2L * Tuning.generation;
             if (plate != null && key == plateKey) return;
             plateKey = key;
@@ -3549,10 +3560,8 @@ public final class HeadsUpHooks {
             }
             io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.Reading local =
                     io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.Reading.of(null, "text", grid.region(screen));
-            ShadePerceptualPolicy.Model model = shadeModel();
             float margin = io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.margin(shadeSample(grid), local, d.material,
                     model, shadePolicy.bodyWeight(), dimmed, acquireSwapGain());
-            boolean white = io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.plateLight(d.material, model);
             float alpha = io.github.igorcv88.oneuiliquidglass.glass.ShadeSpatialContrast.alphaFor(margin, model, !white);
             if (alpha <= 0f && plate == null) { logPlate(v, local, margin, alpha, white); return; }
             if (plate == null) {
@@ -3590,9 +3599,11 @@ public final class HeadsUpHooks {
         /**
          * The laid-out lines of the text views under {@code n}, relative to the background view at
          * {@code vXy}. A child that draws its own background over less than 40% of the card (a button,
-         * an action pill) owns what is under it and is left out with its children.
+         * an action pill) owns what is under it and is left out with its children. Only text resting at
+         * the common ink's polarity ({@code lightInk}) is taken: a label whose colour stays app-owned
+         * (custom RemoteViews, a colour outside the theme tone) is not protected against itself.
          */
-        private void textLines(View n, int[] vXy, int cardW, int cardH, int depth, int[] out, int[] count) {
+        private void textLines(View n, int[] vXy, int cardW, int cardH, int depth, boolean lightInk, int[] out, int[] count) {
             if (n == null || depth > 14 || count[0] >= PLATE_MAX_RECTS || n.getVisibility() != View.VISIBLE || n.getAlpha() <= 0f) return;
             if (depth > 0 && n.getBackground() != null && (long) n.getWidth() * n.getHeight() < .4 * cardW * (long) cardH) return;
             if (n instanceof android.widget.TextView) {
@@ -3600,6 +3611,10 @@ public final class HeadsUpHooks {
                 CharSequence text = t.getText();
                 android.text.Layout l = t.getLayout();
                 if (text == null || text.length() == 0 || l == null || l.getLineCount() == 0) return;
+                int c = Foreground.restingTextColor(t);
+                boolean lightText = .2126f * android.graphics.Color.red(c) + .7152f * android.graphics.Color.green(c)
+                        + .0722f * android.graphics.Color.blue(c) >= 127.5f;
+                if (lightText != lightInk) return;
                 int[] xy = new int[2];
                 t.getLocationOnScreen(xy);
                 int lines = Math.min(l.getLineCount(), 6);
@@ -3615,7 +3630,7 @@ public final class HeadsUpHooks {
             }
             if (n instanceof ViewGroup) {
                 ViewGroup g = (ViewGroup) n;
-                for (int i = 0; i < g.getChildCount() && count[0] < PLATE_MAX_RECTS; i++) textLines(g.getChildAt(i), vXy, cardW, cardH, depth + 1, out, count);
+                for (int i = 0; i < g.getChildCount() && count[0] < PLATE_MAX_RECTS; i++) textLines(g.getChildAt(i), vXy, cardW, cardH, depth + 1, lightInk, out, count);
             }
         }
 
@@ -4152,6 +4167,9 @@ public final class HeadsUpHooks {
                     || lockedShadeOpening() || glass == null) return -1;
             opticsBasis(grid);
             pushBodyLift();
+            // R5i: the text plate follows the capture that now lights the card.
+            View b = background.get();
+            if (b != null) updatePlate(b, appliedShadeDecision);
             return bodyVisibleReason() == null ? 1 : 0;
         }
         /** setTone's decision: light glass taken over a light backdrop (dark text), see BodyLift.weightFor. */
