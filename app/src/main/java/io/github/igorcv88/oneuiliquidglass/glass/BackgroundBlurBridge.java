@@ -425,10 +425,25 @@ public final class BackgroundBlurBridge implements Backdrop {
      * profile, or every tagged corner within half the scaled short side.
      */
     public boolean tagSafe() {
-        if (tagSent < 0 || boundsShort <= 0) return true;
-        float half = (float) Math.floor(boundsShort * Math.min(1f, ancestorScale) - (ancestorScale < 0.9995f ? 1 : 0)) * 0.5f;
-        for (float c : geometrySent) if (c > half) return false;
+        if (tagSent < 0) return true;
+        for (float c : geometrySent) if (!tagFits(c, boundsShort, ancestorScale)) return false;
         return true;
+    }
+    /** Whether a tagged corner sent at {@code corner} stays whole on the rectangle the compositor receives. */
+    static boolean tagFits(float corner, int shortSide, float scale) {
+        if (shortSide <= 0) return true;
+        float half = (float) Math.floor(shortSide * Math.min(1f, scale) - (scale < 0.9995f ? 1 : 0)) * 0.5f;
+        return corner <= half;
+    }
+    /**
+     * R5f: whether a scale change moves the cap the tag rides on. The cap moves in half-pixel steps
+     * (tagCap); comparing whole pixels (floor) missed every half step, so a corner encoded under a
+     * cap of 102.5 (102.125) was kept when the cap fell to 102.0 and the compositor clamped it: the
+     * tag was lost on 30 of 35 closing cards at row alpha .5 (R5e EXIT, tagSafe=false), and the
+     * region fell back to the untagged composition while the content faded.
+     */
+    static boolean capMoved(float before, float after) {
+        return Float.compare(Math.min(before, 1e4f), Math.min(after, 1e4f)) != 0;
     }
     /**
      * The scale every ancestor applies to the card (min of x and y). Rebuilds only a tagged lens
@@ -442,7 +457,7 @@ public final class BackgroundBlurBridge implements Backdrop {
         scaleKnown = true;
         // A shade card: its first scale ends "pending"; afterwards the same whole-pixel cap rule.
         if (shadeCandidate() && built && !wakeParked) {
-            if (!first && Math.floor(Math.min(before, 1e4f)) == Math.floor(Math.min(after, 1e4f))) return false;
+            if (!first && !capMoved(before, after)) return false;
             update(lastPx, lastTint, lastRadii);
             return true;
         }
@@ -484,6 +499,11 @@ public final class BackgroundBlurBridge implements Backdrop {
     private int geometryReports;
     @Override public void draw(Canvas canvas, Rect bounds) {
         if (wakeParked) return;
+        // R5f: a shade card whose region fade is exactly 0 does not record its blur at all, so the
+        // compositor drops the region on this frame whatever it does with a zero alpha (R5e: the
+        // region looked whole until it was released). Drawn again as soon as the fade rises (a
+        // reversal); nothing else is changed, so nothing has to be rebuilt.
+        if (regionFade == 0f && shadeCandidate()) return;
         if (Probe.trace && geometryReports < 8 && (!geometryBounds.equals(bounds)
                 || !java.util.Arrays.equals(geometrySent, geometryLogged) || geometryReports == 0)) {
             geometryBounds.set(bounds);
@@ -524,7 +544,9 @@ public final class BackgroundBlurBridge implements Backdrop {
      */
     public boolean setRegionFade(float f) {
         f = Math.max(0f, Math.min(1f, f));
-        if (Math.abs(f - regionFade) < 0.004f) return false;
+        // The endpoints are always written: a residue under the step (a fade left at .003) must not
+        // keep a region whose card is gone, nor a whole card at .997.
+        if (f == regionFade || (Math.abs(f - regionFade) < 0.004f && f > 0f && f < 1f)) return false;
         regionFade = f;
         drawable.setAlpha(wakeParked ? 0 : Math.round(baseAlpha * regionFade));
         return true;
@@ -533,6 +555,10 @@ public final class BackgroundBlurBridge implements Backdrop {
      * The region as last sent, for the wake frame trace: parked, the alpha it carries (base x fade),
      * the radius shown and requested, the profile tag and the motion untag. Trace only; allocates.
      */
+    /** The alpha the drawable carries now (what the next frame submits), for the exit trace. */
+    public int submittedAlpha() { return drawable.getAlpha(); }
+    /** Whether the next draw records the region (not parked, not withdrawn at a zero fade). */
+    public boolean recorded() { return !wakeParked && !(regionFade == 0f && shadeCandidate()); }
     public String regionState() {
         return "parked=" + wakeParked + " regionAlpha=" + (wakeParked ? 0 : Math.round(baseAlpha * regionFade))
                 + " px=" + shownPx + "/" + lastRequestedPx + " tag=" + tagSent + " scaled=" + scaled

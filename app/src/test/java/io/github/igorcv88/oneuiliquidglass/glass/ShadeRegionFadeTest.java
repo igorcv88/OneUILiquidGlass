@@ -164,4 +164,43 @@ public class ShadeRegionFadeTest {
         assertFalse(b.departHeld());
         assertFalse(b.continuousFade());
     }
+
+    /** R5f: counts the draws that record the region, and the alpha it carries. */
+    static final class CountingBlur extends ShadeRefractContinuityTest.FakeBlur {
+        int draws, alpha = 255;
+        @Override public void draw(Canvas canvas) { draws++; }
+        @Override public void setAlpha(int a) { alpha = a; }
+        @Override public int getAlpha() { return alpha; }
+    }
+
+    @Test public void aZeroFadeWithdrawsTheRegionAndAReversalRestoresIt() throws Exception {
+        CountingBlur d = new CountingBlur();
+        BackgroundBlurBridge b = row(d);
+        panel(34, 1000, b);
+        assertTrue(b.continuousFade());
+        int built = d.radii.size();
+        int draws = d.draws;
+        // The closing: the fade reaches exactly 0 (ShadeExitDim below .02), even from a residue under the step.
+        assertTrue(b.setRegionFade(0.5f));
+        assertTrue(b.setRegionFade(0.003f));
+        assertTrue("an exact zero is always written", b.setRegionFade(0f));
+        assertEquals(0, d.alpha);
+        assertEquals(0, b.submittedAlpha());
+        assertFalse(b.recorded());
+        b.draw(new Canvas(), CARD);
+        assertEquals("not recorded at zero: the compositor drops the region on this frame", draws, d.draws);
+        // Scale and geometry updates while withdrawn do not bring it back.
+        b.setAncestorScale(0.95f);
+        b.draw(new Canvas(), CARD);
+        assertEquals(draws, d.draws);
+        // A reversal: drawn again, nothing rebuilt for it, same radius.
+        assertTrue(b.setRegionFade(0.3f));
+        assertTrue(b.recorded());
+        b.draw(new Canvas(), CARD);
+        assertEquals(draws + 1, d.draws);
+        assertEquals(34, d.radius());
+        assertTrue(d.radii.size() >= built);
+        assertTrue("a whole card is always written", b.setRegionFade(1f));
+        assertEquals(255, d.alpha);
+    }
 }
