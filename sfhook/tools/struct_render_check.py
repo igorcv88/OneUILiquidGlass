@@ -14,6 +14,8 @@ program families (FillRRect + vertex rewrite, and the CircularRRect clip):
     srstruct 0 draws exactly what the original program draws;
  3. a refracting profile-2 card with a zero field (sramp 0, srbody 0, srlong 1, no rim, no dim level)
     draws, pixel for pixel, what the panel draws at the same place: the card continues the panel;
+    R5d: the same card drawn from a sharper image (one box pass, the R5c collection's card radius 20
+    against the panel's 50) does not: the discontinuity is the radius, not the operator;
  4. the diagnostic build marks the panel (blue) and the operator's weight (red).
 """
 import ctypes as ct
@@ -103,7 +105,7 @@ def attribute(p, name, *v):
         gl(f"VertexAttrib{len(v)}f", None, u32, *([f32] * len(v)))(idx, *v)
 
 
-def scene():
+def scene(passes=3):
     """A blurred-looking backdrop: dark gradient, a large bright 7-segment '4' (the clock case),
     saturated patches and one uniform grey field, smoothed by three box passes (about 12 px)."""
     y = np.linspace(0, 1, H)[:, None, None]
@@ -114,7 +116,7 @@ def scene():
                              ((0.9, 0.1, 0.1), (0.1, 0.8, 0.2), (0.15, 0.25, 0.95), (0.95, 0.85, 0.1))):
         img[y0:y0 + 260, x0:x0 + 260] = col
     img[700:1150, 60:700] = 0.45
-    for _ in range(3):
+    for _ in range(passes):
         for axis in (0, 1):
             c = np.cumsum(np.pad(img, [(12, 12) if a == axis else (0, 0) for a in range(2)] + [(0, 0)], mode="edge"), axis=axis)
             hi = np.take(c, np.arange(24, c.shape[axis]), axis=axis)
@@ -123,15 +125,21 @@ def scene():
     return np.clip(np.round(img * 255), 0, 255).astype(np.uint8)
 
 
+def texture(img):
+    rgba = np.ascontiguousarray(np.concatenate([img, np.full((H, W, 1), 255, np.uint8)], 2))
+    name = u32()
+    gl("GenTextures", None, i32, ptr)(1, ct.byref(name))
+    gl("BindTexture", None, u32, u32)(0x0DE1, name)
+    for param, value in ((0x2800, 0x2601), (0x2801, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):
+        gl("TexParameteri", None, u32, u32, i32)(0x0DE1, param, value)
+    gl("TexImage2D", None, u32, i32, i32, i32, i32, i32, u32, u32, ptr)(
+        0x0DE1, 0, 0x1908, W, H, 0, 0x1908, 0x1401, rgba.ctypes.data_as(ptr))
+    return name
+
+
 TEX = scene()
-rgba = np.concatenate([TEX, np.full((H, W, 1), 255, np.uint8)], 2)
-name = u32()
-gl("GenTextures", None, i32, ptr)(1, ct.byref(name))
-gl("BindTexture", None, u32, u32)(0x0DE1, name)
-for param, value in ((0x2800, 0x2601), (0x2801, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):
-    gl("TexParameteri", None, u32, u32, i32)(0x0DE1, param, value)
-gl("TexImage2D", None, u32, i32, i32, i32, i32, i32, u32, u32, ptr)(
-    0x0DE1, 0, 0x1908, W, H, 0, 0x1908, 0x1401, rgba.ctypes.data_as(ptr))
+SHARP = texture(scene(1))
+MAIN = texture(TEX)
 gl("Viewport", None, i32, i32, i32, i32)(0, 0, W, H)
 quad = (f32 * 16)(-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0)
 buf = u32()
@@ -272,6 +280,12 @@ def main():
         cont = np.abs(card[..., :3].astype(int) - panel[..., :3].astype(int))[inner].max()
         assert inner.sum() > 100000 and cont <= 1, (family, "card does not continue the panel", cont, inner.sum())
         assert np.abs(card[..., :3].astype(int) - plain[..., :3].astype(int))[inner].max() >= 20, (family, "card operator inactive")
+        # 3b. R5d: the card's region blurred less than the panel's (R5c's 50/20) does not continue it.
+        gl("BindTexture", None, u32, u32)(0x0DE1, SHARP)
+        sharp = render(p_zero, family, 760, 640, 400, 150, 64.06)
+        gl("BindTexture", None, u32, u32)(0x0DE1, MAIN)
+        jump = np.abs(sharp[..., :3].astype(int) - panel[..., :3].astype(int))[inner].max()
+        assert jump >= 20, (family, "a less blurred card region must show as a discontinuity", jump)
         # 4. Diagnostic: the panel is marked blue, the weight red.
         p_diag = program(vertex[family], (diag / frag[family]).read_text())
         d = render(p_diag, family, cx, cy, hw, hh, 44.25)[ys, xs].astype(float)
@@ -280,7 +294,7 @@ def main():
         assert (np.abs(d[:, 0] - (0.4 * want[:, 0] + 0.6 * 255 * w / k)) <= 12).all() and (w > 0.5 * k).any(), (family, "diagnostic: weight not shown")
         print(f"struct {family}: panel = model (max {err:.0f}/255, {len(taps)} taps, k {k}), moved up to {moved.max():.0f}/255 on the "
               f"structure, 0 inside the uniform patch, chroma kept (max {chroma:.0f}); other radii / fractional sides / srstruct 0 "
-              f"identical to the original; display-size panels (1440x3120, 1080x2340, odd height) = model; zero-field card = panel (max {cont}/255); diagnostic marks panel and weight")
+              f"identical to the original; display-size panels (1440x3120, 1080x2340, odd height) = model; zero-field card = panel (max {cont}/255), from a less blurred region {jump}/255; diagnostic marks panel and weight")
 
 
 main()

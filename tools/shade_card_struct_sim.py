@@ -30,6 +30,9 @@ Metrics, over the card's interior (depth > 3 px) or the panel around it:
           against the operator-off path (1 = no added temporal change).
 Usage: python3 tools/shade_card_struct_sim.py [--png DIR] [--more]   (table)
        python3 tools/shade_card_struct_sim.py --check                    (CI assertions, a 1440 x 480 crop)
+
+R5d: --check models the R5c collection's real radii (panel 50 / card 20) and the chosen 50 / auto (= 50),
+with 40/40 and 34/34 as references (residual clock contrast and colour blotch metrics, `residual`).
 """
 import sys
 from pathlib import Path
@@ -280,10 +283,35 @@ def ring_table(path, n):
     return [tuple(float(v) for v in row.split(",")) for row in re.findall(r"\{([^{}]+)\}", body)]
 
 
+def residual(out, depth, clock, src):
+    """R5d: the clock's residual contrast (digit pixels minus nearby background, over the source's own
+    contrast) inside the card and on the panel beside it; and the sharpness of the colour patches inside
+    the card (RMS of the chroma's detail above a 24 px Gaussian): concentrated blotches score high."""
+    yl = out @ LUMA
+    inner = depth > 3
+    dm = gauss(clock, 2.0) > 0.95
+    bg = gauss(clock, 30.0) < 0.02
+    rows = np.zeros_like(clock, bool)
+    rows[150:360, 160:1200] = True
+    ys = src @ LUMA
+    c_src = ys[dm & rows].mean() - ys[bg & rows].mean()
+    card = (yl[inner & dm & rows].mean() - yl[inner & bg & rows].mean()) / c_src
+    out_card = ~(depth > 0)
+    box = np.zeros_like(clock, bool)
+    box[100:420, 160:1200] = True
+    panel = (yl[out_card & dm & box].mean() - yl[out_card & bg & box].mean()) / c_src
+    ch = out - yl[..., None]
+    hp = ch - gauss(ch, 24.0)
+    return float(card), float(panel), float(np.sqrt(np.mean(hp[inner] ** 2)))
+
+
 def check():
     """CI (sfhook/tools/check.sh): a 1440 x 480 crop (the clock, the card, a saturated patch), the
-    approved field, the device's 40 px panel. Asserts the R5c choice against R4's baseline and R5b's
-    device configuration, and that struct.h compiles the taps this model evaluates."""
+    approved field. R5d: the R5c collection ran panel 50 / card 20 (manual shaderefractradius 20); the
+    chosen configuration is panel 50 / card automatic (= 50). Asserts that the automatic card continues
+    the panel where 50/20 does not, reduces the clock and the colour blotches inside the card, adds no
+    duplicate contours or temporal change, keeps chroma, that the residual follows the panel radius
+    (50 < 40 < 34), and that struct.h compiles the taps this model evaluates."""
     global H
     H = 480
     root = Path(__file__).resolve().parents[1]
@@ -295,27 +323,35 @@ def check():
     src, clock = scene()
     cy = 254.0
     res = {}
-    for key, pr, cr, design in (("r4", 40, 40, None), ("r5b", 40, 20, design_vogel(4, 64)),
-                                ("r5c", 40, 40, design_rings(8, 64)), ("r5c_mismatch", 40, 20, design_rings(8, 64))):
+    rings = design_rings(8, 64)
+    for key, pr, cr, design, temporal in (("r4", 40, 40, None, True), ("r5b", 40, 20, design_vogel(4, 64), False),
+                                          ("device", 50, 20, rings, True), ("chosen", 50, 50, rings, True),
+                                          ("ref40", 40, 40, rings, False), ("ref34", 34, 34, rings, False)):
         out, depth, seen, fm = render(src, clock, pr, cr, design, cy, struct=design is not None)
         off, _, _, _ = render(src, clock, pr, cr, None, cy, struct=False)
         tp = blurred(src, pr)
         ys, xs = np.mgrid[0:H, 0:W].astype(float)
         panel_ref = operate(tp, xs, ys, design)[0] if design else tp
         corr, ghost, middle, chroma = metrics(out, off, depth, seen, panel_ref, fm)
-        res[key] = dict(digit=corr, ghost=ghost, middle=middle, chroma=chroma, flicker=flicker(src, clock, pr, cr, design))
+        card, panel, blotch = residual(out, depth, clock, src)
+        res[key] = dict(digit=corr, ghost=ghost, middle=middle, chroma=chroma, card=card, panel=panel, blotch=blotch,
+                        flicker=flicker(src, clock, pr, cr, design) if temporal else float("nan"))
         print(key, " ".join(f"{k}={v:.4f}" for k, v in res[key].items()))
-    r4, r5b, r5c, mis = res["r4"], res["r5b"], res["r5c"], res["r5c_mismatch"]
-    assert r5c["ghost"] <= 0.75 * r5b["ghost"] and r5c["ghost"] <= r4["ghost"], ("duplicate contours", r5c, r5b, r4)
-    assert r5c["middle"] <= 0.01, ("card does not continue the panel", r5c)
-    assert r5c["digit"] <= r4["digit"] - 0.08, ("operator does not reduce the clock", r5c, r4)
-    assert r5c["flicker"] <= r4["flicker"], ("temporal change while scrolling", r5c, r4)
-    assert r5c["chroma"] <= 0.01, ("chroma changed", r5c)
-    assert r5b["middle"] >= 0.05 and mis["middle"] >= 0.03, ("unequal radii must show as a discontinuity", r5b, mis)
-    print("shade card struct sim: R5c rings (8 taps, 64 px, matched 40 px) vs R4 / R5b: ghost "
-          f"{r5c['ghost']:.4f} (R4 {r4['ghost']:.4f}, R5b {r5b['ghost']:.4f}), card middle = panel within {r5c['middle']:.3f}, "
-          f"clock correlation {r5c['digit']:.3f} (R4 {r4['digit']:.3f}), flicker {r5c['flicker']:.5f} (R4 {r4['flicker']:.5f}), "
-          f"chroma {r5c['chroma']:.4f}; unequal radii 40/20 break continuity ({mis['middle']:.3f}); struct.h taps = model")
+    r4, r5b, dev, ch = res["r4"], res["r5b"], res["device"], res["chosen"]
+    assert ch["middle"] <= 0.01, ("card does not continue the panel", ch)
+    assert dev["middle"] >= 0.05 and r5b["middle"] >= 0.05, ("unequal radii must show as a discontinuity", dev, r5b)
+    assert ch["card"] <= dev["card"] - 0.05, ("the card shows the clock more than R5c's device configuration", ch, dev)
+    assert ch["blotch"] <= 0.75 * dev["blotch"], ("colour blotches inside the card", ch, dev)
+    assert ch["ghost"] <= min(dev["ghost"], r4["ghost"]) and ch["ghost"] <= 0.75 * r5b["ghost"], ("duplicate contours", ch, dev, r4, r5b)
+    assert ch["flicker"] <= min(dev["flicker"], r4["flicker"]), ("temporal change while scrolling", ch, dev, r4)
+    assert ch["chroma"] <= 0.01, ("chroma changed", ch)
+    assert ch["card"] <= res["ref40"]["card"] <= res["ref34"]["card"], ("residual must follow the panel radius", res)
+    assert ch["digit"] <= r4["digit"] - 0.08, ("operator does not reduce the clock", ch, r4)
+    print("shade card struct sim: R5d panel 50 / card auto (= 50), rings 8 taps 64 px vs R5c device 50/20: card middle = panel "
+          f"within {ch['middle']:.3f} (50/20 {dev['middle']:.3f}), clock residual in the card {ch['card']:.3f} (50/20 {dev['card']:.3f}, "
+          f"40/40 {res['ref40']['card']:.3f}, 34/34 {res['ref34']['card']:.3f}), colour blotch {ch['blotch']:.4f} (50/20 {dev['blotch']:.4f}), "
+          f"ghost {ch['ghost']:.4f} (50/20 {dev['ghost']:.4f}, R4 {r4['ghost']:.4f}, R5b {r5b['ghost']:.4f}), flicker {ch['flicker']:.5f} "
+          f"(50/20 {dev['flicker']:.5f}, R4 {r4['flicker']:.5f}), chroma {ch['chroma']:.4f}; struct.h taps = model")
 
 
 def main():

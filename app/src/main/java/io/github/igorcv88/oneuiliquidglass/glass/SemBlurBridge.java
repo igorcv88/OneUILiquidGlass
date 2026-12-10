@@ -417,6 +417,22 @@ public final class SemBlurBridge implements Backdrop {
         if (t.sfShadeFilter != 0 || panelRadius <= 0) return SHADE_DISC_REGION;
         return Math.max(10, panelRadius);
     }
+    /**
+     * PR 235 R5d: whether a refracting card samples the panel's own blurred image. The R5c collection ran
+     * the app's saved panelblurcap 50 with shaderefractradius 20 (TUNING, and the SurfaceFlinger dump's
+     * 50 / 20 regions) while the collector announced 40 / auto: the card read a 20 px image inside a
+     * 50 px panel (shade_card_struct_sim.py: card middle 0.09 off the panel, clock 1.5x as readable as on
+     * the panel, colour patches 1.5x sharper). Returns "matched" (same radius as the settled panel on the
+     * native path), "manual" (a manual radius that differs: reported, never overridden), "disc"
+     * (sf.srfilter 1: the compositor's disc, a different filter by design) or "unsettled" (no settled panel).
+     */
+    static String radiiState(Tuning t, int regionPx, int panelRadius) {
+        if (t.sfShadeFilter != 0) return "disc";
+        if (panelRadius <= 0) return "unsettled";
+        if (regionPx == Math.max(10, panelRadius)) return "matched";
+        return t.shadeRefractRadius > 0 ? "manual" : "unsettled";
+    }
+
     /** The tagged radius of a level: the largest floor(r) + fraction not above r (at most 1 px off). */
     static float shadeTag(float radius, int level) {
         if (radius <= 42f) return radius;

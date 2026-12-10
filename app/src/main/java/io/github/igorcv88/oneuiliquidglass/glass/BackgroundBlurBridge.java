@@ -281,13 +281,18 @@ public final class BackgroundBlurBridge implements Backdrop {
                         + " requested=" + t.shadeRefract + " compiled=" + t.sfShadeRefract + " optics=" + t.sfOptics
                         + " admitted=" + refract + " reason=" + shadeRefract + " profile=" + profile
                         + " level=" + shadeLevelSent + " diag=" + t.shadeRefractDiag + " filter=" + t.sfShadeFilter
-                        + " regionPx=" + px + " shownPx=" + shownPx + " rampSkipped=" + (refractSwitch && shownPx != px)
+                        + " regionPx=" + px + " radii=" + (refract ? SemBlurBridge.radiiState(t, px, ShadePanelState.SHADE.regionRadius()) : "none")
+                        + " shownPx=" + shownPx + " rampSkipped=" + (refractSwitch && shownPx != px)
                         + " radius=" + radii[0] + " tag=" + tl
                         + " cap=" + (Float.isInfinite(shadeCap) ? "none" : String.format(java.util.Locale.ROOT, "%.1f", shadeCap))
                         + " capped=" + tagCapped + " scale=" + String.format(java.util.Locale.ROOT, "%.4f", ancestorScale)
                         + " scaleKnown=" + scaleKnown + " short=" + boundsShort
                         + " " + ShadePanelState.SHADE.describe() + " srdim=" + t.sfShadeDim + " paneldim=" + t.panelDim
                         + " departHeld=" + departHeld + " regionFade=" + t.shadeRegionFade);
+                if (refract && "manual".equals(SemBlurBridge.radiiState(t, px, ShadePanelState.SHADE.regionRadius())))
+                    Probe.log("SHADE_RADII_MISMATCH", "panelPx=" + ShadePanelState.SHADE.regionRadius() + " cardPx=" + px
+                            + " shaderefractradius=" + t.shadeRefractRadius + " panelblurcap=" + t.panelBlurCap
+                            + " (the card samples another blurred image than the panel; automatic follows the panel)");
                 if (refract && shadeLevelSent == SemBlurBridge.SHADE_LEVEL_DIM && Math.abs(t.sfShadeDim - ShadePanelState.SHADE.dimAlpha()) > 0.005f)
                     Probe.log("SHADE_REFRACT_DIM_MISMATCH", "srdim=" + t.sfShadeDim + " panelDim=" + ShadePanelState.SHADE.dimAlpha()
                             + " (the card's body gain 1 - srdim differs from the panel's dim)");

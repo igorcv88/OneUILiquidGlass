@@ -151,6 +151,20 @@ public class ShadeRefractRouteTest {
         assertEquals(24, SemBlurBridge.shadeRegionRadius(fixed, 40));
     }
 
+    /** R5d: the R5c collection (panel 50, manual 20) is reported as a mismatch; automatic matches at 50. */
+    @Test public void theRadiiStateReportsTheR5cMismatch() throws Exception {
+        Tuning manual = tuning(config("sf.clear", "o:29,sr:1,rf:0", "shaderefractradius", "20", "panelblurcap", "50"));
+        assertEquals(20, SemBlurBridge.shadeRegionRadius(manual, 50));
+        assertEquals("manual", SemBlurBridge.radiiState(manual, 20, 50));
+        Tuning auto = tuning(config("sf.clear", "o:29,sr:1,rf:0", "panelblurcap", "50"));
+        assertEquals(50, SemBlurBridge.shadeRegionRadius(auto, 50));
+        assertEquals("matched", SemBlurBridge.radiiState(auto, 50, 50));
+        assertEquals("matched", SemBlurBridge.radiiState(auto, 46, 46));
+        assertEquals("unsettled", SemBlurBridge.radiiState(auto, 12, -1));
+        assertEquals("a manual value equal to the panel matches", "matched", SemBlurBridge.radiiState(manual, 20, 20));
+        assertEquals("disc", SemBlurBridge.radiiState(tuning(config("sf.clear", "o:29,sr:1,rf:1")), 12, 50));
+    }
+
     /**
      * PR 233 final round: with shaderefractdiag off the module never sends the diagnostic level, in any
      * panel state; the two levels it does send keep their fraction under 1/16-exact radii (fp16) and
