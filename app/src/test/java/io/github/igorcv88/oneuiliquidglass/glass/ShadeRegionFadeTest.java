@@ -68,7 +68,7 @@ public class ShadeRegionFadeTest {
         ShadePanelState.SHADE.reset();
     }
 
-    private static BackgroundBlurBridge row(ShadeRefractContinuityTest.FakeBlur d) throws Exception {
+    private static BackgroundBlurBridge row(Drawable d) throws Exception {
         Constructor<BackgroundBlurBridge> c = BackgroundBlurBridge.class.getDeclaredConstructor(Drawable.class, boolean.class);
         c.setAccessible(true);
         BackgroundBlurBridge b = c.newInstance(d, true);
@@ -166,11 +166,18 @@ public class ShadeRegionFadeTest {
     }
 
     /** R5f: counts the draws that record the region, and the alpha it carries. */
-    static final class CountingBlur extends ShadeRefractContinuityTest.FakeBlur {
+    public static final class CountingBlur extends Drawable {
+        final java.util.List<Integer> radii = new java.util.ArrayList<>();
         int draws, alpha = 255;
+        public void setBlurRadius(int r) { radii.add(r); }
+        public void setColor(int c) { }
+        public void setCornerRadius(float tl, float tr, float bl, float br) { }
         @Override public void draw(Canvas canvas) { draws++; }
         @Override public void setAlpha(int a) { alpha = a; }
         @Override public int getAlpha() { return alpha; }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        int radius() { return radii.isEmpty() ? -1 : radii.get(radii.size() - 1); }
     }
 
     @Test public void aZeroFadeWithdrawsTheRegionAndAReversalRestoresIt() throws Exception {
