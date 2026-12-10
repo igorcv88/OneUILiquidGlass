@@ -2932,8 +2932,14 @@ public final class HeadsUpHooks {
                     }
                 }
                 Tuning t = Tuning.get();
-                boolean on = shadeConfigEnabled() && t.textSwap && t.shadeAdaptive && Boolean.TRUE.equals(shadeExpanded)
-                        && adaptiveShadeBar() && shadePalette != null && shadeSwap();
+                boolean scope = shadeConfigEnabled() && t.textSwap && t.shadeAdaptive && Boolean.TRUE.equals(shadeExpanded)
+                        && adaptiveShadeBar() && shadePalette != null;
+                boolean on = scope && shadeSwap();
+                // R5d: in the unlocked shade the footer's actions draw their own pills: their labels take
+                // the ink of that fill (Foreground own-fill walk), not the scene's.
+                ownFillScope = scope && barState != null && barState == Eligibility.BAR_SHADE && !lockedShadeOpening();
+                ownFillBack = shadeGrid == null ? Float.NaN : shadeGrid.whole();
+                if (ownFillScope != ownFillScopeShown) { ownFillScopeShown = ownFillScope; if (swapped) foregroundRebound = true; }
                 setForeground(on);
             } catch (RuntimeException | LinkageError e) { if (toneErrors++ < 5) Probe.error("SHELF_TONE_FAILED", e); }
         }
@@ -3464,10 +3470,22 @@ public final class HeadsUpHooks {
             if (liveCardGlass == null) syncNotificationIcons();
             else syncLiveCardIcon(false);
             boolean nativeMedia = liveCardGlass == null && MediaArtGlass.usesNativeShadeForeground(row.get());
+            // R5d: a translucent art owns the media card's body; its ink is judged on the art composited
+            // over the glass (SurfaceInk.media), not on the scene. Unlocked shade only.
+            io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision media = mediaInk(nativeMedia);
+            boolean mediaOwned = media != io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision.SCENE;
             if (nativeMedia) swap = false;
+            else if (mediaOwned) swap = io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.swap(media, ShadeTone.lightText(), swap);
             long now = android.os.SystemClock.uptimeMillis();
             String reason = nativeMedia && !nativeMediaForeground ? "mediaNative"
+                    : mediaOwned && media != mediaInkShown && swap != swapped ? "mediaInk"
                     : swap == swapped ? null : swap ? "style" : "restore";
+            if (media != mediaInkShown) {
+                Probe.log("MEDIA_INK", "rowId=" + Integer.toHexString(System.identityHashCode(row.get())) + " decision=" + media
+                        + " from=" + mediaInkShown + " swap=" + swap + " art=" + fmt3(mediaArtLuma) + " alpha=" + fmt3(mediaArtAlpha)
+                        + " glass=" + fmt3(mediaGlassLuma) + " scene=" + requestedMediaSwap);
+                mediaInkShown = media;
+            }
             // A child row that just got its own glass may still carry its group's swapped text
             // (Foreground.ownsTone): restore it once, or it kept the group's tone on its own glass.
             if (reason == null && !swap && inherited) reason = "inherited";
@@ -3502,7 +3520,8 @@ public final class HeadsUpHooks {
                 InkAnimator.Timeline ink = foregroundTimeline;
                 boolean sameTransition = !nativeMedia && ink != null && ink.active();
                 int changed = Foreground.apply(shown, swap, ShadeTone.lightText(), swappedViews,
-                        sameTransition || animate, sameTransition ? ink : null, liveIconView);
+                        sameTransition || animate, sameTransition ? ink : null, liveIconView,
+                        ownFillBack, pill && ownFillScope);
                 // Recorded only once the walk went through: a failed restore is retried.
                 swapped = swap;
                 foregroundRebound = false;
@@ -3517,6 +3536,33 @@ public final class HeadsUpHooks {
             } catch (RuntimeException e) { Probe.error("TEXT_TONE_FAILED", e); }
         }
         boolean nativeMediaForeground, requestedMediaSwap, foregroundRebound;
+        /** R5d: shelf walk in the unlocked shade, where text views with their own fill take its ink. */
+        boolean ownFillScope, ownFillScopeShown;
+        float ownFillBack = Float.NaN;
+        /** R5d: the media card's ink decision last applied (SCENE: not a media card, or the scene's tone). */
+        io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision mediaInkShown = io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision.SCENE;
+        float mediaArtLuma = Float.NaN, mediaArtAlpha = 1f, mediaGlassLuma = Float.NaN;
+        /**
+         * R5d: the media card's own ink. The art alpha and luma come from MediaArtGlass (read when its
+         * image is bound); the glass under it is this card's measured backdrop (bodyBackdrop) at the
+         * panel dim the refracting card draws with. Only in the unlocked shade, for a row MediaArtGlass
+         * follows; everything else keeps the scene's decision.
+         */
+        io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision mediaInk(boolean nativeMedia) {
+            io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision scene = io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision.SCENE;
+            View r = row.get();
+            if (liveCardGlass != null || r == null || nativeMedia || !SURFACE_SHADE.equals(toneSurface)
+                    || barState == null || barState != Eligibility.BAR_SHADE || lockedShadeOpening()) return scene;
+            float alpha = MediaArtGlass.shadeArtAlpha(r);
+            if (alpha >= .999f) return scene;
+            mediaArtAlpha = alpha;
+            mediaArtLuma = MediaArtGlass.shadeArtLuma(r);
+            float glass = bodyMeasured ? io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.luma(bodyBackdrop[0], bodyBackdrop[1], bodyBackdrop[2]) : Float.NaN;
+            if (Float.isFinite(glass) && io.github.igorcv88.oneuiliquidglass.glass.ShadePanelState.SHADE.dimmed()) glass *= acquireSwapGain();
+            mediaGlassLuma = glass;
+            return io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.media(mediaArtLuma, alpha, glass,
+                    mediaInkShown == scene ? null : mediaInkShown);
+        }
         int driftCount;
         long driftWindowAt;
         /** Set when this row's glass is built: its text may carry its group's tone until the next setForeground. */

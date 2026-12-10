@@ -617,15 +617,62 @@ final class Foreground {
 
     static int apply(View root, boolean swap, boolean lightText, java.util.List<View> tracked,
                      boolean animate, InkAnimator.Timeline transition, View leasedIcon) {
+        return apply(root, swap, lightText, tracked, animate, transition, leasedIcon, Float.NaN, false);
+    }
+    /**
+     * R5d: {@code ownFill}: the walk of a surface whose text views may draw their own solid fill (the
+     * unlocked shade's footer actions under the shelf's walk). Such a view takes the ink of its own fill
+     * over {@code back} (the scene's sRGB luma, NaN unknown), SurfaceInk.onFill, instead of the scene's
+     * swap; a view without a fill that owns its body keeps the scene's decision. Off for every other walk.
+     */
+    static int apply(View root, boolean swap, boolean lightText, java.util.List<View> tracked,
+                     boolean animate, InkAnimator.Timeline transition, View leasedIcon, float back, boolean ownFill) {
         if (tracked != null) tracked.clear();
         if (root == null) return 0;
         host = root.getContext().getPackageName();
         boolean before = animating;
         InkAnimator.Timeline previous = timeline;
         View previousIcon = excludedIcon;
+        boolean previousOwn = ownFillWalk;
+        float previousBack = ownFillBack;
         applying = true; animating = animate; timeline = transition; excludedIcon = leasedIcon;
+        ownFillWalk = ownFill; ownFillBack = back;
         try { return walk(root, swap, lightText, tracked); }
-        finally { applying = false; animating = before; timeline = previous; excludedIcon = previousIcon; }
+        finally {
+            applying = false; animating = before; timeline = previous; excludedIcon = previousIcon;
+            ownFillWalk = previousOwn; ownFillBack = previousBack;
+        }
+    }
+    private static boolean ownFillWalk;
+    private static float ownFillBack = Float.NaN;
+    /** A view's own fill as last read, keyed by its background and size (read again only when either changes). */
+    private static final WeakHashMap<View, long[]> fills = new WeakHashMap<>();
+    private static final WeakHashMap<View, io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision> fillInk = new WeakHashMap<>();
+    private static int fillLogs;
+    /** The swap a text view takes in an own-fill walk: its fill's ink, or the scene's when it has none. */
+    static boolean ownFillSwap(View v, boolean sceneSwap, boolean lightText) {
+        android.graphics.drawable.Drawable bg = v.getBackground();
+        if (bg == null) return sceneSwap;
+        long key = ((long) System.identityHashCode(bg) << 32) ^ ((long) v.getWidth() << 16) ^ v.getHeight()
+                ^ ((long) java.util.Arrays.hashCode(bg.getState()) << 8);
+        long[] cached = fills.get(v);
+        int fill;
+        if (cached != null && cached[0] == key) fill = (int) cached[1];
+        else {
+            fill = DrawnColour.centre(bg);
+            fills.put(v, new long[] {key, fill});
+        }
+        io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision previous = fillInk.get(v);
+        io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision d =
+                io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.onFill(fill, ownFillBack,
+                        previous == io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision.SCENE ? null : previous);
+        if (d != previous) {
+            fillInk.put(v, d);
+            if (fillLogs++ < 24 || io.github.igorcv88.oneuiliquidglass.diagnostics.Probe.trace)
+                io.github.igorcv88.oneuiliquidglass.diagnostics.Probe.log("OWN_FILL_INK", describe(v) + " fill=" + Integer.toHexString(fill)
+                        + " back=" + ownFillBack + " decision=" + d + " from=" + previous + " sceneSwap=" + sceneSwap);
+        }
+        return io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.swap(d, lightText, sceneSwap);
     }
     /** Set by apply(..., animate): the views changed by this walk transition instead of jumping. */
     private static boolean animating;
@@ -800,10 +847,12 @@ final class Foreground {
                             +" privateSurface="+!customSurface(v)+" tracked="+swapped.containsKey(v));
             }
             if (eligible || swapped.containsKey(v) || restoring.containsKey(v)) {
-                changed += ink(new Text((TextView) v), swap && eligible, lightText, swapped, animating) ? 1 : 0;
+                boolean viewSwap = swap && eligible;
+                if (ownFillWalk && eligible) viewSwap = ownFillSwap(v, viewSwap, lightText);
+                changed += ink(new Text((TextView) v), viewSwap, lightText, swapped, animating) ? 1 : 0;
                 Rec record = swapped.get(v);
                 if (record != null) record.custom = !standard(v, false);
-                shadowFor((TextView) v, swap && eligible);
+                shadowFor((TextView) v, viewSwap);
             }
         } else if (v instanceof ImageView && ShelfIconTint.owns((ImageView) v)) {
             // The shade palette owns this glyph, including native-only monochrome icons.

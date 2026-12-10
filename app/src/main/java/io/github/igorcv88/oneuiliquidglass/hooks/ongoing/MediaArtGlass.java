@@ -114,6 +114,58 @@ public final class MediaArtGlass implements View.OnAttachStateChangeListener, Vi
         return media.nativeForeground;
     }
 
+    /**
+     * PR 235 R5d: the media card's composition for its ink (SurfaceInk.media): the art's mean sRGB luma
+     * (NaN unknown) and its drawn alpha (1 when native). Read on the pre-draw that binds a new art image,
+     * never per frame.
+     */
+    public static float shadeArtLuma(View row) {
+        MediaArtGlass media = shadeMedia(row);
+        return media == null ? Float.NaN : media.artLuma;
+    }
+    public static float shadeArtAlpha(View row) {
+        MediaArtGlass media = shadeMedia(row);
+        if (media == null || media.art == null || !media.artLease.held()) return 1f;
+        return media.art.getAlpha() * media.art.getTransitionAlpha();
+    }
+    private static MediaArtGlass shadeMedia(View row) {
+        WeakReference<MediaArtGlass> ref = SHADE_ROWS.get(row);
+        MediaArtGlass media = ref == null ? null : ref.get();
+        if (media == null) return null;
+        View root = media.root.get();
+        return root == null || !root.isShown() ? null : media;
+    }
+    private float artLuma = Float.NaN;
+    private Object artKey;
+    /** The art's image (the largest shown ImageView drawable under the art), identified by its bitmap. */
+    private static android.graphics.drawable.Drawable artImage(View v, int depth) {
+        if (v == null || !v.isShown() || depth > 3) return null;
+        if (v instanceof android.widget.ImageView) return ((android.widget.ImageView) v).getDrawable();
+        if (!(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        android.graphics.drawable.Drawable best = null;
+        int bestArea = 0;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            android.graphics.drawable.Drawable d = artImage(c, depth + 1);
+            int area = c.getWidth() * c.getHeight();
+            if (d != null && area > bestArea) { best = d; bestArea = area; }
+        }
+        return best;
+    }
+    /** Re-reads the art's luma when its image changed; true when the ink may have to change. */
+    private boolean measureArt() {
+        android.graphics.drawable.Drawable d = art == null ? null : artImage(art, 0);
+        Object key = d instanceof android.graphics.drawable.BitmapDrawable ? ((android.graphics.drawable.BitmapDrawable) d).getBitmap() : d;
+        if (key == artKey) return false;
+        artKey = key;
+        float before = artLuma;
+        artLuma = io.github.igorcv88.oneuiliquidglass.hooks.DrawnColour.imageLuma(d);
+        Probe.log("MEDIA_ART_LUMA", "art=" + id(art) + " image=" + (d == null ? "null" : d.getClass().getSimpleName())
+                + " luma=" + fmt(artLuma) + " root=" + id(root.get()));
+        return !(Float.isNaN(before) && Float.isNaN(artLuma)) && Math.abs(before - artLuma) > .005f;
+    }
+
     enum Context { NONE, SHADE, STACK }
 
     private final java.lang.ref.WeakReference<View> root;
@@ -235,6 +287,7 @@ public final class MediaArtGlass implements View.OnAttachStateChangeListener, Vi
         restore("detached", null);
         restoreProbe("detached");
         overlayView = null;
+        artKey = null; artLuma = Float.NaN;
         // WATCHED holds this strongly: a child of the root kept here would keep its weak key
         // (the root, through the parent chain) and the whole card alive. Attach finds it again.
         art = null;
@@ -251,7 +304,12 @@ public final class MediaArtGlass implements View.OnAttachStateChangeListener, Vi
         }
         if (context == Context.SHADE) {
             boolean nativeNow = !artLease.held() || (art.getAlpha() >= 1f && art.getTransitionAlpha() >= 1f);
-            if (nativeNow != nativeForeground) {
+            boolean artChanged = false;
+            if (!nativeNow) {
+                try { artChanged = measureArt(); }
+                catch (RuntimeException | LinkageError e) { artLuma = Float.NaN; Probe.error("MEDIA_ART_LUMA_FAILED", e); }
+            }
+            if (nativeNow != nativeForeground || artChanged) {
                 nativeForeground = nativeNow;
                 View row = anchor == null ? null : anchor.get();
                 if (row != null) {
