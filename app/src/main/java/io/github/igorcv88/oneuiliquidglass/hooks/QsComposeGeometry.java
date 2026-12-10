@@ -88,6 +88,15 @@ final class QsComposeGeometry {
                 Float.intBitsToFloat((int) actual) - Float.intBitsToFloat((int) expected), 0);
     }
 
+    static long rootOrigin(Object node) {
+        Object coord = coordinator(node);
+        if (coord == null) return Long.MIN_VALUE;
+        Method m = localToRoot(coord.getClass());
+        if (m == null) return Long.MIN_VALUE;
+        try { return (Long) m.invoke(coord, 0L); }
+        catch (ReflectiveOperationException | RuntimeException e) { return Long.MIN_VALUE; }
+    }
+
     static boolean alignedInset(float x, float y, int inset) {
         return Math.abs(x - inset) <= 1f && Math.abs(y - inset) <= 1f;
     }

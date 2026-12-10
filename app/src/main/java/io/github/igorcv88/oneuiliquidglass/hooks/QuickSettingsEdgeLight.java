@@ -976,6 +976,7 @@ final class QuickSettingsEdgeLight {
             armIsolation();
             for (Edge e : nodes.values()) {
                 e.spec.token.attempted = false; e.spec.token.drawn = false;
+                e.gridReports = 0; e.gridViewportReports = 0; e.lastGridViewportKey = null;
                 coverage.adopt(e.spec.token);
             }
             for (Spec spec : elements.valuesSnapshot()) coverage.adopt(spec.token);
@@ -1065,20 +1066,36 @@ final class QuickSettingsEdgeLight {
                 + " submitted=" + (tag >= 0f) + " expansion=" + lastExpansion);
     }
 
-    /** Bounded grid viewport transition trace (opt-in trace/diagnostic only, zero cost in trace=0). */
+    private final int[] hostScreenPos = new int[2];
+
+    /** Bounded grid viewport transition trace in real screen coordinates (opt-in trace/diagnostic only). */
     private void logGridViewport(Edge edge, Object node, View hostView, int left, int top,
             int right, int bottom, float tag, int alphaSent) {
         if (edge.gridViewportReports >= 12) return;
         int w = right - left, h = bottom - top;
+        int displayH = hostView == null || hostView.getResources() == null
+                ? 0 : hostView.getResources().getDisplayMetrics().heightPixels;
         int hostH = hostView == null ? 0 : hostView.getHeight();
-        boolean insideViewport = hostH > 0 && top >= 0 && bottom <= hostH;
-        String key = (h / 256) + ":" + insideViewport + ":" + blurPx;
+        int screenTop = Integer.MIN_VALUE, screenBottom = Integer.MIN_VALUE;
+        long rootOrigin = QsComposeGeometry.rootOrigin(node);
+        if (hostView != null && rootOrigin != Long.MIN_VALUE) {
+            hostView.getLocationOnScreen(hostScreenPos);
+            int nodeY = Math.round(Float.intBitsToFloat((int) rootOrigin));
+            screenTop = hostScreenPos[1] + nodeY + top;
+            screenBottom = hostScreenPos[1] + nodeY + bottom;
+        }
+        boolean clippedByDisplay = displayH > 0 && screenTop != Integer.MIN_VALUE
+                && (screenTop < 0 || screenBottom > displayH);
+        boolean overHalfDisplay = displayH > 0 && h > displayH / 2;
+        String key = (h / 256) + ":" + overHalfDisplay + ":" + clippedByDisplay + ":" + blurPx;
         if (key.equals(edge.lastGridViewportKey)) return;
         edge.lastGridViewportKey = key;
         edge.gridViewportReports++;
         Probe.log("QS_GRID_VIEWPORT", "token=" + edge.spec.token.id + " node=" + identity(node)
-                + " bounds=" + left + "," + top + "," + right + "," + bottom
-                + " size=" + w + "x" + h + " hostH=" + hostH + " insideViewport=" + insideViewport
+                + " boundsLocal=" + left + "," + top + "," + right + "," + bottom
+                + " size=" + w + "x" + h + " screenY=" + screenTop + ".." + screenBottom
+                + " hostH=" + hostH + " displayH=" + displayH
+                + " overHalfDisplay=" + overHalfDisplay + " clippedByDisplay=" + clippedByDisplay
                 + " tag=" + tag + " blurPx=" + blurPx + " alpha=" + alphaSent
                 + " expansion=" + lastExpansion);
     }

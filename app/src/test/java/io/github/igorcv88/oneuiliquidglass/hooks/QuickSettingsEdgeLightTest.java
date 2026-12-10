@@ -725,6 +725,24 @@ public final class QuickSettingsEdgeLightTest {
                 edge.suppressed());
     }
 
+    @Test public void gridViewportReportBudgetsResetOnNewPanelSession() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        MutableAdapter adapter = new MutableAdapter();
+        edge.panel(new Controller(host, adapter));
+        Object node = bind(edge);
+        Object e = nodes(edge).get(node);
+        set(e, "gridReports", 8);
+        set(e, "gridViewportReports", 12);
+        set(e, "lastGridViewportKey", "5:true:false:6");
+        adapter.expansionFraction.value = 0f;
+        edge.check();
+        adapter.expansionFraction.value = 1f;
+        edge.check();
+        assertEquals(0, ((Integer) get(e, "gridReports")).intValue());
+        assertEquals(0, ((Integer) get(e, "gridViewportReports")).intValue());
+        assertNull(get(e, "lastGridViewportKey"));
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
