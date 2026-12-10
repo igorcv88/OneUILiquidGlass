@@ -123,6 +123,21 @@ public final class MediaArtGlass implements View.OnAttachStateChangeListener, Vi
         MediaArtGlass media = shadeMedia(row);
         return media == null ? Float.NaN : media.artLuma;
     }
+    /**
+     * PR 235 R5i: {@link #shadeArtLuma}, measuring the bound art now when its luma is not known yet.
+     * Device R5h: the media card's first ink was decided with the art unmeasured (NATIVE) and changed
+     * 95-256 ms later (LIGHT) when this view's own pre-draw measured it; the card's tone pass may run
+     * first in the same frame.
+     */
+    public static float shadeArtLumaNow(View row) {
+        MediaArtGlass media = shadeMedia(row);
+        if (media == null) return Float.NaN;
+        if (Float.isNaN(media.artLuma) && media.art != null && media.artLease.held()) {
+            try { media.measureArt(); }
+            catch (RuntimeException | LinkageError e) { media.artLuma = Float.NaN; Probe.error("MEDIA_ART_LUMA_FAILED", e); }
+        }
+        return media.artLuma;
+    }
     public static float shadeArtAlpha(View row) {
         MediaArtGlass media = shadeMedia(row);
         if (media == null || media.art == null || !media.artLease.held()) return 1f;
