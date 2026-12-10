@@ -1,4 +1,4 @@
-# PR 235 R5e: opening, adaptive blur, closing
+# PR 235 R5e: opening, adaptive blur, closing, shade edge across SDR/P3
 
 Base: `5ec58c87` (R5d). Evidence: handoff of 10/12 (gens 5–20) and the exit addendum (gens 40–42).
 
@@ -156,13 +156,66 @@ The tag carries only three levels (fp16), so a continuous fade cannot be encoded
 - The field and rim difference at the outline remains at matched radii. It is small on light backdrops (rim gain ∝ a − L).
 - At 50/20 (operator not compiled) the radius difference also remains. The chosen configuration is matched.
 
+## 4. Edges lost across the SDR/P3 switch with the shade open (edge addendum)
+
+### Cause (D, gen 66 of the 10/12 edge collection)
+
+- The unlocked shade sampled the compositor's active colour mode once, at `updateShade` (expanded false → true): mode 7. `colorModeFor` then served that cached mode to every card while expanded.
+- Behind the open shade the display went to Display P3 (SurfaceFlinger samples 33.664, 35.812, 37.961: mode 9).
+- From the first P3 sample to the close (5.1 s) there was no `P3_EDGE_ROUTE`, `MATERIAL_ROUTE` or `P3_EDGE_DRAW_STATE`. The cards kept the additive SDR edge (mode 0) on a P3 display.
+- The heads-up does not lose its edge because a 33 ms watcher re-samples the same physical signal (`SurfaceControl.DynamicDisplayInfo.activeColorMode`) and re-routes the view in place (01.405 mode 9, 01.418 `P3_EDGE_DRAW_STATE p3Compat=true`). That watcher is gated to a collapsed shade, so nothing sampled the expanded shade.
+- That the additive edge is clipped in P3 is consistent with the code and the report. It is not a GPU measurement.
+
+### Change (`ShadeColorReconcile` + `HeadsUpHooks`)
+
+A watcher for the open unlocked shade:
+- **Signal and cadence.** It uses the heads-up's signal and cadence (33 ms, 4 ms minimum gap) on the same single worker.
+- **Lifecycle.** It runs only while the shade is expanded, unlocked and compatibility is on, so it never runs at the same time as the heads-up watcher. It starts at open (and at bar state SHADE while expanded) and stops at close or lock; the generation is incremented on stop.
+- **Heads-up unchanged.** Its gate, cadence and code are untouched.
+- **Task change.** A task focus change samples at once. The watcher still covers a switch that comes later or inside the same app.
+
+On each result:
+- A result from an earlier watch is dropped.
+- An unknown mode (-1, failed query) changes nothing: the cache and the cards keep the last valid mode (`SHADE_COLOR_UNKNOWN`, once per run of failures).
+- Otherwise the cache (`shadeActiveColorMode`) takes the mode. Every glass card whose last applied mode differs is routed in place with `applyP3Mode`. That call already sets the compatibility and invalidates the owner view (not only `invalidateSelf`).
+  - No material or blur is released or re-created, and the edge is never disabled.
+  - Cards bound after the change take the current cache; recycled or reset cards are caught on the next sample without a mode change.
+- The HDR listener is unchanged. The route follows the gamut, not the HDR ratio.
+
+Instrumentation, by state change:
+- `SHADE_COLOR_WATCH` start/stop, with samples, failures, changes and maximum query time.
+- `SHADE_COLOR_RECONCILE`: previous and next, changed, compat, routed count, view ids, generation, display ratio, query time, round trip and time since the task change.
+- Per card: `MATERIAL_ROUTE` and `P3_EDGE_ROUTE` (phase `shadeWatch`), and the draw confirmation `P3_EDGE_DRAW_STATE`, whose trace the compatibility change resets.
+
+### Replay (`ShadeColorReplayTest`, D/N)
+
+- 7 → 9 → 7 with 10 cards and no bind: each card is routed once per change, in place (same drawable). Endpoints: mode 0 in sRGB, compat edge mode 3 in P3.
+- A failed query keeps P3.
+- A stale result is dropped.
+- A card bound after the change needs no route.
+- A recycled card is reconciled without a mode change.
+- An HDR ratio of 1 or an oscillating ratio does not decide the gamut.
+- The gate is disjoint from the heads-up's.
+
+### Remaining window (inference, V)
+
+Polling cannot guarantee zero frames: between the physical switch and the next sample there are at most ~33 ms + round trip (~2 ms on the device) + one frame, as on the approved heads-up. Using the premultiplied program in sRGB too would remove the window, but it would change the approved SDR edge, so it is not done.
+
+### Physical test
+
+Stage **SHADE_COLOR** of the same collector:
+- No video or screenshot.
+- Open the shade on the home screen and keep it open. An app that switches the display to P3 comes to the front behind it; then, if possible, return to sRGB with the shade still open.
+- Read-only SurfaceFlinger samples every ~2 s, plus the route lines.
+
 ## Configuration for the physical test (one, fixed)
 
 - Compositor v0.53.0. One install and one userspace restart.
 - App: Estrutura força 0,60, alcance 96, amostras 12, limiar 0,08; `panelblurcap` 50; card radius by rule; refraction, rim, HDR, dim 0.17 / 0.08 as approved.
-- Collector `tools/collect-shade-r5e.sh` has three stages:
+- Collector `tools/collect-shade-r5e.sh` has four stages:
   - **BLUR:** the clock pattern; dump; `radii=matched|matched-structure`.
   - **OPENING:** direct openings over grey, white and black, and an app switch.
   - **EXIT:** a slow bright closing with a reversal, then a dark comparator.
+  - **SHADE_COLOR:** shade held open across SDR → P3 → SDR, without video.
 - Preflight checks the APK hash, the compositor PID and build, the compiled constants (`strength=0.600 reach=96.0 lo=0.080 rule=context taps=12 reads=13`), `TUNING` and `TUNING_SOURCE`.
 - Manual Enter only; no timed ends. The trace is restored. Video is at 3 Mb/s.

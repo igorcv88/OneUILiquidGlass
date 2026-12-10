@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# PR235 R5e: ONE run, ONE configuration fixed in the app beforehand, three stages (BLUR, OPENING, EXIT).
+# PR235 R5e: ONE run, ONE configuration fixed in the app beforehand, four stages (BLUR, OPENING, EXIT, SHADE_COLOR).
 #   Preflight checks the compositor in THIS SurfaceFlinger (v0.53.0, context operator: strength 0.600 reach 96
 #             lo 0.080 taps 12, 13 reads), the APK hash, and reads the module's EFFECTIVE values (TUNING) and
 #             their provenance (TUNING_SOURCE: key=value@app|prop|default[/prop=raw]); it overrides nothing.
@@ -14,6 +14,10 @@
 #   EXIT      one slow closing over a bright app with a reversal, then one over a dark app, in the same stage:
 #             SHADE_EXIT_MILESTONE (per card at shown .5/.25/.1/.02/0: requested and sent alpha, region,
 #             panel colour), SHADE_EXIT_DIM (panel dim converging to the cards' level), GLASS_RELEASED.
+#   SHADE_COLOR no video, no screenshot. Shade opened on the home screen and kept open while an app that switches
+#             the display to Display P3 comes to the front, then (if possible) back to sRGB, shade still open.
+#             The physical mode is sampled read-only from SurfaceFlinger's Wide-Color section every ~2 s;
+#             SHADE_COLOR_WATCH / SHADE_COLOR_RECONCILE / MATERIAL_ROUTE / P3_EDGE_DRAW_STATE record the route.
 # Manual: Enter starts/ends a stage, p skips. No UI automation, no timed ends, no setprop except trace (restored),
 # no import, no restart, no setting changed mid-run. Files in Download; video at 3 Mb/s keeps the archive small.
 set -uo pipefail
@@ -51,6 +55,19 @@ stop_video(){
     [[ -s "$W/$CURRENT.mp4" ]] || rm -f "$W/$CURRENT.mp4"
     su -c "rm -f '$R/$CURRENT.mp4'" >/dev/null 2>&1 || true
   fi
+}
+# Physical mode from SurfaceFlinger's Wide-Color section (read only), not DisplayManager's logical mode.
+# A sample every ~2 s brackets a persistent missing edge; it is not frame timing.
+observe(){
+  local id=$1 n=0 rc
+  while :; do
+    n=$((n+1))
+    printf '\nBEGIN_SAMPLE stage=%s n=%s wall=%s uptime=%s\n' "$id" "$n" "$(date '+%Y-%m-%dT%H:%M:%S.%3N%z')" "$(cat /proc/uptime)" >> "$W/$id.display-samples.txt"
+    su -c '/system/bin/dumpsys -t 3 SurfaceFlinger' > "$W/sf-sample.tmp" 2>> "$W/errors.log"; rc=$?
+    grep -a -E 'Current color mode:|DisplayRenderIntent:|DisplayHdrRenderIntent:' "$W/sf-sample.tmp" >> "$W/$id.display-samples.txt"
+    printf 'END_SAMPLE rc=%s wall=%s uptime=%s\n' "$rc" "$(date '+%Y-%m-%dT%H:%M:%S.%3N%z')" "$(cat /proc/uptime)" >> "$W/$id.display-samples.txt"
+    sleep 2
+  done
 }
 stop_watch(){ [[ -z "$WATCHJOB" ]] || { kill "$WATCHJOB" 2>/dev/null; wait "$WATCHJOB" 2>/dev/null; WATCHJOB=; }; }
 cleanup(){
@@ -193,7 +210,7 @@ if [[ -n "$mism" ]]; then
   read -r answer || exit 1; [[ "$answer" != [pP]* ]] || exit 0
 else mark TUNING_MATCH; fi
 stage(){
- # stage ID video(0/1) watch(0/1) instructions
+ # stage ID video(0/1) watch(0 none, 1 tag dump, 2 display mode samples) instructions
  local id=$1 video=$2 watch=$3 text=$4 answer
  CURRENT=$id
  printf '\n=== %s ===\n%s\nEnter inicia; p pula. Faça a sequência inteira e volte ao Termux só no fim. ' "$id" "$text"
@@ -203,7 +220,7 @@ stage(){
  if (( video )); then
    su -c "echo \$\$ > '$R/screenrecord.pid'; exec /system/bin/screenrecord --size 720x1560 --bit-rate 3000000 --time-limit 180 '$R/$id.mp4'" > "$W/$id.screenrecord.log" 2>&1 & VIDJOB=$!
  fi
- if (( watch )); then watch_tag "$id" & WATCHJOB=$!; fi
+ if (( watch == 1 )); then watch_tag "$id" & WATCHJOB=$!; elif (( watch == 2 )); then observe "$id" & WATCHJOB=$!; fi
  printf 'Coleta ativa. Enter encerra quando terminar.\n'
  read -r answer || exit 1
  mark "END_$id"; stop_watch; stop_video
@@ -250,4 +267,16 @@ grep -o -E 'event=[A-Z_]+' "$W/EXIT.key.log" | sort | uniq -c > "$W/EXIT.counts.
 cat "$W/EXIT.counts.txt" "$W/EXIT.summary.txt" 2>/dev/null
 printf '\nNo fechamento claro, conteúdo e cápsula sumiram juntos, sem cápsula clara restante, sem corte nem flash (s/n)? '
 read -r ok || exit 1; printf 'user_exit_ok=%s\n' "$ok" > "$W/exit-verdict.txt"
+stage SHADE_COLOR 0 2 'Sem gravar a tela. Na tela inicial, abra a central direto nas notificações e MANTENHA-A aberta. Com ela aberta, abra o Instagram (ou o app que leva a tela a P3) por trás, observe as bordas dos cartões por alguns segundos; se possível, volte à tela inicial (sRGB) ainda com a central aberta e observe de novo. Só então feche. Não espere notificação para recuperar nada.'
+awk '/BEGIN_SHADE_COLOR/{on=1} /END_SHADE_COLOR/{on=0} on' "$W/trace.log" | grep -a -E 'event=(SHADE_COLOR_WATCH|SHADE_COLOR_RECONCILE|SHADE_COLOR_UNKNOWN|SHADE_COLOR_WATCH_FAILED|MATERIAL_ROUTE|P3_EDGE_ROUTE|P3_EDGE_DRAW_STATE|PREMUL_EDGE_DRAWN|GLASS_EDGE_DRAWN|HDR_EDGE_DISPLAY|HDR_EDGE_DRAWN|GLASS_RELEASED|BACKDROP_EVENT|SHADE) ' > "$W/SHADE_COLOR.key.log" || true
+grep -o -E 'event=[A-Z0-9_]+' "$W/SHADE_COLOR.key.log" | sort | uniq -c > "$W/SHADE_COLOR.counts.txt" || true
+{
+  printf 'physical modes (SF): '; grep -a -o -E 'Current color mode: *[A-Za-z0-9_:() ]+' "$W/SHADE_COLOR.display-samples.txt" 2>/dev/null | uniq -c | tr '\n' ' '; echo
+  printf 'reconciles: '; grep -o -E 'event=SHADE_COLOR_RECONCILE .*' "$W/SHADE_COLOR.key.log" | grep -o -E 'previous=-?[0-9]+ next=-?[0-9]+ changed=[a-z]+ compat=[a-z]+ routed=[0-9]+' | tr '\n' ';'; echo
+  printf 'unknown=%s releases=%s\n' "$(grep -c 'event=SHADE_COLOR_UNKNOWN' "$W/SHADE_COLOR.key.log")" "$(grep -c 'event=GLASS_RELEASED' "$W/SHADE_COLOR.key.log")"
+  printf 'watch: '; grep -o -E 'event=SHADE_COLOR_WATCH state=stop.*' "$W/SHADE_COLOR.key.log" | tr '\n' ';'; echo
+} > "$W/SHADE_COLOR.summary.txt"
+cat "$W/SHADE_COLOR.counts.txt" "$W/SHADE_COLOR.summary.txt" 2>/dev/null
+printf '\nCom a central aberta, as bordas ficaram presentes o tempo todo, nos dois sentidos (SDR->P3 e de volta), sem fechar nem chegar notificação (s/n)? '
+read -r ok || exit 1; printf 'user_shade_color_ok=%s\n' "$ok" > "$W/shade-color-verdict.txt"
 mark SESSION_END
