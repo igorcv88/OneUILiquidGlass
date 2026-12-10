@@ -263,20 +263,20 @@
     "Com que frequência a central desbloqueada aberta lê o fundo enquanto nenhuma mudança está pendente (cadência de detecção), em ms. As confirmações são separadas e não mudam (300 ms para perda grave, 900 ms para moderada, 1800 ms para remover uma correção); uma cadência menor só percebe a mudança antes. 900 é a cadência do PR 233. Experimento da rodada R2. Ao vivo."
   ],
   "sf.srstruct": [
-    "Round R5. Structure suppression on the unlocked shade's blur, for the panel and the refracting cards alike. Where the blurred backdrop still shows a large high-contrast structure (a clock, bars), the luma moves toward the local mean over a disc around the pixel; the chroma left by the blur is kept, so colours stay where they are, and the panel radius does not change. 0 emits nothing (compositor identical to optics 29). Needs the refracting material with the native filter. Initial reference 0.85.",
-    "Rodada R5. Supressão de estruturas no blur da central desbloqueada, igual para o painel e para os cartões refrativos. Onde o fundo desfocado ainda mostra uma estrutura grande de alto contraste (um relógio, faixas), o brilho vai para a média local de um disco em volta do pixel; a croma deixada pelo blur é mantida, então as cores ficam onde estão, e o raio do painel não muda. 0 não emite nada (compositor idêntico ao optics 29). Exige o material refrativo com filtragem nativa. Referência inicial 0,85."
+    "Round R5e. Structure suppression on the unlocked shade's blur, for the panel and the refracting cards alike. Where the blurred backdrop still shows a large high-contrast structure (a clock, bars), the luma moves toward the mean of a broad context (three rings), by the same proportion in the structure's core and at its edges; the chroma left by the blur is kept, so colours stay where they are, and the panel radius does not change. 0 emits nothing (compositor identical to optics 29). Needs the refracting material with the native filter. Reference 0.6.",
+    "Rodada R5e. Supressão de estruturas no blur da central desbloqueada, igual para o painel e para os cartões refrativos. Onde o fundo desfocado ainda mostra uma estrutura grande de alto contraste (um relógio, faixas), o brilho vai para a média de um contexto amplo (três anéis), na mesma proporção no núcleo e nas bordas da estrutura; a croma deixada pelo blur é mantida, então as cores ficam onde estão, e o raio do painel não muda. 0 não emite nada (compositor idêntico ao optics 29). Exige o material refrativo com o filtro nativo. Referência 0,6."
   ],
   "sf.srstructreach": [
-    "Round R5. Radius in screen px of the disc over which the structure suppression measures the local contrast and takes the mean (16–96). Larger reaches larger structures and softens their limits more. Reference 48.",
-    "Rodada R5. Raio em px de tela do disco em que a supressão de estruturas mede o contraste local e calcula a média (16–96). Maior alcança estruturas maiores e suaviza mais os limites. Referência 48."
+    "Round R5e. Radius in screen px of the middle ring of the context over which the structure suppression takes the mean; the other rings sit at half and twice it (16–96). Larger reaches larger structures. Reference 96.",
+    "Rodada R5e. Raio em px de tela do anel do meio do contexto em que a supressão de estruturas calcula a média; os outros anéis ficam na metade e no dobro (16–96). Maior alcança estruturas maiores. Referência 96."
   ],
   "sf.srstructlo": [
-    "Round R5. Relative luma deviation (deviation / (mean + 0.06)) at which the structure suppression starts; it is full 0.17 above (0.02–0.3). Lower also flattens soft luminance steps. Reference 0.08.",
-    "Rodada R5. Desvio relativo de luma (desvio / (média + 0,06)) a partir do qual a supressão de estruturas começa; plena 0,17 acima (0,02–0,3). Menor também achata degraus suaves de luminância. Referência 0,08."
+    "Round R5e. Relative contrast of the pixel to its context (|luma - mean| / (mean + 0.06)) at which the structure suppression is full; below it the suppression falls to zero on a uniform area (0.02–0.3). Reference 0.08.",
+    "Rodada R5e. Contraste relativo do pixel com o contexto (|luma - média| / (média + 0,06)) a partir do qual a supressão de estruturas é plena; abaixo, ela cai a zero numa área uniforme (0,02–0,3). Referência 0,08."
   ],
   "sf.srstructtaps": [
-    "Round R5. Extra texture reads per pixel covered by the shade for the structure suppression: 4, 6, 8 (reference: 9 reads in all, against 1 without it) or 12. Fewer is cheaper but leaves more of the fixed sampling pattern.",
-    "Rodada R5. Leituras extras da textura por pixel coberto pela central para a supressão de estruturas: 4, 6, 8 (referência: 9 leituras no total, contra 1 sem ela) ou 12. Menos é mais barato, mas deixa mais do padrão fixo de amostragem."
+    "Round R5e. Extra texture reads per pixel covered by the shade for the structure suppression: 4, 6, 8 or 12 (reference: 13 reads in all, against 1 without it). Fewer is cheaper but leaves more of the fixed sampling pattern.",
+    "Rodada R5e. Leituras extras da textura por pixel coberto pela central para a supressão de estruturas: 4, 6, 8 ou 12 (referência: 13 leituras no total, contra 1 sem ela). Menos é mais barato, mas deixa mais do padrão fixo de amostragem."
   ],
   "sf.srstructdiag": [
     "Round R5. Compiles a diagnostic into the structure suppression: red shows its weight, blue marks the panel the compositor recognised. 0 leaves it out of every program. Turn it off after the check.",

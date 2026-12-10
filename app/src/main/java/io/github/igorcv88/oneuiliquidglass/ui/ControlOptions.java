@@ -14,6 +14,7 @@ final class ControlOptions {
             case "4": return R.string.control_option_1b6453892473;
             case "6": return R.string.control_option_c1dfd96eea8c;
             case "8": return R.string.control_option_fe5dbbcea5ce;
+            case "9 leituras por pixel": return R.string.control_option_dc54e93b19bb;
             case "Abaixo do limite": return R.string.control_option_20d73871dda7;
             case "Acompanha o cartão durante gestos": return R.string.control_option_3c5d28cf50f3;
             case "Adaptativa": return R.string.control_option_8d954776f1cd;
@@ -71,7 +72,6 @@ final class ControlOptions {
             case "Lente suave": return R.string.control_option_c908bfdb54ef;
             case "Ligado": return R.string.control_option_45a84ec51636;
             case "Luminância da borda": return R.string.control_option_18f5e7ca18f6;
-            case "Maior custo": return R.string.control_option_9a1b75ba758e;
             case "Mais seguro, some com mais frequência": return R.string.control_option_580a7b605fb0;
             case "Mantém a cor automática atual do sistema": return R.string.control_option_d0d686e5e4d9;
             case "Mantém os ícones como o sistema os desenhou": return R.string.control_option_b6339a07c37d;
@@ -108,7 +108,7 @@ final class ControlOptions {
             case "Qualquer toque": return R.string.control_option_5e752f3cd7ac;
             case "Quatro cantos": return R.string.control_option_5a83874989ff;
             case "Raio único": return R.string.control_option_808eb0b380d3;
-            case "Referência: 9 leituras por pixel": return R.string.control_option_7985ab762c41;
+            case "Referência: 13 leituras por pixel": return R.string.control_option_675a16e6fe98;
             case "Região do sistema; padrão atual": return R.string.control_option_0098cc642404;
             case "Região inteira já no primeiro quadro": return R.string.control_option_326b1b817735;
             case "Remove mais estrutura; formas grandes ficam mais suaves": return R.string.control_option_d28c21104d9d;
