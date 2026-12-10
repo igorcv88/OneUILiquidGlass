@@ -1313,8 +1313,9 @@ final class QuickSettingsEdgeLight {
     }
 
     synchronized void configure(int blur) {
-        if (blurPx == blur) return;
-        blurPx = Math.max(1, Math.min(32, blur));
+        int clamped = QuickSettingsGlass.edgeBlurPx(blur);
+        if (blurPx == clamped) return;
+        blurPx = clamped;
         try {
             for (Edge e : nodes.values()) if (e.bridge != null && e.tag >= 0f) {
                 float t=e.tag;

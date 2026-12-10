@@ -557,6 +557,17 @@ public final class QuickSettingsEdgeLightTest {
         }
     }
 
+    @Test public void configureEnforcesSingleSamplerBlurFloorForGridAndTiles() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
+        edge.configure(6);
+        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
+        edge.configure(1);
+        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
+        edge.configure(14);
+        assertEquals(14, ((Integer) get(edge, "blurPx")).intValue());
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
