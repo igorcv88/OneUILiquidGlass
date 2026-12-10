@@ -22,6 +22,7 @@ final class QsLitRims {
         long blockedSession = Long.MIN_VALUE;
         long transientSession = Long.MIN_VALUE;
         int recoveries;
+        int consecutiveTransient;
     }
 
     /** Whether this box's outline may be attenuated (its optics drew). */
@@ -40,9 +41,10 @@ final class QsLitRims {
 
     /**
      * Separates transient zero-corner geometry frames (e.g. closing Wi-Fi/Bluetooth submenus)
-     * from hardware/shader failures: transient geometry restores the full rim for that frame
-     * without permanently blocking re-attenuation for the rest of the session, while bounding
-     * per-session recoveries to prevent per-frame oscillation.
+     * from hardware/shader failures: a single isolated transient frame on an already-lit box
+     * avoids flashing the full Compose outline and forcing two waves of recomposition; two
+     * consecutive invalid frames still fail closed and restore the full outline without
+     * permanently blocking same-session recovery (bounded per session to prevent oscillation).
      */
     synchronized boolean report(Object box, boolean drawn, long session, boolean transientGeometry) {
         if (box == null) return false;
@@ -52,6 +54,7 @@ final class QsLitRims {
             boxes.put(box, s);
         }
         if (drawn) {
+            s.consecutiveTransient = 0;
             if (s.lit || s.blockedSession == session) return false;
             if (s.transientSession == session) {
                 if (s.recoveries >= MAX_RECOVERIES_PER_SESSION) return false;
@@ -60,16 +63,21 @@ final class QsLitRims {
             s.lit = true;
             return true;
         }
-        boolean wasLit = s.lit;
-        s.lit = false;
         if (transientGeometry) {
             if (s.transientSession != session) {
                 s.transientSession = session;
                 s.recoveries = 0;
             }
-        } else {
-            s.blockedSession = session;
+            s.consecutiveTransient++;
+            if (s.lit && s.consecutiveTransient == 1) return false;
+            boolean wasLit = s.lit;
+            s.lit = false;
+            return wasLit;
         }
+        s.consecutiveTransient = 0;
+        boolean wasLit = s.lit;
+        s.lit = false;
+        s.blockedSession = session;
         return wasLit;
     }
 

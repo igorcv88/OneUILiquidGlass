@@ -42,9 +42,10 @@ public class QsLitRimsTest {
     }
 
     /**
-     * Transient zero-corner frames when closing Wi-Fi / Bluetooth popups restore the full rim
-     * for that frame, then allow the box to re-attenuate in the same session once valid geometry
-     * returns, while bounding per-session recovery against infinite oscillation.
+     * A single isolated transient zero-corner frame on return from Wi-Fi / Bluetooth submenus
+     * avoids flashing the full Compose rim and forcing two waves of recomposition. Two
+     * consecutive invalid frames still fail closed and restore the full rim, then allow
+     * same-session recovery once valid geometry returns.
      */
     @Test public void transientInvalidCornerAllowsSameSessionRecoveryAcrossSubmenuCycles() {
         QsLitRims r = new QsLitRims();
@@ -52,27 +53,27 @@ public class QsLitRimsTest {
         assertTrue(r.report(wifiTile, true, 12));
         assertTrue(r.report(btTile, true, 12));
 
-        // Wi-Fi closes -> 1 transient flat frame -> real shape arrives -> recovers.
-        assertTrue(r.report(wifiTile, false, 12, true));
-        assertFalse(r.lit(wifiTile));
-        assertTrue(r.report(wifiTile, true, 12, false));
+        // Single transient flat frame on Wi-Fi close: holds attenuated rim without flicker/recompose.
+        assertFalse(r.report(wifiTile, false, 12, true));
+        assertTrue(r.lit(wifiTile));
+        assertFalse(r.report(wifiTile, true, 12, false));
         assertTrue(r.lit(wifiTile));
 
-        // Bluetooth closes -> 1 transient flat frame -> real shape arrives -> recovers.
+        // Two consecutive flat frames still fail closed, then recover in the same session.
+        assertFalse(r.report(btTile, false, 12, true));
         assertTrue(r.report(btTile, false, 12, true));
         assertFalse(r.lit(btTile));
         assertTrue(r.report(btTile, true, 12, false));
         assertTrue(r.lit(btTile));
 
         // Reverse order in the same session still recovers.
-        assertTrue(r.report(btTile, false, 12, true));
-        assertTrue(r.report(btTile, true, 12, false));
+        assertFalse(r.report(wifiTile, false, 12, true));
         assertTrue(r.report(wifiTile, false, 12, true));
         assertTrue(r.report(wifiTile, true, 12, false));
         assertTrue(r.lit(wifiTile));
         assertTrue(r.lit(btTile));
 
-        // Non-transient hardware/shader failure still permanently blocks the session.
+        // Non-transient hardware/shader failure still immediately and permanently blocks the session.
         assertTrue(r.report(wifiTile, false, 12, false));
         assertFalse(r.lit(wifiTile));
         assertFalse(r.report(wifiTile, true, 12, false));
@@ -85,6 +86,7 @@ public class QsLitRimsTest {
         assertTrue(r.report(tile, true, 5));
         int recoveries = 0;
         for (int i = 0; i < 20; i++) {
+            r.report(tile, false, 5, true);
             r.report(tile, false, 5, true);
             if (r.report(tile, true, 5, false)) recoveries++;
         }

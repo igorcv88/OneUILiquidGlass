@@ -584,7 +584,7 @@ final class QuickSettingsEdgeLight {
         }
         if (e != null && e.spec == s) return;
         if (e != null && e.spec.token.role.equals(s.token.role)) {
-            e.park();
+            if (!QsDetailOwner.outer(s.token.role)) e.park();
             e.awaitingVisibleDraw = false;
             e.spec = s;
             associatePopup(e, null);
@@ -601,19 +601,34 @@ final class QuickSettingsEdgeLight {
                     "element=" + identity(element) + " node=" + identity(node));
     }
 
-    private synchronized void unbind(Object node) {
-        detailProbe.detach(node);
-        popupNodes.remove(node);
-        popupCoverage.remove(node);
-        Edge e = nodes.isEmpty() ? null : nodes.remove(node);
-        if (e != null) {
-            if (QsDetailOwner.POPUP_ROLE.equals(e.spec.token.role)) {
-                for (Edge other : nodes.values()) {
-                    if (other.popupDetailOwner != null && other.popupDetailOwner.get() == node)
-                        other.popupDetailOwner = null;
+    private void unbind(Object node) {
+        List<Object> restorePopupTiles = null;
+        synchronized (this) {
+            detailProbe.detach(node);
+            popupNodes.remove(node);
+            popupCoverage.remove(node);
+            Edge e = nodes.isEmpty() ? null : nodes.remove(node);
+            if (e != null) {
+                if (QsDetailOwner.POPUP_ROLE.equals(e.spec.token.role)) {
+                    for (Map.Entry<Object, Edge> en : nodes.entrySet()) {
+                        Edge other = en.getValue();
+                        if (other.popupDetailOwner != null && other.popupDetailOwner.get() == node) {
+                            other.popupDetailOwner = null;
+                            if (en.getKey() != null) {
+                                if (restorePopupTiles == null) restorePopupTiles = new ArrayList<>(2);
+                                restorePopupTiles.add(en.getKey());
+                            }
+                        }
+                    }
                 }
+                recycleNode(e);
             }
-            recycleNode(e);
+        }
+        if (restorePopupTiles != null && invalidateDraw != null) {
+            for (Object inner : restorePopupTiles) {
+                try { invalidateDraw.invoke(null, inner); }
+                catch (ReflectiveOperationException | RuntimeException ex) { Probe.error("QS_EDGE_REDRAW_FAILED", ex); }
+            }
         }
     }
 
@@ -1018,6 +1033,7 @@ final class QuickSettingsEdgeLight {
                 continue;
             }
             if (container(e)) {
+                boolean hadPopupOwner = e.popupDetailOwner != null;
                 if (surroundedByActivePopupDetail(e, true)) {
                     e.park();
                     publishPopupCoverage(e, false);
@@ -1025,6 +1041,10 @@ final class QuickSettingsEdgeLight {
                 }
                 int current = edgeAlpha(f * traversal.alpha(entry.getKey()));
                 if (e.bridge.drawable.getAlpha() != current) e.bridge.drawable.setAlpha(current);
+                if (hadPopupOwner && current > 0 && invalidateDraw != null) {
+                    try { invalidateDraw.invoke(null, entry.getKey()); }
+                    catch (ReflectiveOperationException | RuntimeException ex) { Probe.error("QS_EDGE_REDRAW_FAILED", ex); }
+                }
                 if (current == 0) publishPopupCoverage(e, false);
                 continue;
             }

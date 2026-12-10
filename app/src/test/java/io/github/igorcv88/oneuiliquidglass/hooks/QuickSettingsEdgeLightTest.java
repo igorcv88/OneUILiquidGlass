@@ -544,16 +544,20 @@ public final class QuickSettingsEdgeLightTest {
             assertEquals("refresh must not unpark surrounded inner tile", 0, tileBlurs[idx].getAlpha());
             assertTrue("other tile stays visible", tileBlurs[1 - idx].getAlpha() > 0);
 
-            // Popup-detail detaches -> inner tile recovers SF + transient zero-corner recovery.
+            // Popup-detail detaches -> inner tile invalidates retained display list and recovers SF.
+            DrawInvalidation.count = 0;
+            set(edge, "invalidateDraw", DrawInvalidation.class.getMethod("invalidate", Object.class));
             call(edge, "unbind", new Class<?>[]{Object.class}, detailNode);
+            assertEquals("unbinding popup-detail must immediately invalidate inner tile display list",
+                    1, DrawInvalidation.count);
             call(edge, "refresh", new Class<?>[0]);
             assertTrue("tile SF alpha restores after popup closes", tileBlurs[idx].getAlpha() > 0);
 
-            // Simulate 1 transient zero-corner frame on return to grid, then valid draw.
-            assertTrue(rims.report(tileBoxes[idx], false, 1L, true));
-            assertFalse(rims.lit(tileBoxes[idx]));
-            assertTrue(rims.report(tileBoxes[idx], true, 1L, false));
-            assertTrue("tile litRim must recover after popup close", rims.lit(tileBoxes[idx]));
+            // Simulate 1 transient zero-corner frame on return to grid: holds attenuated rim without flicker.
+            assertFalse(rims.report(tileBoxes[idx], false, 1L, true));
+            assertTrue("single transient zero-corner frame must not flicker rim", rims.lit(tileBoxes[idx]));
+            assertFalse(rims.report(tileBoxes[idx], true, 1L, false));
+            assertTrue("tile litRim stays active after popup close", rims.lit(tileBoxes[idx]));
         }
     }
 
