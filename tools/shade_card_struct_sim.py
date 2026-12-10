@@ -133,8 +133,8 @@ def field(qx, qy, hs, r, band_f=0.60, amp=0.30, l0=0.03, g=2.0):
 
 def bilinear(img, x, y):
     """Bilinear read clamped to the texture (textureLod on a clamp-to-edge texture). The integer cell
-    is clamped after the conversion as well, with min/max rather than np.clip: CI's runner indexed one
-    past the last row through two np.clip calls that the host (numpy 2.2.6 and 2.5.3) never did."""
+    is clamped and asserted: on CI's Python 3.14 a NumPy 2.2.6 built from source (no cp314 wheel)
+    indexed one row past a cell that the assert had just bounded; CI now installs a binary wheel."""
     x = np.asarray(x, np.float64); y = np.asarray(y, np.float64)
     assert np.isfinite(x).all() and np.isfinite(y).all(), "non-finite sample coordinate"
     h, w = img.shape[0], img.shape[1]
