@@ -73,18 +73,28 @@ final class QsComposeGeometry {
         float alpha = 1f;
         Object coordinator = coordinator(node);
         Object layout = Reflect.read(coordinator, "layoutNode");
-        if (Boolean.FALSE.equals(get(coordinator, "isAttached"))
+        if (Boolean.FALSE.equals(attached(coordinator))
                 || Boolean.FALSE.equals(get(layout, "isPlaced"))) return 0f;
         for (int i = 0; coordinator != null && i < MAX_ANCESTORS; i++, coordinator = parent(coordinator)) {
-            Object layer = Reflect.read(coordinator, "layer");
-            Object source = Reflect.read(layer, "graphicsLayer");
-            if (source == null) source = Reflect.read(layer, "renderNode");
-            if (source == null) continue;
-            Object value = get(source, "getAlpha");
-            if (value instanceof Number) alpha *= ((Number) value).floatValue();
+            alpha *= ownAlpha(coordinator);
             if (alpha <= 0f) return 0f;
         }
         return Float.isFinite(alpha) ? Math.max(0f, Math.min(1f, alpha)) : 0f;
+    }
+
+    private static Object attached(Object coordinator) {
+        Object value = get(coordinator, "isAttached$1");
+        return value != null ? value : get(coordinator, "isAttached");
+    }
+
+    private static float ownAlpha(Object coordinator) {
+        Object layer = Reflect.read(coordinator, "layer");
+        Object source = Reflect.read(layer, "graphicsLayer");
+        if (source == null) source = Reflect.read(layer, "renderNode");
+        if (source == null) return 1f;
+        Object value = Reflect.read(Reflect.read(source, "impl"), "alpha");
+        if (!(value instanceof Number)) value = get(source, "getAlpha");
+        return value instanceof Number ? ((Number) value).floatValue() : 1f;
     }
 
     static final class Traversal {

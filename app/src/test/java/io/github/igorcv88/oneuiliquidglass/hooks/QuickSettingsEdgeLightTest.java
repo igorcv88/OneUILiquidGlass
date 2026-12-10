@@ -472,6 +472,124 @@ public final class QuickSettingsEdgeLightTest {
         call(edge,"bind",new Class<?>[]{Object.class,Object.class},element,node);
         assertNotNull(get(nodes(edge).get(node),"bridge"));assertTrue(d.isVisible());
     }
+
+    /**
+     * Front B1+B2: PopupDetailSceneKt#DetailBG (popup-detail) owns optics directly with its
+     * RoundedCornerShape and parks any surrounded inner container so there is no double border;
+     * when the popup closes, tiles recover SF + AGSL + litRim across Wi-Fi <-> Bluetooth cycles.
+     */
+    @Test public void popupDetailOwnsOpticsParksInnerTileAndRecoversAfterCloseInBothOrders() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        edge.panel(new Controller(host, new Adapter()));
+        edge.optics(new QsCapsuleOptics(), () -> false);
+        set(edge, "getSize", PopupScope.class.getMethod("size"));
+        set(edge, "getDensity", PopupScope.class.getMethod("density"));
+        set(edge, "drawContext", PopupScope.class.getMethod("context"));
+        set(edge, "contextCanvas", DrawContext.class.getMethod("canvas"));
+        set(edge, "nativeCanvas", CanvasWrapper.class.getField("raw"));
+        set(edge, "topStart", Shape.class.getField("corner"));
+        set(edge, "toPx", Corner.class.getMethod("radius", Object.class, long.class));
+        set(edge, "surrounds", (QuickSettingsEdgeLight.Surrounds) (outer, inner, w, h, inset) -> {
+            PopupCoordinator o = ((PopupNode) outer).coordinator;
+            PopupCoordinator i = ((PopupNode) inner).coordinator;
+            if (!QsComposeGeometry.popupSizeMatches(o.w, o.h, w, h, inset)) return false;
+            int bits = Float.floatToRawIntBits(inset);
+            long localInset = ((long) bits << 32) | (bits & 0xffffffffL);
+            return QsComposeGeometry.alignedPopupOrigin(o.localToRoot_MK_Hz9U(localInset), i.localToRoot_MK_Hz9U(0L));
+        });
+
+        QsLitRims rims = new QsLitRims();
+        Object wifiBox = new Object(), btBox = new Object();
+        Object wifiEl = new Object(), btEl = new Object();
+        PopupNode wifiNode = new PopupNode(1312, 1372, 104f, 204f);
+        PopupNode btNode = new PopupNode(1312, 1372, 104f, 204f);
+        QsOpticsCoverage.Token wifiTok = edge.selected("container");
+        wifiTok.box = new WeakReference<>(wifiBox);
+        QsOpticsCoverage.Token btTok = edge.selected("container");
+        btTok.box = new WeakReference<>(btBox);
+        edge.element(wifiEl, new Shape(), 1.25f, 1f, wifiTok);
+        edge.element(btEl, new Shape(), 1.25f, 1f, btTok);
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, wifiEl, wifiNode);
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, btEl, btNode);
+
+        BlurDrawable wifiBlur = seed(edge, wifiNode);
+        BlurDrawable btBlur = seed(edge, btNode);
+        rims.report(wifiBox, true, 1L);
+        rims.report(btBox, true, 1L);
+
+        edge.onOptics((token, drawn, session) -> {
+            Object box = token.box == null ? null : token.box.get();
+            boolean transientGeom = !drawn && "invalid-corner-radius".equals(token.fallback);
+            rims.report(box, drawn, session, transientGeom);
+        });
+
+        // Open Wi-Fi popup-detail surrounding wifiNode (outer 1320x1380 at 100,200; inner 1312x1372 at 104,204; inset=4).
+        // Repeat for Bluetooth and reverse order in the same session.
+        PopupNode[] tileNodes = {wifiNode, btNode};
+        BlurDrawable[] tileBlurs = {wifiBlur, btBlur};
+        Object[] tileBoxes = {wifiBox, btBox};
+        for (int idx : new int[]{0, 1, 1, 0}) {
+            Object detailEl = new Object();
+            PopupNode detailNode = new PopupNode(1320, 1380, 100f, 200f);
+            edge.element(detailEl, new Shape(), 0f, 1f, edge.selected(QsDetailOwner.POPUP_ROLE));
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, detailEl, detailNode);
+
+            // Inner container draw while surrounded by active popup-detail must park its SF region.
+            PopupScope innerScope = new PopupScope(1312, 1372, 3.2f, true);
+            call(edge, "draw", new Class<?>[]{Object.class, Object.class}, tileNodes[idx], innerScope);
+            assertEquals("surrounded inner tile must park SF region", 0, tileBlurs[idx].getAlpha());
+
+            // Refresh must keep inner tile parked while popup-detail is active.
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals("refresh must not unpark surrounded inner tile", 0, tileBlurs[idx].getAlpha());
+            assertTrue("other tile stays visible", tileBlurs[1 - idx].getAlpha() > 0);
+
+            // Popup-detail detaches -> inner tile recovers SF + transient zero-corner recovery.
+            call(edge, "unbind", new Class<?>[]{Object.class}, detailNode);
+            call(edge, "refresh", new Class<?>[0]);
+            assertTrue("tile SF alpha restores after popup closes", tileBlurs[idx].getAlpha() > 0);
+
+            // Simulate 1 transient zero-corner frame on return to grid, then valid draw.
+            assertTrue(rims.report(tileBoxes[idx], false, 1L, true));
+            assertFalse(rims.lit(tileBoxes[idx]));
+            assertTrue(rims.report(tileBoxes[idx], true, 1L, false));
+            assertTrue("tile litRim must recover after popup close", rims.lit(tileBoxes[idx]));
+        }
+    }
+
+    public static final class PopupNode {
+        final PopupCoordinator coordinator;
+        PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
+    }
+    public static final class PopupCoordinator {
+        final PopupLayer layer = new PopupLayer();
+        final PopupLayout layoutNode = new PopupLayout();
+        PopupCoordinator wrappedBy;
+        final int w, h;
+        final float x, y;
+        boolean attached = true;
+        PopupCoordinator(int w, int h, float x, float y) { this.w = w; this.h = h; this.x = x; this.y = y; }
+        public boolean isAttached$1() { return attached; }
+        public long getSize_YbymL2g() { return ((long) w << 32) | (h & 0xffffffffL); }
+        public long localToRoot_MK_Hz9U(long offset) {
+            float dx = Float.intBitsToFloat((int) (offset >>> 32));
+            float dy = Float.intBitsToFloat((int) offset);
+            return ((long) Float.floatToRawIntBits(x + dx) << 32) | (Float.floatToRawIntBits(y + dy) & 0xffffffffL);
+        }
+    }
+    public static final class PopupLayer { final PopupGraphics graphicsLayer = new PopupGraphics(); }
+    public static final class PopupGraphics { final PopupImpl impl = new PopupImpl(); }
+    public static final class PopupImpl { float alpha = 1f; }
+    public static final class PopupLayout { public boolean isPlaced() { return true; } }
+    public static final class PopupScope {
+        final int w, h;
+        final float d;
+        final DrawContext context;
+        PopupScope(int w, int h, float d, boolean hardware) { this.w = w; this.h = h; this.d = d; context = new DrawContext(hardware); }
+        public long size() { return ((long) Float.floatToRawIntBits(w) << 32) | (Float.floatToRawIntBits(h) & 0xffffffffL); }
+        public float density() { return d; }
+        public DrawContext context() { return context; }
+    }
     public static class MutableAdapter { public final MutableFlow expansionFraction=new MutableFlow(); }
     public static class MutableFlow { float value=1f; public Float getValue(){return value;} }
 

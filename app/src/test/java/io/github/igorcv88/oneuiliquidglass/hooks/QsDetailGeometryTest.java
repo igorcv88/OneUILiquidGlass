@@ -65,6 +65,36 @@ public class QsDetailGeometryTest {
         assertEquals(0f, QsComposeGeometry.alpha(node), 0f);
     }
 
+    @Test public void directAlphaReadsR8ImplAlphaAndAttachedDollarOne() {
+        R8Node node = new R8Node();
+        node.coordinator.layer.graphicsLayer.impl.alpha = 0.5f;
+        assertEquals(0.5f, QsComposeGeometry.alpha(node), 0.0001f);
+        node.coordinator.layer.graphicsLayer.impl.alpha = 0f;
+        assertEquals(0f, QsComposeGeometry.alpha(node), 0f);
+        node.coordinator.layer.graphicsLayer.impl.alpha = 1f;
+        node.coordinator.attached = false;
+        assertEquals(0f, QsComposeGeometry.alpha(node), 0f);
+    }
+
+    @Test public void popupDetailIsAnOuterDetailOwner() {
+        assertTrue(QsDetailOwner.outer(QsDetailOwner.POPUP_ROLE));
+        assertTrue(QsDetailOwner.outer(QsDetailOwner.BRIGHTNESS_ROLE));
+        assertTrue(QsDetailOwner.outer(QsDetailOwner.SOUND_ROLE));
+        assertFalse(QsDetailOwner.outer("container"));
+    }
+
+    static final class R8Node { final R8Coordinator coordinator = new R8Coordinator(); }
+    static final class R8Coordinator {
+        final R8Layer layer = new R8Layer();
+        final Layout layoutNode = new Layout();
+        R8Coordinator wrappedBy;
+        boolean attached = true;
+        public boolean isAttached$1() { return attached; }
+    }
+    static final class R8Layer { final R8Graphics graphicsLayer = new R8Graphics(); }
+    static final class R8Graphics { final R8Impl impl = new R8Impl(); }
+    static final class R8Impl { float alpha = 1f; }
+
     static final class Node { final Coordinator coordinator = new Coordinator(); }
     static final class Coordinator {
         final Layer layer = new Layer();

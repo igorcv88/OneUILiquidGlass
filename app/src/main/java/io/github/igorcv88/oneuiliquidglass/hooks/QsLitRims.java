@@ -14,13 +14,20 @@ import java.util.WeakHashMap;
  * box leaves no entry.
  */
 final class QsLitRims {
-    private static final long LIT = -1L;
-    private final Map<Object, Long> boxes = new WeakHashMap<>();
+    private static final int MAX_RECOVERIES_PER_SESSION = 6;
+    private final Map<Object, State> boxes = new WeakHashMap<>();
+
+    private static final class State {
+        boolean lit;
+        long blockedSession = Long.MIN_VALUE;
+        long transientSession = Long.MIN_VALUE;
+        int recoveries;
+    }
 
     /** Whether this box's outline may be attenuated (its optics drew). */
     synchronized boolean lit(Object box) {
-        Long s = box == null ? null : boxes.get(box);
-        return s != null && s == LIT;
+        State s = box == null ? null : boxes.get(box);
+        return s != null && s.lit;
     }
 
     /**
@@ -28,15 +35,42 @@ final class QsLitRims {
      * outline changes (full to attenuated, or back), i.e. when it must recompose.
      */
     synchronized boolean report(Object box, boolean drawn, long session) {
+        return report(box, drawn, session, false);
+    }
+
+    /**
+     * Separates transient zero-corner geometry frames (e.g. closing Wi-Fi/Bluetooth submenus)
+     * from hardware/shader failures: transient geometry restores the full rim for that frame
+     * without permanently blocking re-attenuation for the rest of the session, while bounding
+     * per-session recoveries to prevent per-frame oscillation.
+     */
+    synchronized boolean report(Object box, boolean drawn, long session, boolean transientGeometry) {
         if (box == null) return false;
-        Long s = boxes.get(box);
+        State s = boxes.get(box);
+        if (s == null) {
+            s = new State();
+            boxes.put(box, s);
+        }
         if (drawn) {
-            if (s != null && (s == LIT || s == session)) return false;
-            boxes.put(box, LIT);
+            if (s.lit || s.blockedSession == session) return false;
+            if (s.transientSession == session) {
+                if (s.recoveries >= MAX_RECOVERIES_PER_SESSION) return false;
+                s.recoveries++;
+            }
+            s.lit = true;
             return true;
         }
-        boxes.put(box, session);
-        return s != null && s == LIT;
+        boolean wasLit = s.lit;
+        s.lit = false;
+        if (transientGeometry) {
+            if (s.transientSession != session) {
+                s.transientSession = session;
+                s.recoveries = 0;
+            }
+        } else {
+            s.blockedSession = session;
+        }
+        return wasLit;
     }
 
     /** The optics stopped for the process: every outline is full again. */
@@ -44,7 +78,7 @@ final class QsLitRims {
 
     synchronized int litCount() {
         int n = 0;
-        for (Long s : boxes.values()) if (s == LIT) n++;
+        for (State s : boxes.values()) if (s.lit) n++;
         return n;
     }
 }
