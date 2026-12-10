@@ -51,6 +51,9 @@ final class QuickSettingsEdgeLight {
     private static final int MIN_OPTICS = 10;
     /** Containers recoloured in one composition are bound in the same frame; more is a leak. */
     private static final int MAX_PENDING_ELEMENTS = 256;
+    private static final int MAX_POOLED_BRIDGES = 8;
+    private final ArrayList<BackgroundBlurBridge> bridgePool = new ArrayList<>(MAX_POOLED_BRIDGES);
+    private Object pooledRoot;
     private final ClassLoader loader;
     final QsDetailProbe detailProbe = new QsDetailProbe();
     private final BooleanSupplier enabled, option, master;
@@ -574,8 +577,7 @@ final class QuickSettingsEdgeLight {
         }
         if (e != null && e.spec == s) return;
         if (e != null && e.spec.token.role.equals(s.token.role)) {
-            if (container(e)) e.release();
-            else e.park();
+            e.park();
             e.awaitingVisibleDraw = false;
             e.spec = s;
             associatePopup(e, null);
@@ -604,8 +606,41 @@ final class QuickSettingsEdgeLight {
                         other.popupDetailOwner = null;
                 }
             }
-            releaseNode(e);
+            recycleNode(e);
         }
+    }
+
+    private void clearPool() {
+        for (int i = 0; i < bridgePool.size(); i++) bridgePool.get(i).release();
+        bridgePool.clear();
+        pooledRoot = null;
+    }
+
+    private BackgroundBlurBridge acquirePooledBridge(Object root) {
+        if (root == null || pooledRoot != root) {
+            clearPool();
+            return null;
+        }
+        return bridgePool.isEmpty() ? null : bridgePool.remove(bridgePool.size() - 1);
+    }
+
+    private void recycleNode(Edge e) {
+        if (e.bridge != null && visible && !suppressed && active() && e.root != null
+                && (pooledRoot == null || pooledRoot == e.root)
+                && bridgePool.size() < MAX_POOLED_BRIDGES) {
+            e.park();
+            bridgePool.add(e.bridge);
+            pooledRoot = e.root;
+            e.bridge = null;
+            e.root = null;
+            e.tag = -1f;
+            e.drawn = false;
+            publishPopupCoverage(e, false);
+        } else {
+            e.release();
+        }
+        if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.NODE_RELEASED))
+            diagnostic.event(QuickSettingsEdgeDiagnostics.Event.NODE_RELEASED, "");
     }
 
     private void releaseNode(Edge e) {
@@ -617,6 +652,7 @@ final class QuickSettingsEdgeLight {
     /** Runs on every pre-draw while inactive: no copy, and release() does not touch the map. */
     private void releaseAll() {
         for (Edge e : nodes.values()) if (e.bridge != null) e.release();
+        clearPool();
     }
 
     /** Compositor edge light wanted and possible: the option, the compositor and its profile 3. */
@@ -755,18 +791,24 @@ final class QuickSettingsEdgeLight {
             }
             if (e.bridge == null || e.root != root) {
                 e.release();
-                try {
-                    e.bridge = BackgroundBlurBridge.create(v);
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-                    if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.BLUR_FACTORY_FAILED))
-                        diagnostic.event(QuickSettingsEdgeDiagnostics.Event.BLUR_FACTORY_FAILED,
-                                "error=" + ex.getClass().getSimpleName());
-                    throw ex;
+                BackgroundBlurBridge pooled = acquirePooledBridge(root);
+                if (pooled != null) {
+                    e.bridge = pooled;
+                } else {
+                    try {
+                        e.bridge = BackgroundBlurBridge.create(v);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                        if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.BLUR_FACTORY_FAILED))
+                            diagnostic.event(QuickSettingsEdgeDiagnostics.Event.BLUR_FACTORY_FAILED,
+                                    "error=" + ex.getClass().getSimpleName());
+                        throw ex;
+                    }
+                    if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.REGION_CREATED))
+                        diagnostic.event(QuickSettingsEdgeDiagnostics.Event.REGION_CREATED,
+                                "node=" + identity(node) + " drawable=" + identity(e.bridge.drawable));
                 }
                 e.root = root;
-                if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.REGION_CREATED))
-                    diagnostic.event(QuickSettingsEdgeDiagnostics.Event.REGION_CREATED,
-                            "node=" + identity(node) + " drawable=" + identity(e.bridge.drawable));
+                e.tag = -1f;
             }
             if (tag != e.tag) {
                 java.util.Arrays.fill(e.regionRadii, tag);
@@ -925,7 +967,7 @@ final class QuickSettingsEdgeLight {
                     publishPopupCoverage(e, false);
                     continue;
                 }
-                int current = edgeAlpha(f * QsComposeGeometry.alpha(entry.getKey()));
+                int current = edgeAlpha(f * traversal.alpha(entry.getKey()));
                 if (e.bridge.drawable.getAlpha() != current) e.bridge.drawable.setAlpha(current);
                 if (current == 0) publishPopupCoverage(e, false);
                 continue;
@@ -1236,8 +1278,11 @@ final class QuickSettingsEdgeLight {
         if (suppressed == on) return;
         suppressed = on;
         int released = 0;
-        if (on) for (Edge e : nodes.values())
-            if (e.bridge != null && !QsDetailOwner.outer(e.spec.token.role)) { e.release(); released++; }
+        if (on) {
+            clearPool();
+            for (Edge e : nodes.values())
+                if (e.bridge != null && !QsDetailOwner.outer(e.spec.token.role)) { e.release(); released++; }
+        }
         Probe.log("QS_EDGE_SUPPRESS", "session=" + coverage.session() + " trigger=slider dragging=" + on + " nodes=" + nodes.size() + " released=" + released);
         // Drag start: the faded capsules' cached display lists still hold their AGSL light; draw
         // them again without it (draw invalidation only, no recomposition mid-gesture).

@@ -143,7 +143,7 @@ public class QsDetailGeometryTest {
     @Test public void deepBranchKeepsItsBoundedAlphaAndDoesNotPolluteSiblingCache() {
         Node deep = new Node(), shallow = new Node();
         Coordinator tail = deep.coordinator;
-        for (int i = 0; i < 49; i++) {
+        for (int i = 0; i < QsComposeGeometry.MAX_ANCESTORS + 1; i++) {
             tail.wrappedBy = new Coordinator();
             tail = tail.wrappedBy;
         }
@@ -157,6 +157,32 @@ public class QsDetailGeometryTest {
         t.reset();
         assertEquals(0f, t.alpha(shallow), 0f);
         assertEquals(.6f, t.alpha(deep), 0f);
+    }
+
+    @Test public void samsungDepthChainCachesSharedAncestorsWithoutHittingDepthLimit() {
+        assertTrue("Samsung QS Compose depth (~55-75) must fit within MAX_ANCESTORS",
+                QsComposeGeometry.MAX_ANCESTORS >= 128);
+        Node first = new Node(), second = new Node();
+        Coordinator shared = new Coordinator();
+        Coordinator cursor = shared;
+        for (int i = 0; i < 65; i++) {
+            cursor.wrappedBy = new Coordinator();
+            cursor = cursor.wrappedBy;
+        }
+        cursor.layer.graphicsLayer.alpha = .5f;
+        Coordinator a = first.coordinator, b = second.coordinator;
+        for (int i = 0; i < 6; i++) {
+            a.wrappedBy = new Coordinator(); a = a.wrappedBy;
+            b.wrappedBy = new Coordinator(); b = b.wrappedBy;
+        }
+        a.wrappedBy = shared;
+        b.wrappedBy = shared;
+        QsComposeGeometry.Traversal t = new QsComposeGeometry.Traversal();
+        assertEquals(.5f, t.alpha(first), .0001f);
+        assertEquals(.5f, t.alpha(second), .0001f);
+        assertEquals("72-level chain must not hit depth limit", 0, t.depthLimits);
+        assertTrue("sibling must hit cached shared ancestor chain", t.cacheHits >= 1);
+        assertTrue("shared 66-level prefix read only once", t.layersRead < 90);
     }
 
     private static StackTraceElement frame(String owner) {

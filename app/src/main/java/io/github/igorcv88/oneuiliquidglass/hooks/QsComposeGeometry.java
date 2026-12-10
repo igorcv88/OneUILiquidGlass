@@ -6,7 +6,7 @@ import java.lang.reflect.Method;
 
 /** Reads the Compose coordinate and graphics-layer state on the UI thread. */
 final class QsComposeGeometry {
-    private static final int MAX_ANCESTORS = 48;
+    static final int MAX_ANCESTORS = 128;
 
     private QsComposeGeometry() {}
 
@@ -122,9 +122,7 @@ final class QsComposeGeometry {
             if (known != null) { cacheHits++; return known; }
             Object coordinator = coordinator(node);
             Object layout = Reflect.read(coordinator, "layoutNode");
-            Object attached = get(coordinator, "isAttached$1");
-            if (attached == null) attached = get(coordinator, "isAttached");
-            float alpha = Boolean.FALSE.equals(attached)
+            float alpha = Boolean.FALSE.equals(attached(coordinator))
                     || Boolean.FALSE.equals(get(layout, "isPlaced")) ? 0f : chain(coordinator);
             alpha = Float.isFinite(alpha) ? Math.max(0f, Math.min(1f, alpha)) : 0f;
             nodes.put(node, alpha);
@@ -145,13 +143,7 @@ final class QsComposeGeometry {
                 AlphaLink link = links.get(coordinator);
                 if (link == null) {
                     layersRead++;
-                    Object layer = Reflect.read(coordinator, "layer");
-                    Object source = Reflect.read(layer, "graphicsLayer");
-                    if (source == null) source = Reflect.read(layer, "renderNode");
-                    Object value = Reflect.read(Reflect.read(source, "impl"), "alpha");
-                    if (!(value instanceof Number)) value = get(source, "getAlpha");
-                    float own = value instanceof Number ? ((Number) value).floatValue() : 1f;
-                    link = new AlphaLink(parent(coordinator), own);
+                    link = new AlphaLink(parent(coordinator), ownAlpha(coordinator));
                     links.put(coordinator, link);
                 }
                 if (link.length > 0 && link.length <= MAX_ANCESTORS - depth) {

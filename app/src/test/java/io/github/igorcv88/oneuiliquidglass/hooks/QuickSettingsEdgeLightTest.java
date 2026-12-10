@@ -568,6 +568,54 @@ public final class QuickSettingsEdgeLightTest {
         assertEquals(14, ((Integer) get(edge, "blurPx")).intValue());
     }
 
+    @Test public void compatibleContainerRebindParksAndBridgePoolReusesAcrossUnbindAndClearsOnClose() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        MutableAdapter adapter = new MutableAdapter();
+        edge.panel(new Controller(host, adapter));
+        Object el1 = new Object(), node1 = new Object();
+        edge.element(el1, new Shape(), 1f, 1f, edge.selected("container"));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el1, node1);
+        BlurDrawable blur1 = seed(edge, node1);
+        Object fakeRoot = new Object();
+        set(nodes(edge).get(node1), "root", fakeRoot);
+
+        // Compatible rebind of a container keeps its bridge parked instead of destroying via JNI.
+        Object el2 = new Object();
+        edge.element(el2, new Shape(), 1f, 1f, edge.selected("container"));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el2, node1);
+        BackgroundBlurBridge retained = (BackgroundBlurBridge) get(nodes(edge).get(node1), "bridge");
+        assertNotNull("compatible container rebind must keep bridge", retained);
+        assertSame(blur1, retained.drawable);
+        assertEquals("rebound bridge is parked until next draw", 0, blur1.getAlpha());
+
+        // Unbind while panel is open recycles bridge into bounded pool for the same ViewRootImpl.
+        set(edge, "visible", true);
+        call(edge, "unbind", new Class<?>[]{Object.class}, node1);
+        assertEquals("one bridge pooled for same root", 1, ((List<?>) get(edge, "bridgePool")).size());
+        assertTrue("pooled bridge stays parked, not destroyed", blur1.isVisible());
+
+        // Acquiring for the same root pops the recycled bridge.
+        Method acquire = QuickSettingsEdgeLight.class.getDeclaredMethod("acquirePooledBridge", Object.class);
+        acquire.setAccessible(true);
+        BackgroundBlurBridge reused = (BackgroundBlurBridge) acquire.invoke(edge, fakeRoot);
+        assertSame(retained, reused);
+        assertEquals(0, ((List<?>) get(edge, "bridgePool")).size());
+
+        // Re-pool and close panel: panel exit must release every pooled bridge (zero orphans).
+        Object el3 = new Object(), node3 = new Object();
+        edge.element(el3, new Shape(), 1f, 1f, edge.selected("container"));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el3, node3);
+        set(nodes(edge).get(node3), "bridge", reused);
+        set(nodes(edge).get(node3), "root", fakeRoot);
+        call(edge, "unbind", new Class<?>[]{Object.class}, node3);
+        assertEquals(1, ((List<?>) get(edge, "bridgePool")).size());
+
+        adapter.expansionFraction.value = 0f;
+        edge.check();
+        assertEquals("panel close must drain bridge pool", 0, ((List<?>) get(edge, "bridgePool")).size());
+        assertReleased(blur1);
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
