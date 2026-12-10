@@ -331,10 +331,12 @@ final class QsSliderHooks {
             if(stage==1){
                 // Recorded even when empty (0 %): the thumb then has no cap to draw either.
                 System.arraycopy(g,0,f.body,0,5);f.bodyDrawn=true;
-                float length=f.w<=f.h?y(extent):x(extent);
-                f.progress=Math.max(0f,Math.min(1f,length/Math.max(f.w,f.h)));
-                Float previous=lengths.replace(f.scope,f.role,length);
-                if(QsSliderOrigin.suppress(f.role)&&drag(previous,length,touching.getAsBoolean()))dragged.run();
+                boolean verticalTrack = f.w <= f.h;
+                float length = verticalTrack ? y(extent) : x(extent);
+                float trackLen = Math.max(f.w, f.h);
+                f.progress = Math.max(0f, Math.min(1f, length / trackLen));
+                Float previous = lengths.replace(f.scope, f.role, length, trackLen, verticalTrack);
+                if (QsSliderOrigin.suppress(f.role) && drag(previous, length, touching.getAsBoolean())) dragged.run();
                 if((Probe.trace || f.progress <= .04f) && (f.progress <= .12f || f.progress >= .95f)) {
                     String geo="role="+f.role+" progress="+f.progress+" w="+f.w+" h="+f.h
                             +" nativeOffset="+x(offset)+","+y(offset)+" nativeExtent="+x(extent)+","+y(extent)

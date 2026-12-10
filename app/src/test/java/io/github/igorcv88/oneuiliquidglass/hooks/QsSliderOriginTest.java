@@ -13,10 +13,11 @@ public class QsSliderOriginTest {
                 new StackTraceElement("com.samsung.VolumeBar","render","b",15)
         }));
     }
-    @Test public void volumeMustNotSuppressButUnresolvedBrightnessPreservesCurrentSafety() {
+    @Test public void onlyVerifiedGridBrightnessSuppressesOtherCapsules() {
         assertFalse(QsSliderOrigin.suppress(QsSliderOrigin.VOLUME));
         assertTrue(QsSliderOrigin.suppress(QsSliderOrigin.BRIGHTNESS));
-        assertTrue(QsSliderOrigin.suppress(QsSliderOrigin.UNKNOWN));
+        assertFalse("ambiguous/unknown slider origin must never suppress detail or grid capsules",
+                QsSliderOrigin.suppress(QsSliderOrigin.UNKNOWN));
     }
     @Test public void originOnlyContainsMethodAndClassNames() {
         String hint=QsSliderOrigin.stackHint(stack("com.android.systemui.BrightnessSliderKt"));

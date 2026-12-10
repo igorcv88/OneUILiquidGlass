@@ -88,7 +88,12 @@ final class QsSliderOrigin {
         return DETAIL.equals(role) || BRIGHTNESS_DETAIL.equals(role) || VOLUME_DETAIL.equals(role);
     }
 
-    static boolean suppress(String role) { return !VOLUME.equals(role) && !detail(role); }
+    /**
+     * Only the verified grid brightness slider fades sibling capsules on Samsung.
+     * Fail closed for UNKNOWN and detail roles so opening/dragging a detail slider never
+     * suppresses active detail glass or unrelated tiles.
+     */
+    static boolean suppress(String role) { return BRIGHTNESS.equals(role); }
 
     static String stackHint(StackTraceElement[] stack) {
         if (stack == null) return "none";

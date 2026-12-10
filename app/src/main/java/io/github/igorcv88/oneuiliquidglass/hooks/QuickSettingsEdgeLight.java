@@ -1317,7 +1317,8 @@ final class QuickSettingsEdgeLight {
     private boolean detailOpen() {
         for (Map.Entry<Object, Edge> entry : nodes.entrySet()) {
             Edge e = entry.getValue();
-            if (QsDetailOwner.outer(e.spec.token.role) && traversal.alpha(entry.getKey()) > 0f) return true;
+            if (QsDetailOwner.outer(e.spec.token.role)
+                    && (e.awaitingVisibleDraw || QsComposeGeometry.alpha(entry.getKey()) > 0f)) return true;
         }
         return false;
     }

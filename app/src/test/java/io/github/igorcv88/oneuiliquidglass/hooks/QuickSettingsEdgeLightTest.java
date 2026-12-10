@@ -681,6 +681,24 @@ public final class QuickSettingsEdgeLightTest {
         }
     }
 
+    @Test public void detailOpenReadsLiveAlphaEvenWhenTraversalCachedZero() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        edge.panel(new Controller(host, new Adapter()));
+        Object detailEl = new Object();
+        PopupNode detailNode = new PopupNode(1320, 1260, 0f, 0f);
+        detailNode.coordinator.layer.graphicsLayer.impl.alpha = 0f;
+        edge.element(detailEl, null, 0f, 1f, edge.selected(QsDetailOwner.SOUND_ROLE));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, detailEl, detailNode);
+
+        // Prime traversal cache with alpha=0f during opening frame.
+        call(edge, "refresh", new Class<?>[0]);
+        // Now detail becomes visible (alpha=1f) before the next pre-draw resets traversal.
+        detailNode.coordinator.layer.graphicsLayer.impl.alpha = 1f;
+        edge.suppress(true);
+        assertFalse("live detail alpha must block slider suppression even with stale traversal cache",
+                edge.suppressed());
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
