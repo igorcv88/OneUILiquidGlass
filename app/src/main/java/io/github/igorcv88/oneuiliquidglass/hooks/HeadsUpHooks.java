@@ -1,5 +1,7 @@
 package io.github.igorcv88.oneuiliquidglass.hooks;
 
+import io.github.igorcv88.oneuiliquidglass.glass.DimRamp;
+
 import android.content.res.Configuration;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -1288,6 +1290,10 @@ public final class HeadsUpHooks {
         shadeGrid = grid;
         shadeGridState = state;
         long now = android.os.SystemClock.uptimeMillis();
+        if (openingDecidedGen != shadeOpens) {
+            openingDecidedGen = shadeOpens; openingDecidedAt = now;
+            openingDecision = state; openingCaptureAge = now - grid.takenAt;
+        }
         // One decision for the whole stack (the scene); a card only departs from it where its own
         // bands are clearly light or dark (VeilMath.classify).
         float whole = grid.whole();
@@ -1550,6 +1556,7 @@ public final class HeadsUpHooks {
             int nativeRadius = radius == null ? -1 : radius.getInt(info);
             Object nativeAdjustment = gray == null ? null : gray.get(info);
             boolean fresh = info != panelInfo;
+            if (!dimReapplying) panelNativeCallAt = android.os.SystemClock.uptimeMillis();
             if (fresh || now != panelApplied) panelOwnColor = now;
             if (radius != null && (fresh || nativeRadius != panelAppliedRadius)) panelOwnRadius = nativeRadius;
             if (gray != null && (fresh || nativeAdjustment != panelAppliedAdjustment)) panelOwnAdjustment = nativeAdjustment;
@@ -1567,9 +1574,13 @@ public final class HeadsUpHooks {
             int overlay = shade ? tuning.panelColor : 0;
             int color = overlay == 0 ? panelOwnColor : ShadeTone.overNative(overlay, panelOwnColor);
             // R5: the dim eases in from the decision (DimRamp), never as one step of the whole panel.
-            float dimLevel = panelDim ? io.github.igorcv88.oneuiliquidglass.glass.DimRamp.level(
-                    android.os.SystemClock.uptimeMillis(), panelDimStart, tuning.panelDimRampMs) : 0f;
+            // R5e: coupled to the native reveal when decided in time (DimRamp.Opening).
+            if (shade && panelOwnRadius > openingPeakRadius) openingPeakRadius = panelOwnRadius;
+            DimRamp.Opening opening = dimOpening;
+            float dimLevel = panelDim && opening != null ? opening.level(android.os.SystemClock.uptimeMillis(),
+                    DimRamp.reveal(panelOwnRadius, nativeFullRadius()), tuning.panelDimRampMs) : 0f;
             int dimAlpha = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.alpha(dim, dimLevel);
+            if (opening != null && opening.whole() && openingLoggedGen != shadeOpens) main.post(() -> logOpeningOptics("whole"));
             panelApplied = dimAlpha > 0 ? ShadeTone.overNative(dimAlpha << 24, color) : color;
             panelAppliedRadius = radius == null ? nativeRadius : shade
                     ? io.github.igorcv88.oneuiliquidglass.glass.PanelBlurPolicy.radius(panelOwnRadius, tuning.panelBlurCap)
@@ -1582,7 +1593,7 @@ public final class HeadsUpHooks {
             // Stage A2: what a refracting shade card must match of this panel (its blur's progress and
             // the module's dim). Only the expanded unlocked shade counts.
             shadePanel(panelAppliedRadius, tuning.panelBlurCap,
-                    panelDim && dim > 0f && io.github.igorcv88.oneuiliquidglass.glass.DimRamp.cardsDimmed(dimLevel) ? dim : 0f,
+                    panelDim && dim > 0f && opening != null && opening.cardsDimmed(dimLevel) ? dim : 0f,
                     barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded));
             if (Probe.trace) {
                 String diag = "shade=" + shade + " bar=" + barState + " nativeRadius=" + panelOwnRadius + " appliedRadius=" + panelAppliedRadius
@@ -1844,8 +1855,11 @@ public final class HeadsUpHooks {
         long now = android.os.SystemClock.uptimeMillis();
         int ramp = Tuning.get().panelDimRampMs;
         panelDimStart = now;
+        float reveal = DimRamp.reveal(panelOwnRadius, nativeFullRadius());
+        dimOpening = on ? new DimRamp.Opening(now, reveal, openingDrawnGen == shadeOpens && shadeOpenAt != 0) : null;
         Probe.log("PANEL_DIM", "on=" + on + " alpha=" + Tuning.get().panelDim + " rampMs=" + ramp
-                + " tFromOpen=" + (now - shadeOpenAt) + " nativeRadius=" + panelOwnRadius);
+                + " tFromOpen=" + (now - shadeOpenAt) + " nativeRadius=" + panelOwnRadius
+                + (on ? " reveal=" + round2(reveal) + " coupled=" + dimOpening.coupled + " cardDrawn=" + (openingDrawnGen == shadeOpens) : ""));
         View host = panelHost == null ? null : panelHost.get();
         // Turned off only by the closing shade, whose own blur calls restore the colour: setting the
         // last (fully open) blur again there would flash it back. A ramp in progress just stops.
@@ -1861,6 +1875,22 @@ public final class HeadsUpHooks {
         if (!dimRampRunning) { dimRampRunning = true; android.view.Choreographer.getInstance().postFrameCallback(dimRampFrame); }
     }
     private long panelDimStart;
+    /** R5e: this opening's dim (null while off). */
+    private DimRamp.Opening dimOpening;
+    /** R5e: the last blur call SystemUI made (not this module's re-application), and the frame it covers. */
+    private long panelNativeCallAt;
+    private boolean dimReapplying;
+    private static final long NATIVE_CALL_FRAME_MS = 20;
+    /** R5e: the settled native shade radius learned from completed openings (0: none yet, use the reference). */
+    private int nativeSettledRadius, openingPeakRadius;
+    private int nativeFullRadius() { return nativeSettledRadius > 0 ? nativeSettledRadius : DimRamp.NATIVE_FULL_RADIUS; }
+    /** R5e: the opening's decision and first drawn card, for OPENING_OPTICS (one line per opening). */
+    private int openingDecidedGen = -1, openingDrawnGen = -1, openingLoggedGen = -1;
+    private long openingDecidedAt, openingCaptureAge, openingDrawnAt;
+    private String openingDecision, openingDrawnSource, openingDrawnStyle;
+    private int openingDrawnDimAlpha;
+    private float openingDrawnReveal;
+    private boolean openingDrawnCardsDimmed;
     private boolean dimRampRunning, dimRampMidLogged;
     private int dimRampFrames;
     /** One frame of the dim's onset: the panel's blur set again at the current level, until it is whole. */
@@ -1873,18 +1903,27 @@ public final class HeadsUpHooks {
         }
         long now = android.os.SystemClock.uptimeMillis();
         Tuning t = Tuning.get();
-        float level = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.level(now, panelDimStart, t.panelDimRampMs);
-        try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
-        catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); stopDimRamp("failed"); return; }
+        // R5e: while SystemUI itself sets the blur every frame (the native reveal), its calls carry the
+        // level; this callback sets it again only once they stop (or never came).
+        DimRamp.Opening opening = dimOpening;
+        // The level this frame (latched once whole); the whole level is always set once more here.
+        float level = opening == null ? 0f : opening.level(now, DimRamp.reveal(panelOwnRadius, nativeFullRadius()), t.panelDimRampMs);
+        if (level >= 1f || now - panelNativeCallAt > NATIVE_CALL_FRAME_MS) {
+            dimReapplying = true;
+            try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
+            catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); stopDimRamp("failed"); return; }
+            finally { dimReapplying = false; }
+        }
         dimRampFrames++;
-        if (!dimRampMidLogged && io.github.igorcv88.oneuiliquidglass.glass.DimRamp.cardsDimmed(level)) {
+        if (!dimRampMidLogged && opening != null && !opening.coupled && DimRamp.cardsDimmed(level)) {
             dimRampMidLogged = true;
             Probe.log("PANEL_DIM_RAMP", "phase=cards t=" + (now - panelDimStart) + " level=" + String.format(java.util.Locale.ROOT, "%.2f", level)
                     + " appliedColor=" + Integer.toHexString(panelApplied) + " frames=" + dimRampFrames);
         }
         if (level >= 1f) {
             Probe.log("PANEL_DIM_RAMP", "phase=whole t=" + (now - panelDimStart) + " appliedColor=" + Integer.toHexString(panelApplied)
-                    + " frames=" + dimRampFrames + " nativeRadius=" + panelOwnRadius);
+                    + " frames=" + dimRampFrames + " nativeRadius=" + panelOwnRadius + " coupled=" + (opening != null && opening.coupled));
+            logOpeningOptics("whole");
             return;
         }
         dimRampRunning = true;
@@ -2102,6 +2141,7 @@ public final class HeadsUpHooks {
         ShadePalette prior = lastShadePalette;
         shadeGrid = null; shadeScene = null; shadePalette = null;
         shadeOpenAt = android.os.SystemClock.uptimeMillis(); shadeCards = 0; shadeEarlyDraws = 0;
+        openingPeakRadius = 0;
         Tuning t = Tuning.get();
         // Over the lock screen (debug.oulg.lockedshadetone) the opening measures its own backdrop
         // and never reuses an unlocked capture, a pre-open grid or a held palette.
@@ -2255,6 +2295,11 @@ public final class HeadsUpHooks {
         Probe.log("SHADE_OPEN_END", "generation=" + shadeOpens + " durationMs=" + (android.os.SystemClock.uptimeMillis() - shadeOpenAt)
                 + " cards=" + shadeCards + " earlyDraws=" + shadeEarlyDraws + " sampled=" + (shadeGrid != null) + " source=" + shadeGridState
                 + " intercepted=" + Foreground.interceptions());
+        logOpeningOptics("end");
+        // R5e: an opening that reached the settled shade teaches the native settled radius.
+        if (openingPeakRadius > LockedShadeTone.PULL_RADIUS && android.os.SystemClock.uptimeMillis() - shadeOpenAt >= 500)
+            nativeSettledRadius = openingPeakRadius;
+        openingPeakRadius = 0;
         stopResample();
         shadeGrid = null; shadeOpenAt = 0; shadeGridState = null; shadeOpticsGrid = null;
         main.removeCallbacks(prefetchWatch);
@@ -2264,6 +2309,42 @@ public final class HeadsUpHooks {
         for (State st : new ArrayList<>(orphans)) st.setForeground(false);
         orphans.clear();
         panelDim(false);
+    }
+    /** R5e: a card of this opening is about to be drawn visibly for the first time (FIRST_VISIBLE_MATERIAL). */
+    void openingDrawn(String source, String style) {
+        if (openingDrawnGen == shadeOpens || shadeOpenAt == 0) return;
+        openingDrawnGen = shadeOpens; openingDrawnAt = android.os.SystemClock.uptimeMillis();
+        openingDrawnSource = source; openingDrawnStyle = style;
+        openingDrawnDimAlpha = panelApplied >>> 24;
+        openingDrawnReveal = DimRamp.reveal(panelOwnRadius, nativeFullRadius());
+        DimRamp.Opening o = dimOpening;
+        openingDrawnCardsDimmed = panelDim && o != null && o.cardsDimmed(0f);
+    }
+    /**
+     * R5e: OPENING_OPTICS, one line per opening (when the dim is whole, or at the end): the decision
+     * (state, time, capture age), the first drawn card (time, source, material, dim and reveal then,
+     * card level), whether the decision preceded it, and when the dim became whole.
+     */
+    private void logOpeningOptics(String why) {
+        int gen = shadeOpens;
+        if (openingLoggedGen == gen || shadeOpenAt == 0) return;
+        openingLoggedGen = gen;
+        DimRamp.Opening o = dimOpening;
+        boolean decided = openingDecidedGen == gen, drawn = openingDrawnGen == gen;
+        Probe.log("OPENING_OPTICS", "generation=" + gen + " why=" + why
+                + " decision=" + (decided ? openingDecision : "none")
+                + " decisionT=" + (decided ? openingDecidedAt - shadeOpenAt : -1)
+                + " captureAgeMs=" + (decided ? openingCaptureAge : -1)
+                + " firstDrawnT=" + (drawn ? openingDrawnAt - shadeOpenAt : -1)
+                + " firstSource=" + (drawn ? openingDrawnSource : "none") + " firstMaterial=" + (drawn ? openingDrawnStyle : "none")
+                + " commitBeforeDrawn=" + (decided && (!drawn || openingDecidedAt <= openingDrawnAt))
+                + " dimTarget=" + (panelDim ? DimRamp.alpha(Tuning.get().panelDim, 1f) : 0)
+                + " dimAtDrawn=" + (drawn ? openingDrawnDimAlpha : -1)
+                + " revealAtDrawn=" + (drawn ? round2(openingDrawnReveal) : "na")
+                + " cardLevelAtDrawn=" + (drawn && openingDrawnCardsDimmed ? "dimmed" : "plain")
+                + " coupled=" + (o != null && o.coupled) + " revealAtDecision=" + (o == null ? "na" : round2(o.revealAtDecision))
+                + " dimWholeT=" + (o != null && o.wholeAt() >= 0 ? o.wholeAt() - shadeOpenAt : -1)
+                + " nativeFull=" + nativeFullRadius());
     }
     private void installShade() {
         Class<?> c = resolve("com.android.systemui.shade.NotificationPanelViewController");
@@ -3148,6 +3229,7 @@ public final class HeadsUpHooks {
         void firstVisible(View v) {
             if (firstVisibleOpen == shadeOpens || !v.isShown() || shownAlpha(v) <= 0.01f) return;
             firstVisibleOpen = shadeOpens;
+            openingDrawn(String.valueOf(toneSource), shadePalette == null ? "native" : shadePalette.material.style());
             // Recorded at pre-draw: the material this card's next draw is built with, not proof of
             // which frame reached the display (RenderThread and the compositor follow).
             logTone("FIRST_VISIBLE_MATERIAL", v, String.valueOf(toneSource), Float.NaN, -1f,

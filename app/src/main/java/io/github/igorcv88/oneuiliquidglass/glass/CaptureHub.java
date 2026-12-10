@@ -194,6 +194,11 @@ public final class CaptureHub {
         Rect display = displayBounds(first), crop = null;
         int[] xy = new int[2];
         Map<Object, SurfaceControl> windows = new IdentityHashMap<>();
+        // PR 235 R5e: clients whose window has no surface at all (read without error, none valid). The
+        // closed shade's window is in that state: R5d's 16 openings all found the
+        // shared preview 1.2-3 s old and no pre-open capture, because every capture while the shade was
+        // closed stopped here (CAPTURE_SKIP reason=noWindowSurface) for want of a window to exclude.
+        int surfaceless = 0;
         for (Client c : shown) {
             View v = c.view();
             v.getLocationOnScreen(xy);
@@ -204,12 +209,17 @@ public final class CaptureHub {
                 if (root != null && !windows.containsKey(root)) {
                     Object sc = root.getClass().getMethod("getSurfaceControl").invoke(root);
                     if (sc instanceof SurfaceControl && ((SurfaceControl) sc).isValid()) windows.put(root, copy((SurfaceControl) sc));
+                    else surfaceless++;
                 }
             } catch (ReflectiveOperationException | RuntimeException e) { stats.note(e.getClass().getSimpleName()); }
         }
-        for (Client c : shown) if (c.fullDisplayCapture()) { crop = new Rect(display); break; }
-        // Without excluding our own window the capture would contain the glass it is drawn into.
-        if (crop == null || windows.isEmpty() || !crop.intersect(display)) {
+        boolean full = false;
+        for (Client c : shown) if (c.fullDisplayCapture()) { crop = new Rect(display); full = true; break; }
+        // Without excluding our own window the capture would contain the glass it is drawn into. A window
+        // without a surface has no layer that could appear in the capture: when no client's window has
+        // one, a full-display capture needs nothing excluded (and is dropped if one appears meanwhile).
+        boolean noSurface = windows.isEmpty() && full && surfaceless > 0;
+        if (crop == null || (windows.isEmpty() && !noSurface) || !crop.intersect(display)) {
             release(windows.values());
             skipped(windows.isEmpty() ? "noWindowSurface" : "offDisplay", oneShot);
             return;
@@ -224,9 +234,27 @@ public final class CaptureHub {
             worker = new Handler(t.getLooper());
         }
         inFlight = true;
+        unexcluded.clear();
+        if (exclude.length == 0) for (Client c : shown) unexcluded.add(new WeakReference<>(c.view()));
         long requestedAt = SystemClock.uptimeMillis();
         lastRequestedAt = requestedAt;
         worker.post(() -> capture(displayId, finalCrop, exclude, captureScale, requestedAt));
+    }
+
+    /** The clients' views of an in-flight capture taken with nothing excluded (empty otherwise). */
+    private static final List<WeakReference<View>> unexcluded = new ArrayList<>();
+    /** Whether any client's window now has a valid surface (it may have appeared in an unexcluded capture). */
+    private static boolean anyClientSurface() {
+        for (WeakReference<View> ref : unexcluded) {
+            View v = ref.get();
+            if (v == null) continue;
+            try {
+                Object root = v.getClass().getMethod("getViewRootImpl").invoke(v);
+                Object sc = root == null ? null : root.getClass().getMethod("getSurfaceControl").invoke(root);
+                if (sc instanceof SurfaceControl && ((SurfaceControl) sc).isValid()) return true;
+            } catch (ReflectiveOperationException | RuntimeException e) { return true; }
+        }
+        return false;
     }
 
     private static void capture(int displayId, Rect crop, SurfaceControl[] exclude, float scale, long requestedAt) {
@@ -303,6 +331,16 @@ public final class CaptureHub {
             return;
         }
         consecutiveFailures = 0;
+        // A capture taken with nothing excluded (the closed shade, R5e) is valid only if no client's window
+        // got a surface by the time it arrived: an opening that began meanwhile may have reached the frame.
+        // A one-shot client stays registered and is served by the next (excluding) capture.
+        if (!unexcluded.isEmpty() && anyClientSurface()) {
+            unexcluded.clear();
+            stats.note("surfaceDuringUnexcluded");
+            frame.supersede();
+            return;
+        }
+        unexcluded.clear();
         for (WeakReference<Client> ref : new ArrayList<>(clients)) {
             Client c = ref.get();
             if (c != null) c.onFrame(frame);
