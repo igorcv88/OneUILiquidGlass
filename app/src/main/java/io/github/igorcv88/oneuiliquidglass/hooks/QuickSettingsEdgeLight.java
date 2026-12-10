@@ -165,14 +165,17 @@ final class QuickSettingsEdgeLight {
         List<Object> redraw = null;
         synchronized (this) {
             Object previous = liveShapes.put(box, shape);
-            if (previous == null || previous == shape) return;
+            if (previous == shape) return;
             for (Map.Entry<Object, Edge> en : nodes.entrySet()) {
                 Edge e = en.getValue();
                 java.lang.ref.WeakReference<Object> ref = e.spec.token.box;
                 if (ref == null || ref.get() != box || en.getKey() == null) continue;
+                if (previous == null && e.spec.shape == shape && !e.invalidTag) continue;
                 if (redraw == null) redraw = new ArrayList<>();
                 redraw.add(en.getKey());
                 e.geometryReports = 0;
+                e.invalidTag = false;
+                e.invalidCornerReported = false;
                 if (shapeRefreshLogs < 32) {
                     shapeRefreshLogs++;
                     Probe.log("QS_SHAPE_REFRESH", "session=" + coverage.session() + " id=" + e.spec.token.id
@@ -214,7 +217,8 @@ final class QuickSettingsEdgeLight {
         boolean popupCovered;
         String diagnosticDraw;
         int diagnosticReports;
-        int gridWidth, gridHeight, gridReports;
+        int gridWidth, gridHeight, gridReports, gridViewportReports;
+        String lastGridViewportKey;
         /** Report malformed Compose corner geometry at most once for this bound node. */
         boolean invalidCornerReported;
         Edge(Spec spec) { this.spec = spec; }
@@ -454,10 +458,11 @@ final class QuickSettingsEdgeLight {
         return null;
     }
 
-    private boolean surroundedByActivePopupDetail(Edge edge) {
+    private boolean surroundedByActivePopupDetail(Edge edge, boolean useTraversal) {
         Object owner = edge.popupDetailOwner == null ? null : edge.popupDetailOwner.get();
         if (owner == null) return false;
-        if (!nodes.containsKey(owner) || QsComposeGeometry.alpha(owner) <= 0f) {
+        float ownerAlpha = useTraversal ? traversal.alpha(owner) : QsComposeGeometry.alpha(owner);
+        if (!nodes.containsKey(owner) || ownerAlpha <= 0f) {
             edge.popupDetailOwner = null;
             return false;
         }
@@ -774,7 +779,6 @@ final class QuickSettingsEdgeLight {
                     diagnostic.event(QuickSettingsEdgeDiagnostics.Event.INVALID_RADIUS_TAG,
                             "width=" + ow + " height=" + oh + " radius=" + radius + " tag=" + tag + " eligible=false");
                 if (outerDetail) logDetailAdmit(e, node, "invalid-tag", radius, tag, nodeAlpha);
-                if (container(e)) { e.release(); return false; }
                 if (e.bridge != null && e.bridge.drawable.getAlpha() != 0) parkedTags++;
                 e.invalidTag = true;
                 e.park();
@@ -836,6 +840,8 @@ final class QuickSettingsEdgeLight {
             e.region.set(left, top, right, bottom);
             e.bridge.draw((android.graphics.Canvas) raw, e.region);
             if (gridDiagnostic != 0) logGridDraw(e, node, gridDiagnostic, left, top, right, bottom, tag, nodeAlpha);
+            if ((Probe.trace || gridDiagnostic != 0) && container(e) && right - left >= 1000)
+                logGridViewport(e, node, v, left, top, right, bottom, tag, nodeAlpha);
             if (Probe.trace && e.geometryReports < 8 && (e.lastGeometryW != right - left || e.lastGeometryH != bottom - top
                     || e.lastGeometryRadius != requestedRadius || e.lastGeometryTag != tag)) {
                 e.geometryReports++;
@@ -1011,7 +1017,7 @@ final class QuickSettingsEdgeLight {
                 continue;
             }
             if (container(e)) {
-                if (surroundedByActivePopupDetail(e)) {
+                if (surroundedByActivePopupDetail(e, true)) {
                     e.park();
                     publishPopupCoverage(e, false);
                     continue;
@@ -1057,6 +1063,24 @@ final class QuickSettingsEdgeLight {
                 + " size=" + width + "x" + height + " tag=" + tag + " alpha=" + alpha
                 + " blurPx=" + (tag >= 0f ? blurPx : 0)
                 + " submitted=" + (tag >= 0f) + " expansion=" + lastExpansion);
+    }
+
+    /** Bounded grid viewport transition trace (opt-in trace/diagnostic only, zero cost in trace=0). */
+    private void logGridViewport(Edge edge, Object node, View hostView, int left, int top,
+            int right, int bottom, float tag, int alphaSent) {
+        if (edge.gridViewportReports >= 12) return;
+        int w = right - left, h = bottom - top;
+        int hostH = hostView == null ? 0 : hostView.getHeight();
+        boolean insideViewport = hostH > 0 && top >= 0 && bottom <= hostH;
+        String key = (h / 256) + ":" + insideViewport + ":" + blurPx;
+        if (key.equals(edge.lastGridViewportKey)) return;
+        edge.lastGridViewportKey = key;
+        edge.gridViewportReports++;
+        Probe.log("QS_GRID_VIEWPORT", "token=" + edge.spec.token.id + " node=" + identity(node)
+                + " bounds=" + left + "," + top + "," + right + "," + bottom
+                + " size=" + w + "x" + h + " hostH=" + hostH + " insideViewport=" + insideViewport
+                + " tag=" + tag + " blurPx=" + blurPx + " alpha=" + alphaSent
+                + " expansion=" + lastExpansion);
     }
 
     private void logDiagnosticDraw(Edge edge, DrawFrame frame) {

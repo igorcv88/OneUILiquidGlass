@@ -160,17 +160,11 @@ public final class QuickSettingsGlassTest {
         assertTrue((faint >>> 24) > 0 && (faint >>> 24) < (rim >>> 24));
     }
 
-    /**
-     * RenderEngine draws blur regions with radius < 10 px as a 2-sampler mix(original, blurred, r/10),
-     * which rejects CircularRRectClip rewrite and leaks sharp backdrop in FillRRectOp (Front A).
-     */
-    @Test public void edgeBlurFloorStaysAtOrAboveSingleSamplerThreshold() {
-        assertTrue(QuickSettingsGlass.EDGE_BLUR_PX >= 10);
-        assertEquals(10, QuickSettingsGlass.edgeBlurPx(1));
-        assertEquals(10, QuickSettingsGlass.edgeBlurPx(6));
-        assertEquals(10, QuickSettingsGlass.edgeBlurPx(9));
+    @Test public void edgeBlurClampsToValidRange() {
+        assertEquals(8, QuickSettingsGlass.EDGE_BLUR_PX);
+        assertEquals(1, QuickSettingsGlass.edgeBlurPx(0));
+        assertEquals(6, QuickSettingsGlass.edgeBlurPx(6));
         assertEquals(10, QuickSettingsGlass.edgeBlurPx(10));
-        assertEquals(16, QuickSettingsGlass.edgeBlurPx(16));
         assertEquals(32, QuickSettingsGlass.edgeBlurPx(64));
     }
 }

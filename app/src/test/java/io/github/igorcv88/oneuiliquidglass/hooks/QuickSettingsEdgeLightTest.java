@@ -557,15 +557,41 @@ public final class QuickSettingsEdgeLightTest {
         }
     }
 
-    @Test public void configureEnforcesSingleSamplerBlurFloorForGridAndTiles() throws Exception {
+    @Test public void configureClampsBlurPxAndTransientZeroCornerParksContainerBridge() throws Exception {
         QuickSettingsEdgeLight edge = edge(true, true, true);
-        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
+        edge.panel(new Controller(host, new Adapter()));
+        assertEquals(8, ((Integer) get(edge, "blurPx")).intValue());
         edge.configure(6);
-        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
-        edge.configure(1);
-        assertEquals(10, ((Integer) get(edge, "blurPx")).intValue());
-        edge.configure(14);
-        assertEquals(14, ((Integer) get(edge, "blurPx")).intValue());
+        assertEquals(6, ((Integer) get(edge, "blurPx")).intValue());
+        edge.configure(0);
+        assertEquals(1, ((Integer) get(edge, "blurPx")).intValue());
+        edge.configure(64);
+        assertEquals(32, ((Integer) get(edge, "blurPx")).intValue());
+
+        // Transient zero-corner frame on return from submenu must park (not destroy) the container's bridge,
+        // and shape() delivering the real shape clears invalidTag immediately.
+        Object box = new Object(), el = new Object(), node = new Object();
+        QsOpticsCoverage.Token tok = edge.selected("container");
+        tok.box = new WeakReference<>(box);
+        ZeroCornerShape flat = new ZeroCornerShape();
+        edge.element(el, flat, 1.25f, 1f, tok);
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el, node);
+        BlurDrawable blur = seed(edge, node);
+        set(edge, "getSize", PopupScope.class.getMethod("size"));
+        set(edge, "getDensity", PopupScope.class.getMethod("density"));
+        set(edge, "topStart", ZeroCornerShape.class.getField("corner"));
+        set(edge, "toPx", Corner.class.getMethod("radius", Object.class, long.class));
+
+        call(edge, "draw", new Class<?>[]{Object.class, Object.class},
+                node, new PopupScope(652, 282, 3.2f, true));
+        assertNotNull("transient zero-corner must park instead of destroying container bridge",
+                get(nodes(edge).get(node), "bridge"));
+        assertEquals(0, blur.getAlpha());
+        assertTrue((Boolean) get(nodes(edge).get(node), "invalidTag"));
+
+        edge.shape(box, new Shape());
+        assertFalse("shape update clears invalidTag for immediate recovery",
+                (Boolean) get(nodes(edge).get(node), "invalidTag"));
     }
 
     @Test public void compatibleContainerRebindParksAndBridgePoolReusesAcrossUnbindAndClearsOnClose() throws Exception {

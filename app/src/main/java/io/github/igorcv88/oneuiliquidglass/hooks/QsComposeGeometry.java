@@ -14,8 +14,31 @@ final class QsComposeGeometry {
         return Reflect.read(node, "coordinator");
     }
 
+    private static volatile Class<?> lastCoordType;
+    private static volatile java.lang.reflect.Field lastWrappedBy;
+    private static volatile java.lang.reflect.Field lastLayer;
+
     private static Object parent(Object coordinator) {
-        return Reflect.read(coordinator, "wrappedBy");
+        if (coordinator == null) return null;
+        Class<?> type = coordinator.getClass();
+        java.lang.reflect.Field f = type == lastCoordType ? lastWrappedBy : null;
+        if (f == null) {
+            f = Reflect.field(type, "wrappedBy");
+            if (f != null) { lastCoordType = type; lastWrappedBy = f; lastLayer = Reflect.field(type, "layer"); }
+        }
+        if (f == null) return null;
+        try { return f.get(coordinator); }
+        catch (IllegalAccessException | RuntimeException e) { return null; }
+    }
+
+    private static Object layerOf(Object coordinator) {
+        if (coordinator == null) return null;
+        Class<?> type = coordinator.getClass();
+        java.lang.reflect.Field f = type == lastCoordType ? lastLayer : null;
+        if (f == null) f = Reflect.field(type, "layer");
+        if (f == null) return null;
+        try { return f.get(coordinator); }
+        catch (IllegalAccessException | RuntimeException e) { return null; }
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.util.Optional<Method>> LOCAL_TO_ROOT =
@@ -88,7 +111,7 @@ final class QsComposeGeometry {
     }
 
     private static float ownAlpha(Object coordinator) {
-        Object layer = Reflect.read(coordinator, "layer");
+        Object layer = layerOf(coordinator);
         Object source = Reflect.read(layer, "graphicsLayer");
         if (source == null) source = Reflect.read(layer, "renderNode");
         if (source == null) return 1f;

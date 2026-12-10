@@ -341,16 +341,11 @@ public final class QuickSettingsGlass {
 
     static final float NO_DISC_START = 6f, NO_DISC_GAP = 0f, DISC_GAP = 5f;
 
-    /**
-     * RenderEngine draws blur regions below 10 px as a 2-sampler mix(original, blurred, r/10),
-     * leaking sharp backdrop in FillRRectOp and rejecting CircularRRectClip rewrite (profile 3).
-     * Keep every QS edge-light region at or above 10 px so RenderEngine stays single-sampler.
-     */
-    public static final int MIN_EDGE_BLUR_PX = 10;
-    public static final int EDGE_BLUR_PX = MIN_EDGE_BLUR_PX;
+    /** Blur radius of an edge-light region: only the luma right at the outline matters, kept local. */
+    public static final int EDGE_BLUR_PX = 8;
 
     public static int edgeBlurPx(int requested) {
-        return Math.max(MIN_EDGE_BLUR_PX, Math.min(32, requested));
+        return Math.max(1, Math.min(32, requested));
     }
 
     /**
