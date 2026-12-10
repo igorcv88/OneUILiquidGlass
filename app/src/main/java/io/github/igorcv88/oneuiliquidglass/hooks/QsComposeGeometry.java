@@ -179,6 +179,7 @@ final class QsComposeGeometry {
             Object source = Reflect.read(layer, "graphicsLayer");
             if (source == null) source = Reflect.read(layer, "renderNode");
             Object clip = Reflect.read(source, "clip");
+            if (clip == null) clip = Reflect.read(Reflect.read(source, "impl"), "clip");
             if (clip == null) clip = get(source, "getClip");
             if (clip == null) clip = get(source, "getClipToOutline");
             Object resolver = Reflect.read(layer, "outlineResolver");
@@ -189,8 +190,10 @@ final class QsComposeGeometry {
             if (outline == null) outline = Reflect.read(resolver, "cachedOutline");
             if (outline instanceof Outline) {
                 Outline shape = (Outline) outline;
-                if (shape.getRect(scratch) && aligned(scratch.left, scratch.top, scratch.right, scratch.bottom, width, height))
-                    return shape.getRadius();
+                if (shape.getRect(scratch) && aligned(scratch.left, scratch.top, scratch.right, scratch.bottom, width, height)) {
+                    float r = shape.getRadius();
+                    if (r > 0f) return r;
+                }
             }
             Object shape = get(source, "getOutline");
             if (shape == null) shape = Reflect.read(layer, "outline");
@@ -207,7 +210,8 @@ final class QsComposeGeometry {
     }
 
     static boolean aligned(float left, float top, float right, float bottom, int width, int height) {
-        return left == 0f && top == 0f && right == width && bottom == height;
+        return Math.abs(left) <= 1f && Math.abs(top) <= 1f
+                && Math.abs(right - width) <= 1f && Math.abs(bottom - height) <= 1f;
     }
 
     private static float number(Object instance, String name) {

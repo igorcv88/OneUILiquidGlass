@@ -616,6 +616,71 @@ public final class QuickSettingsEdgeLightTest {
         assertReleased(blur1);
     }
 
+    /**
+     * P0 regression (Brightness & Sound): if the first Compose draw occurs while the opening
+     * transition GraphicsLayer has impl.alpha == 0 (bridge is still null), refresh() must
+     * invalidate the retained display list as soon as alpha becomes positive. Likewise, if the
+     * rounded clip was initially absent/zero (invalidTag), refresh() must re-evaluate once a
+     * valid clip appears without looping per frame.
+     */
+    @Test public void outerDetailRecoversFromZeroInitialAlphaAndDelayedRoundedClipOnRetainedDisplayList() throws Exception {
+        for (String role : new String[]{QsDetailOwner.BRIGHTNESS_ROLE, QsDetailOwner.SOUND_ROLE}) {
+            QuickSettingsEdgeLight edge = edge(true, true, true);
+            edge.panel(new Controller(host, new Adapter()));
+            DrawInvalidation.count = 0;
+            set(edge, "invalidateDraw", DrawInvalidation.class.getMethod("invalidate", Object.class));
+            set(edge, "getSize", PopupScope.class.getMethod("size"));
+            set(edge, "getDensity", PopupScope.class.getMethod("density"));
+            set(edge, "drawContext", PopupScope.class.getMethod("context"));
+            set(edge, "contextCanvas", DrawContext.class.getMethod("canvas"));
+            set(edge, "nativeCanvas", CanvasWrapper.class.getField("raw"));
+
+            Object detailEl = new Object();
+            PopupNode detailNode = new PopupNode(1320, 1380, 0f, 0f);
+            detailNode.coordinator.layer.graphicsLayer.impl.alpha = 0f;
+            edge.element(detailEl, null, 0f, 1f, edge.selected(role));
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, detailEl, detailNode);
+
+            // First draw while alpha == 0: bridge remains null, awaitingVisibleDraw MUST be armed.
+            call(edge, "draw", new Class<?>[]{Object.class, Object.class},
+                    detailNode, new PopupScope(1320, 1380, 3.2f, true));
+            assertNull(get(nodes(edge).get(detailNode), "bridge"));
+            assertTrue(role + " must arm awaitingVisibleDraw even when bridge is null",
+                    (Boolean) get(nodes(edge).get(detailNode), "awaitingVisibleDraw"));
+
+            // Refresh while still alpha == 0: must not invalidate yet.
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals(0, DrawInvalidation.count);
+
+            // Opening animation brings GraphicsLayer alpha > 0 without Compose redrawing:
+            // refresh() must invalidate the retained display list once so drawBound runs again.
+            detailNode.coordinator.layer.graphicsLayer.impl.alpha = 1f;
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals(role + " must invalidate retained display list when alpha turns positive",
+                    1, DrawInvalidation.count);
+            // Second refresh without another draw must not loop per-frame invalidation.
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals(1, DrawInvalidation.count);
+
+            // Now draw with alpha == 1 but clip still missing -> invalidTag == true.
+            call(edge, "draw", new Class<?>[]{Object.class, Object.class},
+                    detailNode, new PopupScope(1320, 1380, 3.2f, true));
+            assertTrue((Boolean) get(nodes(edge).get(detailNode), "invalidTag"));
+            // When clip is still missing, refresh does not spam invalidation.
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals(1, DrawInvalidation.count);
+
+            // Once the rounded clip outline becomes available on the wrapper, refresh invalidates once.
+            android.graphics.Outline round = new android.graphics.Outline();
+            round.setRoundRect(0, 0, 1320, 1380, 144f);
+            detailNode.coordinator.layer.graphicsLayer.impl.clip = true;
+            detailNode.coordinator.layer.outlineResolver.cachedOutline = round;
+            call(edge, "refresh", new Class<?>[0]);
+            assertEquals(role + " must re-admit once wrapper rounded clip becomes valid",
+                    2, DrawInvalidation.count);
+        }
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }
@@ -636,9 +701,16 @@ public final class QuickSettingsEdgeLightTest {
             return ((long) Float.floatToRawIntBits(x + dx) << 32) | (Float.floatToRawIntBits(y + dy) & 0xffffffffL);
         }
     }
-    public static final class PopupLayer { final PopupGraphics graphicsLayer = new PopupGraphics(); }
+    public static final class PopupLayer {
+        final PopupGraphics graphicsLayer = new PopupGraphics();
+        final PopupResolver outlineResolver = new PopupResolver();
+    }
     public static final class PopupGraphics { final PopupImpl impl = new PopupImpl(); }
-    public static final class PopupImpl { float alpha = 1f; }
+    public static final class PopupImpl {
+        float alpha = 1f;
+        boolean clip;
+    }
+    public static final class PopupResolver { android.graphics.Outline cachedOutline; }
     public static final class PopupLayout { public boolean isPlaced() { return true; } }
     public static final class PopupScope {
         final int w, h;

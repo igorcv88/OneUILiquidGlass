@@ -29,7 +29,45 @@ public class QsDetailGeometryTest {
         assertFalse(QsComposeGeometry.alignedInset(4f, 238f, 4));
         assertFalse(QsComposeGeometry.alignedInset(Float.NaN, 4f, 4));
         assertTrue(QsComposeGeometry.aligned(0, 0, 1320, 1260, 1320, 1260));
+        assertTrue("1px Compose rounding tolerance", QsComposeGeometry.aligned(0, 0, 1319, 1261, 1320, 1260));
         assertFalse(QsComposeGeometry.aligned(0, 0, 1320, 1380, 1320, 1260));
+    }
+
+    @Test public void roundedClipReadsR8ImplClipAndSkipsZeroRadiusInnerLayer() {
+        ClipNode node = new ClipNode();
+        // Inner layer has a zero-radius clip via R8 impl.clip; must NOT short-circuit.
+        node.coordinator.layer.graphicsLayer.impl.clip = true;
+        node.coordinator.layer.outline = new ClipOutline(new ClipRoundRect(0, 0, 1320, 1380, 0f));
+        // Parent wrapper carries the real rounded clip (radius=144f) via R8 impl.clip.
+        ClipCoordinator parent = new ClipCoordinator();
+        parent.layer.graphicsLayer.impl.clip = true;
+        parent.layer.outline = new ClipOutline(new ClipRoundRect(0, 0, 1320, 1380, 144f));
+        node.coordinator.wrappedBy = parent;
+        float radius = QsComposeGeometry.roundedClip(node, 1320, 1380, null);
+        assertEquals(144f, radius, 0.01f);
+    }
+
+    static final class ClipNode { final ClipCoordinator coordinator = new ClipCoordinator(); }
+    static final class ClipCoordinator {
+        final ClipLayer layer = new ClipLayer();
+        ClipCoordinator wrappedBy;
+    }
+    static final class ClipLayer {
+        final ClipGraphics graphicsLayer = new ClipGraphics();
+        ClipOutline outline;
+    }
+    static final class ClipGraphics { final ClipImpl impl = new ClipImpl(); }
+    static final class ClipImpl { boolean clip; }
+    static final class ClipOutline { final ClipRoundRect roundRect; ClipOutline(ClipRoundRect r) { roundRect = r; } }
+    static final class ClipRoundRect {
+        final float left, top, right, bottom;
+        final long topLeftCornerRadius, topRightCornerRadius, bottomLeftCornerRadius, bottomRightCornerRadius;
+        ClipRoundRect(float l, float t, float r, float b, float rad) {
+            left = l; top = t; right = r; bottom = b;
+            int bits = Float.floatToRawIntBits(rad);
+            long packed = ((long) bits << 32) | (bits & 0xffffffffL);
+            topLeftCornerRadius = topRightCornerRadius = bottomLeftCornerRadius = bottomRightCornerRadius = packed;
+        }
     }
 
     @Test public void admitsSceneFacadeWithoutDependingOnLambdaNumber() {

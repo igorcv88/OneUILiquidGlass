@@ -200,6 +200,8 @@ final class QuickSettingsEdgeLight {
         Spec spec;
         BackgroundBlurBridge bridge;
         int lastGeometryW = -1, lastGeometryH = -1, geometryReports;
+        int lastWidth, lastHeight, clipRetries;
+        String detailAdmitState;
         float lastGeometryRadius = -1f, lastGeometryTag = -1f;
         Object root;
         float tag = -1f;
@@ -690,7 +692,8 @@ final class QuickSettingsEdgeLight {
         if (nodeAlpha == 0) {
             e.park();
             publishPopupCoverage(e, false);
-            if (!container(e)) e.awaitingVisibleDraw = e.bridge != null;
+            if (!container(e)) e.awaitingVisibleDraw = true;
+            if (outerDetail) logDetailAdmit(e, node, "alpha-zero", -1f, -1f, 0);
             return false;
         }
         try {
@@ -701,6 +704,8 @@ final class QuickSettingsEdgeLight {
                     diagnostic.event(QuickSettingsEdgeDiagnostics.Event.INVALID_SIZE, "width=" + w + " height=" + h);
                 e.release(); return false;
             }
+            e.lastWidth = w;
+            e.lastHeight = h;
             // Samsung pads the background's box by the outline width (Compose rounds it to px).
             float density = (Float) getDensity.invoke(scope);
             int out = QuickSettingsGlass.edgeOutset(e.spec.border, density);
@@ -768,6 +773,7 @@ final class QuickSettingsEdgeLight {
                 if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.INVALID_RADIUS_TAG))
                     diagnostic.event(QuickSettingsEdgeDiagnostics.Event.INVALID_RADIUS_TAG,
                             "width=" + ow + " height=" + oh + " radius=" + radius + " tag=" + tag + " eligible=false");
+                if (outerDetail) logDetailAdmit(e, node, "invalid-tag", radius, tag, nodeAlpha);
                 if (container(e)) { e.release(); return false; }
                 if (e.bridge != null && e.bridge.drawable.getAlpha() != 0) parkedTags++;
                 e.invalidTag = true;
@@ -776,6 +782,8 @@ final class QuickSettingsEdgeLight {
             }
             e.invalidTag = false;
             e.awaitingVisibleDraw = false;
+            e.clipRetries = 0;
+            e.clipRetryPosted = false;
             Object canvas = contextCanvas.invoke(drawContext.invoke(scope));
             Object raw = nativeCanvas.getDeclaringClass().isInstance(canvas) ? nativeCanvas.get(canvas) : null;
             if (!(raw instanceof android.graphics.Canvas) || !((android.graphics.Canvas) raw).isHardwareAccelerated()) {
@@ -866,6 +874,7 @@ final class QuickSettingsEdgeLight {
             if (outerDetail && frame != null && frame.node == node
                     && optics != null && QsCapsuleOptics.available()) {
                 frame.detailRadius = radius;
+                logDetailAdmit(e, node, "admitted", radius, tag, nodeAlpha);
                 return true;
             }
             return false;
@@ -875,16 +884,31 @@ final class QuickSettingsEdgeLight {
         }
     }
 
+    private static final int MAX_DETAIL_CLIP_RETRIES = 4;
+
     private void retryDetailClip(Object node, Edge e, View hostView) {
-        if (e.clipRetryPosted || invalidateDraw == null) return;
+        if (e.clipRetryPosted || e.clipRetries >= MAX_DETAIL_CLIP_RETRIES || invalidateDraw == null) return;
         e.clipRetryPosted = true;
+        e.clipRetries++;
         hostView.postOnAnimation(() -> {
             synchronized (QuickSettingsEdgeLight.this) {
+                e.clipRetryPosted = false;
                 if (nodes.get(node) != e || host.get() != hostView || invalidateDraw == null) return;
                 try { invalidateDraw.invoke(null, node); }
                 catch (ReflectiveOperationException | RuntimeException ex) { Probe.error("QS_DETAIL_REDRAW_FAILED", ex); }
             }
         });
+    }
+
+    private void logDetailAdmit(Edge e, Object node, String reason, float radius, float tag, int alphaSent) {
+        String state = reason + ":" + e.lastWidth + "x" + e.lastHeight + ":" + (tag >= 0f);
+        if (state.equals(e.detailAdmitState)) return;
+        e.detailAdmitState = state;
+        Probe.log("QS_DETAIL_ADMIT", "role=" + e.spec.token.role + " token=" + e.spec.token.id
+                + " node=" + identity(node) + " reason=" + reason
+                + " size=" + e.lastWidth + "x" + e.lastHeight
+                + " radius=" + radius + " tag=" + tag + " alpha=" + alphaSent
+                + " retries=" + e.clipRetries + " bridge=" + (e.bridge != null));
     }
 
     private void fail(Throwable ex) {
@@ -960,7 +984,32 @@ final class QuickSettingsEdgeLight {
         }
         else for (Map.Entry<Object, Edge> entry : nodes.entrySet()) {
             Edge e = entry.getValue();
-            if (e.bridge == null || e.invalidTag) continue;
+            if (e.invalidTag) {
+                if (QsDetailOwner.outer(e.spec.token.role) && e.lastWidth > 0 && e.lastHeight > 0
+                        && edgeAlpha(f * traversal.alpha(entry.getKey())) > 0
+                        && QsComposeGeometry.roundedClip(entry.getKey(), e.lastWidth, e.lastHeight, e.clipBounds) > 0f) {
+                    e.invalidTag = false;
+                    e.clipRetryPosted = false;
+                    try {
+                        if (invalidateDraw != null) invalidateDraw.invoke(null, entry.getKey());
+                    } catch (ReflectiveOperationException | RuntimeException ex) {
+                        Probe.error("QS_EDGE_REDRAW_FAILED", ex);
+                    }
+                }
+                continue;
+            }
+            if (e.bridge == null) {
+                if (!container(e) && e.awaitingVisibleDraw
+                        && edgeAlpha(f * traversal.alpha(entry.getKey())) > 0) {
+                    e.awaitingVisibleDraw = false;
+                    try {
+                        if (invalidateDraw != null) invalidateDraw.invoke(null, entry.getKey());
+                    } catch (ReflectiveOperationException | RuntimeException ex) {
+                        Probe.error("QS_EDGE_REDRAW_FAILED", ex);
+                    }
+                }
+                continue;
+            }
             if (container(e)) {
                 if (surroundedByActivePopupDetail(e)) {
                     e.park();
