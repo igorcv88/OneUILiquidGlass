@@ -1571,6 +1571,12 @@ public final class HeadsUpHooks {
             Tuning tuning = Tuning.get();
             boolean shade = barState == Eligibility.BAR_SHADE || Boolean.TRUE.equals(shadeExpanded);
             float dim = tuning.panelDim;
+            // R5e: while the cards leave a closing shade the panel's dim moves to the cards' level
+            // (ShadeExitDim); at rest, and during the opening, exactly paneldim.
+            float exitVisible = exitVisible();
+            float panelDimNow = dimOpening != null && dimOpening.whole() && panelDim
+                    ? io.github.igorcv88.oneuiliquidglass.glass.ShadeExitDim.panelDim(dim, tuning.sfShadeDim,
+                            tuning.sfShadeDim > 0f, exitVisible) : dim;
             int overlay = shade ? tuning.panelColor : 0;
             int color = overlay == 0 ? panelOwnColor : ShadeTone.overNative(overlay, panelOwnColor);
             // R5: the dim eases in from the decision (DimRamp), never as one step of the whole panel.
@@ -1579,7 +1585,8 @@ public final class HeadsUpHooks {
             DimRamp.Opening opening = dimOpening;
             float dimLevel = panelDim && opening != null ? opening.level(android.os.SystemClock.uptimeMillis(),
                     DimRamp.reveal(panelOwnRadius, nativeFullRadius()), tuning.panelDimRampMs) : 0f;
-            int dimAlpha = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.alpha(dim, dimLevel);
+            int dimAlpha = io.github.igorcv88.oneuiliquidglass.glass.DimRamp.alpha(panelDimNow, dimLevel);
+            panelExitAlpha = panelDimNow < dim ? dimAlpha : -1;
             if (opening != null && opening.whole() && openingLoggedGen != shadeOpens) main.post(() -> logOpeningOptics("whole"));
             panelApplied = dimAlpha > 0 ? ShadeTone.overNative(dimAlpha << 24, color) : color;
             panelAppliedRadius = radius == null ? nativeRadius : shade
@@ -1877,6 +1884,46 @@ public final class HeadsUpHooks {
     private long panelDimStart;
     /** R5e: this opening's dim (null while off). */
     private DimRamp.Opening dimOpening;
+    /** R5e exit (ShadeExitDim): the cards' visibility, latched while none reports; the frame's running max. */
+    private float exitVisibleLatched = 1f, exitFrameMax = Float.NaN;
+    private static final float[] EXIT_MILESTONES = { 0.5f, 0.25f, 0.1f, 0.02f, 0f };
+    private long exitFrameAt = -1;
+    private boolean exitReapplyPosted;
+    /** The panel dim alpha applied below paneldim by the exit (-1: none), for SHADE_EXIT_DIM. */
+    private int panelExitAlpha = -1, panelExitLogged = -2;
+    /** A shade card's row alpha this frame (pre-draw; frames told apart by the frame's animation time). */
+    void exitObserve(float a, long now) {
+        // Only once the opening's dim is whole: rows fading in belong to the opening, not to an exit.
+        if (dimOpening == null || !dimOpening.whole() || !panelDim) { exitVisibleLatched = 1f; exitFrameAt = -1; return; }
+        long frame = android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+        if (exitFrameAt != frame) { exitFrameAt = frame; exitFrameMax = a; }
+        else exitFrameMax = Math.max(exitFrameMax, a);
+        float v = io.github.igorcv88.oneuiliquidglass.glass.ShadeExitDim.visible(exitVisibleLatched, exitFrameMax);
+        if (Math.abs(v - exitVisibleLatched) < 0.5f / 255f) return;
+        exitVisibleLatched = v;
+        if (!exitReapplyPosted && dimOpening != null && dimOpening.whole() && panelDim) {
+            exitReapplyPosted = true;
+            android.view.Choreographer.getInstance().postFrameCallback(exitReapply);
+        }
+    }
+    private float exitVisible() { return exitVisibleLatched; }
+    private void exitReset() { exitVisibleLatched = 1f; exitFrameMax = Float.NaN; exitFrameAt = -1; panelExitAlpha = -1; panelExitLogged = -2; }
+    private final android.view.Choreographer.FrameCallback exitReapply = frameNanos -> {
+        exitReapplyPosted = false;
+        View host = panelHost == null ? null : panelHost.get();
+        if (!panelDim || host == null || panelInfo == null || !host.isAttachedToWindow()) return;
+        dimReapplying = true;
+        try { View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(host, panelInfo); }
+        catch (ReflectiveOperationException | RuntimeException e) { Probe.error("PANEL_DIM_FAILED", e); }
+        finally { dimReapplying = false; }
+        if (Probe.trace && panelExitAlpha != panelExitLogged && (panelExitAlpha < 0 || panelExitLogged < 0
+                || Math.abs(panelExitAlpha - panelExitLogged) >= 4)) {
+            panelExitLogged = panelExitAlpha;
+            Probe.log("SHADE_EXIT_DIM", "generation=" + shadeOpens + " visible=" + round2(exitVisibleLatched)
+                    + " panelAlpha=" + (panelExitAlpha < 0 ? "rest" : String.valueOf(panelExitAlpha))
+                    + " nativeRadius=" + panelOwnRadius);
+        }
+    };
     /** R5e: the last blur call SystemUI made (not this module's re-application), and the frame it covers. */
     private long panelNativeCallAt;
     private boolean dimReapplying;
@@ -2142,6 +2189,7 @@ public final class HeadsUpHooks {
         shadeGrid = null; shadeScene = null; shadePalette = null;
         shadeOpenAt = android.os.SystemClock.uptimeMillis(); shadeCards = 0; shadeEarlyDraws = 0;
         openingPeakRadius = 0;
+        exitReset();
         Tuning t = Tuning.get();
         // Over the lock screen (debug.oulg.lockedshadetone) the opening measures its own backdrop
         // and never reuses an unlocked capture, a pre-open grid or a held palette.
@@ -2300,6 +2348,7 @@ public final class HeadsUpHooks {
         if (openingPeakRadius > LockedShadeTone.PULL_RADIUS && android.os.SystemClock.uptimeMillis() - shadeOpenAt >= 500)
             nativeSettledRadius = openingPeakRadius;
         openingPeakRadius = 0;
+        exitReset();
         stopResample();
         shadeGrid = null; shadeOpenAt = 0; shadeGridState = null; shadeOpticsGrid = null;
         main.removeCallbacks(prefetchWatch);
@@ -2953,6 +3002,24 @@ public final class HeadsUpHooks {
         /** The style last logged (MATERIAL_STYLE), and the opening whose first visible draw was logged. */
         String loggedStyle;
         int firstVisibleOpen = -1;
+        /** R5e: the next SHADE_EXIT_MILESTONE index of this card's current fade (0: whole). */
+        int exitMilestone;
+        /**
+         * R5e: one line per card when its shown alpha first falls below .5, .25, .1, .02 and 0 in a
+         * transition (reset once whole again): requested and sent alpha, the region (radius, tag, level),
+         * the panel's applied dim and the exit visibility. Requested state, not presented pixels.
+         */
+        void exitMilestone(View v, float shown, float fade) {
+            if (shown >= 0.999f) { exitMilestone = 0; return; }
+            if (!Probe.trace || exitMilestone >= EXIT_MILESTONES.length || shown > EXIT_MILESTONES[exitMilestone]) return;
+            while (exitMilestone < EXIT_MILESTONES.length && shown <= EXIT_MILESTONES[exitMilestone]) exitMilestone++;
+            Probe.log("SHADE_EXIT_MILESTONE", "viewId=" + Integer.toHexString(System.identityHashCode(v))
+                    + " generation=" + shadeOpens + " below=" + EXIT_MILESTONES[exitMilestone - 1]
+                    + " shown=" + String.format(java.util.Locale.ROOT, "%.4f", shown)
+                    + " regionA=" + Math.round(255f * fade) + " " + compBridge.regionState()
+                    + " panelApplied=" + Integer.toHexString(panelApplied) + " exitVisible=" + round2(exitVisible())
+                    + " uptime=" + android.os.SystemClock.uptimeMillis());
+        }
         /** Whether this card's text and icons carry the swapped tone, and when its views were last walked. */
         boolean swapped;
         long swapAt;
@@ -4329,6 +4396,13 @@ public final class HeadsUpHooks {
                     boolean continuous = fbar != null && fbar == Eligibility.BAR_SHADE && compBridge != null && compBridge.continuousFade();
                     float departure = compBridge != null ? compBridge.regionDeparture() : 1f;
                     float fade = CardExit.regionFade(shown, cut, continuous, departure);
+                    // R5e (ShadeExitDim): a closing card's region goes at exactly 0 with its content, and the
+                    // rows' visibility (not a sideways dismissal, not a removal) steers the panel's exit dim.
+                    if (continuous) {
+                        fade = io.github.igorcv88.oneuiliquidglass.glass.ShadeExitDim.regionFade(fade);
+                        if (!stacked && !leaving && sr != null && Math.abs(sr.getTranslationX()) < 1f) exitObserve(a, now);
+                        exitMilestone(v, shown, fade);
+                    }
                     // The Samsung region does not take its drawable's alpha: a leaving card's is
                     // whole or gone even where the shade has no cut.
                     float semCut = CardExit.samsungCut(cut, leaving);
