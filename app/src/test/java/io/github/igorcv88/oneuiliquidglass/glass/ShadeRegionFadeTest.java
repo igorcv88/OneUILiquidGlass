@@ -104,17 +104,22 @@ public class ShadeRegionFadeTest {
         assertEquals(1f, b.regionDeparture(), 0f);
         float tag = d.corner();
         int sent = d.radii.size();
-        // .983: the panel falls to 21. Held: same radius, same tag (level), alpha share 21/34.
+        // .983: the panel falls to 21. Held: same tag (level), alpha share 21/34; R5g: the region's radius
+        // follows the panel's (21), so both sample the same blurred image.
         panel(21, t += 13, b);
         assertEquals("on", b.shadeRefractReason());
         assertTrue(b.departHeld());
-        assertEquals(34, d.radius());
+        assertEquals(21, d.radius());
         assertEquals(tag, d.corner(), 0f);
         assertEquals(21f / 34f, b.regionDeparture(), 1e-6f);
-        for (int i = sent; i < d.radii.size(); i++) assertEquals(34, (int) d.radii.get(i));
+        for (int i = sent; i < d.radii.size(); i++) assertTrue(d.radii.get(i) <= 34 && d.radii.get(i) >= 21);
         panel(6, t += 11, b);
         assertEquals(6f / 34f, b.regionDeparture(), 1e-6f);
-        assertEquals(34, d.radius());
+        // Each departure frame (HeadsUpHooks.shadeDepartureFrame): the panel's radius, floored at 10.
+        assertTrue(b.followDeparture(6));
+        assertEquals(10, d.radius());
+        assertFalse("same radius: nothing sent", b.followDeparture(8));
+        assertEquals(tag, d.corner(), 0f);
         // The panel's blur ends: the card hands back (its alpha share is already 0).
         panel(0, t += 9, b);
         assertEquals("panel", b.shadeRefractReason());

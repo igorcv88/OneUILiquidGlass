@@ -126,11 +126,6 @@ public final class CaptureHub {
         MAIN.post(TICK);
     }
 
-    /** R5f: an idle client asks for its full rate again: the next tick runs now, not at the idle period's end. */
-    public static void wake() {
-        MAIN.post(() -> { if (!ticking) return; MAIN.removeCallbacks(TICK); MAIN.post(TICK); });
-    }
-
     public static void unregister(Client client) {
         for (int i = clients.size() - 1; i >= 0; i--) {
             Client c = clients.get(i).get();

@@ -48,6 +48,29 @@ public final class ShadeExitDim {
         return Math.max(0f, Math.min(1f, observedMax));
     }
 
+    /**
+     * R5g: the visibility of the frame being drawn, from the row alpha of every card that steers the
+     * exit (NaN: that card does not), all read in the same pre-draw; {@link #visible} of their max.
+     */
+    public static float frameVisible(float last, float[] rows, int n) {
+        float max = Float.NaN;
+        for (int i = 0; i < n; i++) {
+            float a = rows[i];
+            if (!Float.isNaN(a)) max = Float.isNaN(max) ? a : Math.max(max, a);
+        }
+        return visible(last, max);
+    }
+
+    /**
+     * R5g: a held card's region radius while the panel's blur departs: the panel's applied radius,
+     * never above the radius the card was admitted with, and never inside RenderEngine's 1-9 px
+     * crossfade (the floor of the matched rule, SemBlurBridge.radiiState); the admitted radius when the
+     * panel has none.
+     */
+    public static int departureRadius(int held, int panel) { return panel > 0 ? Math.min(held, Math.max(MIN_PX, panel)) : held; }
+    /** The smallest region radius a refracting card takes (below it RenderEngine crossfades in the sharp backdrop). */
+    public static final int MIN_PX = 10;
+
     /** A closing card's region alpha: exactly 0 once its row is below {@link #ZERO}. */
     public static float regionFade(float fade) { return fade < ZERO ? 0f : fade; }
 }
