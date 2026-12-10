@@ -937,7 +937,7 @@ struct oulg_clear {
     float slong, srim;                              // optics 29: long-edge gain G (1 = 28), rim gain (0 = none)
     int sdiag;                                      // 1: compile the s >= 0.7 diagnostic in (default 0: absent)
     // PR 235 R5: structure suppression on the shade blur (struct.h). sstruct 0: nothing emitted.
-    float sstruct, sreach, slo;                     // strength k (0 off), disc reach (px), relative-deviation threshold
+    float sstruct, sreach, slo;                     // strength k (0 off), middle ring reach (px), relative-contrast threshold
     int staps, stdiag;                              // taps (4, 6, 8, 12); 1: compile the weight diagnostic in
 };
 // The approved visual defaults apply ONLY when each Clear selector opts in. Mode selectors
@@ -951,7 +951,7 @@ static const struct oulg_clear OULG_CLEAR_DEFAULT = {
     {2.0f, 2.0f}, 1.05f, 0.0f, 0.0f,
     1.0f, {0.30f, 0.0f}, 0.75f, 0, 0.0f,
     0, 0.60f, 0.30f, 0.03f, 24.0f, 44.0f, 0.08f, 0.0f, 0, 2.0f, 0.5f, 0,
-    0.0f, 48.0f, 0.08f, 8, 0};
+    0.0f, 96.0f, 0.08f, 12, 0};
 
 static float oulg_in(float v, float lo, float hi, float fallback) { return v >= lo && v <= hi ? v : fallback; }
 #include "struct.h"

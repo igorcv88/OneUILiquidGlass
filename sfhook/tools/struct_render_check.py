@@ -115,7 +115,7 @@ def scene(passes=3):
     for (x0, y0), col in zip(((820, 160), (1100, 160), (820, 700), (1100, 700)),
                              ((0.9, 0.1, 0.1), (0.1, 0.8, 0.2), (0.15, 0.25, 0.95), (0.95, 0.85, 0.1))):
         img[y0:y0 + 260, x0:x0 + 260] = col
-    img[700:1150, 60:700] = 0.45
+    img[620:1200, 40:720] = 0.45
     for _ in range(passes):
         for axis in (0, 1):
             c = np.cumsum(np.pad(img, [(12, 12) if a == axis else (0, 0) for a in range(2)] + [(0, 0)], mode="edge"), axis=axis)
@@ -191,16 +191,17 @@ def render(p, family, cx, cy, hw, hh, radius):
 
 
 def constants(fragment):
-    """The operator's generated constants: taps (dx, dy, weight), the centre's weight, k, lo, hi."""
-    taps = [(float(a), float(b), float(c)) for a, b, c, _ in re.findall(
-        r"oulg_jx \* (-?[\d.]+) \+ oulg_jy \* (-?[\d.]+), 0\.0\)\); m \+= ([\d.]+) \* l; m2 \+= ([\d.]+) \* l \* l;", fragment)]
-    centre = float(re.search(r"mediump float m = ([\d.]+) \* l0, m2 = ([\d.]+) \* l0 \* l0;", fragment).group(1))
-    k, lo, hi = map(float, re.search(r"mediump float w = ([\d.]+) \* smoothstep\(([\d.]+), ([\d.]+), d / \(m \+ 0\.06\)\);", fragment).groups())
+    """The operator's generated constants: taps (dx, dy, weight), the centre's weight, k, lo (R5e: the
+    context rule, w = k smoothstep(0, lo, |l0 - m| / (m + 0.06)))."""
+    taps = [(float(a), float(b), float(c)) for a, b, c in re.findall(
+        r"oulg_jx \* (-?[\d.]+) \+ oulg_jy \* (-?[\d.]+), 0\.0\)\); m \+= ([\d.]+) \* l;\n", fragment)]
+    centre = float(re.search(r"mediump float m = ([\d.]+) \* l0;", fragment).group(1))
+    k, lo = map(float, re.search(r"mediump float w = ([\d.]+) \* smoothstep\(0\.0, ([\d.]+), abs\(l0 - m\) / \(m \+ 0\.06\)\);", fragment).groups())
     assert len(taps) in (4, 6, 8, 12), taps
     # R5c: point-symmetric pairs (each tap's mirror is present with the same weight).
     for x, y, w in taps:
         assert any(abs(x + a) < 1e-3 and abs(y + b) < 1e-3 and w == c for a, b, c in taps), (x, y, w)
-    return taps, centre, k, lo, hi
+    return taps, centre, k, lo
 
 
 def bilinear(img, x, y):
@@ -214,20 +215,19 @@ def bilinear(img, x, y):
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
-def model(xs, ys, taps, centre, k, lo, hi):
+def model(xs, ys, taps, centre, k, lo):
     """oulg_struct at pixel centres (xs + 0.5, ys + 0.5): the centre and weighted taps at fractional
     pixel offsets."""
     t = TEX.astype(np.float64) / 255.0
     c = t[ys, xs]
     l0 = c @ LUMA
-    m = centre * l0; m2 = centre * l0 * l0
+    m = centre * l0
     total = centre
     for ox, oy, wt in taps:
         l = bilinear(t, xs + ox, ys + oy) @ LUMA
-        m += wt * l; m2 += wt * l * l; total += wt
+        m += wt * l; total += wt
     m /= total
-    d = np.sqrt(np.maximum(m2 / total - m * m, 0))
-    u = np.clip((d / (m + 0.06) - lo) / (hi - lo), 0, 1)
+    u = np.clip(np.abs(l0 - m) / (m + 0.06) / lo, 0, 1)
     w = k * u * u * (3 - 2 * u)
     raw = c + ((m - l0) * w)[:, None]
     return np.clip(raw, 0, 1) * 255, raw, w
@@ -239,11 +239,10 @@ def main():
     frag = {"fill": "mod_002.frag", "clip": "mod_004.frag"}
     rng = np.random.default_rng(235)
     xs = rng.integers(60, W - 60, 1500); ys = rng.integers(60, H - 60, 1500)
-    uniform_patch = (xs > 120) & (xs < 640) & (ys > 760) & (ys < 1090)
     for family in ("fill", "clip"):
         f_on = (on / frag[family]).read_text()
         assert "oulg_sp = " in f_on and "oulg_struct(s, uv, c)" in f_on, family
-        taps, centre, k, lo, hi = constants(f_on)
+        taps, centre, k, lo = constants(f_on)
         p_on = program(vertex[family], f_on)
         p_off = program(vertex[family], (off / frag[family]).read_text())
         p_orig = program((on / "orig_001.vert").read_text() if family == "fill" else CLIP_VERTEX,
@@ -251,13 +250,25 @@ def main():
         cx, cy, hw, hh = W / 2, H / 2, W / 2, H / 2
         plain = render(p_orig, family, cx, cy, hw, hh, 44.25)
         got = render(p_on, family, cx, cy, hw, hh, 44.25)
-        want, raw, w = model(xs, ys, taps, centre, k, lo, hi)
+        want, raw, w = model(xs, ys, taps, centre, k, lo)
         g = got[ys, xs, :3].astype(float); base = plain[ys, xs, :3].astype(float)
         err = np.abs(g - want).max()
         assert err <= 2, (family, "panel != model", err)
         moved = np.abs(g - base).max(1)
         assert moved.max() >= 20, (family, "operator inactive", moved.max())
-        assert moved[uniform_patch].max() <= 1, (family, "uniform patch changed", moved[uniform_patch].max())
+        # The uniform patch: points whose every tap (and the box blur's reach around it) lies in it.
+        gy, gx = np.mgrid[640:1200:6, 60:720:6]
+        ok = np.ones(gx.shape, bool)
+        flat = np.all(TEX == TEX[900, 380], axis=2)
+        for ox, oy, _ in taps + [(0.0, 0.0, 0.0)]:
+            tx = np.clip(np.round(gx + ox).astype(int), 0, W - 1); ty = np.clip(np.round(gy + oy).astype(int), 0, H - 1)
+            for ex in (-1, 0, 1):
+                for ey in (-1, 0, 1):
+                    ok &= flat[np.clip(ty + ey, 0, H - 1), np.clip(tx + ex, 0, W - 1)]
+        ux, uy = gx[ok], gy[ok]
+        assert ux.size >= 50, (family, "uniform patch: too few points with every tap inside", ux.size)
+        umoved = np.abs(got[uy, ux, :3].astype(int) - plain[uy, ux, :3].astype(int)).max()
+        assert umoved <= 1, (family, "uniform patch changed", umoved)
         free = ((raw > 0) & (raw < 1)).all(1)
         chroma = np.abs(np.diff(g, axis=1) - np.diff(base, axis=1))[free].max()
         assert chroma <= 2, (family, "chroma changed", chroma)
@@ -293,7 +304,7 @@ def main():
         # The weight channel amplifies llvmpipe's 8-bit bilinear weights through the smoothstep slope.
         assert (np.abs(d[:, 0] - (0.4 * want[:, 0] + 0.6 * 255 * w / k)) <= 12).all() and (w > 0.5 * k).any(), (family, "diagnostic: weight not shown")
         print(f"struct {family}: panel = model (max {err:.0f}/255, {len(taps)} taps, k {k}), moved up to {moved.max():.0f}/255 on the "
-              f"structure, 0 inside the uniform patch, chroma kept (max {chroma:.0f}); other radii / fractional sides / srstruct 0 "
+              f"structure, {umoved} inside the uniform patch ({ux.size} points), chroma kept (max {chroma:.0f}); other radii / fractional sides / srstruct 0 "
               f"identical to the original; display-size panels (1440x3120, 1080x2340, odd height) = model; zero-field card = panel (max {cont}/255), from a less blurred region {jump}/255; diagnostic marks panel and weight")
 
 

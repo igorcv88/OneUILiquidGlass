@@ -815,12 +815,12 @@ static void structure(void) {
     p[0].bloom = 1.5f;
     struct oulg_clear d = OULG_CLEAR_DEFAULT; d.smode = 1;
     oulg_fix_clear(&d);
-    CHECK(!oulg_struct_on(&d) && d.sreach == 48.0f && d.slo == 0.08f && d.staps == 8 && d.stdiag == 0, "struct: defaults");
+    CHECK(!oulg_struct_on(&d) && d.sreach == 96.0f && d.slo == 0.08f && d.staps == 12 && d.stdiag == 0, "struct: defaults");
     float bad[] = {-0.1f, 1.5f, NAN};
     for (int i = 0; i < 3; i++) {
         struct oulg_clear c = d; c.sstruct = bad[i]; c.sreach = bad[i] * 100; c.slo = bad[i]; c.staps = 5; c.stdiag = 2;
         oulg_fix_clear(&c);
-        CHECK(c.sstruct == 0.0f && c.sreach == 48.0f && c.slo == 0.08f && c.staps == 8 && c.stdiag == 0, "struct: domain %d", i);
+        CHECK(c.sstruct == 0.0f && c.sreach == 96.0f && c.slo == 0.08f && c.staps == 12 && c.stdiag == 0, "struct: domain %d", i);
     }
     struct oulg_clear c = d; c.sstruct = 0.85f; c.sfilter = 1; c.stdiag = 1; oulg_fix_clear(&c);
     CHECK(!oulg_struct_on(&c) && c.stdiag == 0, "struct: emitted under the disc filter");

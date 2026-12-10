@@ -494,7 +494,7 @@ static void clear_params(struct oulg_clear *c) {
     // (default) leaves it out of every program, so no tag can select it. Read at compile: restart.
     c->sdiag = (int) prop_float("debug.oulg.sf.srdiag", 0.0f);
     // PR 235 R5 (struct.h): .srstruct (structure suppression strength, 0 = nothing emitted), .srstructreach
-    // (px), .srstructlo (relative-deviation threshold), .srstructtaps (4, 6, 8, 12) and .srstructdiag
+    // (px), .srstructlo (relative-contrast threshold), .srstructtaps (4, 6, 8, 12) and .srstructdiag
     // (1 compiles the weight diagnostic in). Read at compile: restart.
     c->sstruct = prop_float("debug.oulg.sf.srstruct", 0.0f);
     c->sreach = prop_float("debug.oulg.sf.srstructreach", c->sreach);
@@ -561,20 +561,20 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
             oulg_shade_rim(c) ? (double) c->srim : 0.0, c->sdiag, rc == 0);
     if (oulg_struct_on(c)) {
         __android_log_print(ANDROID_LOG_INFO, TAG,
-            "SHADE_STRUCT_OPTICS version=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d pattern=rings panelRadius=%.2f diag=%d"
+            "SHADE_STRUCT_OPTICS version=%s strength=%.3f reach=%.1f lo=%.3f rule=context taps=%d reads=%d pattern=rings3 panelRadius=%.2f diag=%d"
             " scope=compiled-not-drawn",
             OULG_OPTICS_VERSION, (double) c->sstruct, (double) c->sreach, (double) c->slo,
-            (double) (c->slo + OULG_STRUCT_REL_SPAN), c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
+            c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
         // R5c: the same constants in a file (pid and start time, as oulg_build): the R5b archive had no
         // OULG_SF line left in the log buffer by the time the collector ran, so nothing recorded what
         // was compiled. Written once per compile of the shade programs; best effort (SELinux).
         char tmp[128]; snprintf(tmp, sizeof tmp, "%s.%d.tmp", OULG_STRUCT_FILE, getpid());
         FILE *f = fopen(tmp, "w");
         if (f) {
-            fprintf(f, "pid=%d start=%llu version=%s optics=%s strength=%.3f reach=%.1f lo=%.3f hi=%.3f taps=%d reads=%d"
-                       " pattern=rings panelRadius=%.2f diag=%d\n", getpid(), oulg_start(getpid()), OULG_LIB_VERSION,
+            fprintf(f, "pid=%d start=%llu version=%s optics=%s strength=%.3f reach=%.1f lo=%.3f rule=context taps=%d reads=%d"
+                       " pattern=rings3 panelRadius=%.2f diag=%d\n", getpid(), oulg_start(getpid()), OULG_LIB_VERSION,
                     OULG_OPTICS_VERSION, (double) c->sstruct, (double) c->sreach, (double) c->slo,
-                    (double) (c->slo + OULG_STRUCT_REL_SPAN), c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
+                    c->staps, oulg_struct_reads(c), OULG_STRUCT_PANEL_R, c->stdiag);
             if (fclose(f) != 0 || rename(tmp, OULG_STRUCT_FILE) != 0) unlink(tmp);
         }
     }

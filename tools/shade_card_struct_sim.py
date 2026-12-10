@@ -31,8 +31,10 @@ Metrics, over the card's interior (depth > 3 px) or the panel around it:
 Usage: python3 tools/shade_card_struct_sim.py [--png DIR] [--more]   (table)
        python3 tools/shade_card_struct_sim.py --check                    (CI assertions, a 1440 x 480 crop)
 
-R5d: --check models the R5c collection's real radii (panel 50 / card 20) and the chosen 50 / auto (= 50),
-with 40/40 and 34/34 as references (residual clock contrast and colour blotch metrics, `residual`).
+R5d: residual clock contrast and colour blotch metrics (`residual`).
+R5e: --check compares the deviation rule the R5d device ran (50/20 and its intended 50/50) with the
+context rule on three rings that replaced it (`design_rings3`), on the clock and on single objects
+(`pearl`: core retention, pearl index, halo, new extrema).
 """
 import sys
 from pathlib import Path
@@ -184,19 +186,43 @@ def design_rings(n, reach, centre=1.0):
     return taps, centre
 
 
+# R5e: three rings (reach / 2, reach, 2 x reach), pairs split per tap count, weights 1, 1/2, 1/4
+# (struct.h OULG_STRUCT_RING<n>), and the context rule: w = k smoothstep(0, lo, |l0 - m| / (m + 0.06)).
+SPLIT3 = {4: (1, 1, 0), 6: (1, 1, 1), 8: (2, 1, 1), 12: (2, 2, 2)}
+
+
+def design_rings3(n, reach, k=0.6, centre=1.0):
+    taps = []
+    for ring, (pairs, r, wt) in enumerate(zip(SPLIT3[n], (0.5, 1.0, 2.0), (1.0, 0.5, 0.25))):
+        for i in range(pairs):
+            a = np.pi * (i + 0.25 + ring / 3.0) / pairs
+            o = (r * reach * np.cos(a), r * reach * np.sin(a))
+            taps += [(o[0], o[1], wt), (-o[0], -o[1], wt)]
+    return taps, centre, "context", k
+
+
 def operate(tex, xs, ys, design, k=0.85, lo=0.08):
-    taps, centre = design
+    """struct.h on the blurred texture. A two-element design is R5c/R5d's deviation rule (w from the
+    taps' RMS deviation d), a four-element one (taps, centre, rule, k) names its rule and strength."""
+    taps, centre = design[0], design[1]
+    rule = design[2] if len(design) > 2 else "deviation"
+    if len(design) > 3:
+        k = design[3]
     c = bilinear(tex, xs, ys)
+    l0 = c @ LUMA
     tw = sum(t[2] for t in taps) + centre
-    m = centre * (c @ LUMA)
-    m2 = centre * (c @ LUMA) ** 2
+    m = centre * l0
+    m2 = centre * l0 ** 2
     for dx, dy, wt in taps:
         l = bilinear(tex, xs + dx, ys + dy) @ LUMA
         m = m + wt * l; m2 = m2 + wt * l * l
     m /= tw
-    d = np.sqrt(np.maximum(m2 / tw - m * m, 0))
-    w = k * smoothstep(lo, lo + 0.17, d / (m + 0.06))
-    return np.clip(c + ((m - c @ LUMA) * w)[..., None], 0, 1), w
+    if rule == "context":
+        w = k * smoothstep(0.0, lo, np.abs(l0 - m) / (m + 0.06))
+    else:
+        d = np.sqrt(np.maximum(m2 / tw - m * m, 0))
+        w = k * smoothstep(lo, lo + 0.17, d / (m + 0.06))
+    return np.clip(c + ((m - l0) * w)[..., None], 0, 1), w
 
 
 CARD = dict(cx=720.0, hs=(660.0, 108.0), r=100.0)
@@ -305,28 +331,57 @@ def residual(out, depth, clock, src):
     return float(card), float(panel), float(np.sqrt(np.mean(hp[inner] ** 2)))
 
 
+def pearl(design, radius=50, size=160, kind="disk"):
+    """R5e: one white object on the dark app background, blurred at the panel radius, through the
+    operator, on the line through its centre. Returns (core retention: output core contrast over the
+    native one; pearl index: retention at the core over retention where the native profile is at half
+    its peak, > 1 = a core kept brighter than its flanks; halo: the largest raise of the surroundings
+    beyond the native profile's 5 % point, over the native peak; ripple: the largest outward increase of
+    the profile, over the peak, a new extremum)."""
+    h, w = 900, 1400
+    bg, fg = 0.12, 0.97
+    img = np.full((h, w, 3), bg)
+    yy, xx = np.mgrid[0:h, 0:w]
+    cx, cy = w // 2, h // 2
+    if kind == "disk":
+        img[(xx - cx) ** 2 + (yy - cy) ** 2 <= (size / 2) ** 2] = fg
+    else:
+        img[(np.abs(xx - cx) <= size / 2) & (np.abs(yy - cy) <= 300)] = fg
+    tex = blurred(img, radius)
+    xs = np.arange(cx - 400, cx + 401).astype(float)
+    pn = tex[cy, cx - 400:cx + 401] @ LUMA - bg
+    po = operate(tex, xs, np.full_like(xs, cy), design)[0] @ LUMA - bg if design else pn
+    pk, c = pn.max(), 400
+    half = c + int(np.argmax(pn[c:] < 0.5 * pk))
+    far = c + int(np.argmax(pn[c:] < 0.05 * pk))
+    core = po[c] / pn[c]
+    return (float(core), float(core / (po[half] / pn[half])), float(max(0.0, (po[far:] - pn[far:]).max()) / pk),
+            float(max(0.0, np.diff(po[c:]).max()) / pk))
+
+
 def check():
     """CI (sfhook/tools/check.sh): a 1440 x 480 crop (the clock, the card, a saturated patch), the
-    approved field. R5d: the R5c collection ran panel 50 / card 20 (manual shaderefractradius 20); the
-    chosen configuration is panel 50 / card automatic (= 50). Asserts that the automatic card continues
-    the panel where 50/20 does not, reduces the clock and the colour blotches inside the card, adds no
-    duplicate contours or temporal change, keeps chroma, that the residual follows the panel radius
-    (50 < 40 < 34), and that struct.h compiles the taps this model evaluates."""
+    approved field, and single objects. R5e: the R5d device ran panel 50 / card 20 with the deviation
+    rule (rings 8 taps, reach 64, k 0.85); its intended 50/50 kept the same rule. The chosen operator is
+    the context rule on three rings (12 taps, reach 96, k 0.6) at 50/50. Asserts that the chosen one
+    attenuates a numeral's and a 160 px disc's core as much as their flanks (no pearl) where the
+    deviation rule keeps the disc's core, adds no halo or new extremum beyond bounds, lowers the clock in
+    the card and on the panel, continues the panel, adds no duplicate contours or temporal change, keeps
+    chroma, and that struct.h compiles the taps this model evaluates."""
     global H
     H = 480
     root = Path(__file__).resolve().parents[1]
     for n in (4, 6, 8, 12):
         got = ring_table(root / "sfhook/struct.h", n)
-        want = [(round(x, 6), round(y, 6), w) for x, y, w in design_rings(n, 1.0)[0]]
+        want = [(round(x, 6), round(y, 6), w) for x, y, w in design_rings3(n, 1.0)[0]]
         assert len(got) == n and all(abs(a - c) < 2e-6 and abs(b - d) < 2e-6 and e == f
                                      for (a, b, e), (c, d, f) in zip(got, want)), (n, got, want)
     src, clock = scene()
     cy = 254.0
     res = {}
-    rings = design_rings(8, 64)
-    for key, pr, cr, design, temporal in (("r4", 40, 40, None, True), ("r5b", 40, 20, design_vogel(4, 64), False),
-                                          ("device", 50, 20, rings, True), ("chosen", 50, 50, rings, True),
-                                          ("ref40", 40, 40, rings, False), ("ref34", 34, 34, rings, False)):
+    r5d = design_rings(8, 64)
+    chosen = design_rings3(12, 96)
+    for key, pr, cr, design in (("r4", 40, 40, None), ("device", 50, 20, r5d), ("r5d", 50, 50, r5d), ("chosen", 50, 50, chosen)):
         out, depth, seen, fm = render(src, clock, pr, cr, design, cy, struct=design is not None)
         off, _, _, _ = render(src, clock, pr, cr, None, cy, struct=False)
         tp = blurred(src, pr)
@@ -334,24 +389,26 @@ def check():
         panel_ref = operate(tp, xs, ys, design)[0] if design else tp
         corr, ghost, middle, chroma = metrics(out, off, depth, seen, panel_ref, fm)
         card, panel, blotch = residual(out, depth, clock, src)
-        res[key] = dict(digit=corr, ghost=ghost, middle=middle, chroma=chroma, card=card, panel=panel, blotch=blotch,
-                        flicker=flicker(src, clock, pr, cr, design) if temporal else float("nan"))
+        res[key] = dict(ghost=ghost, middle=middle, chroma=chroma, card=card, panel=panel, blotch=blotch,
+                        flicker=flicker(src, clock, pr, cr, design))
+        for size, kind in ((160, "disk"), (44, "bar")):
+            res[key].update(zip((f"core{size}", f"pearl{size}", f"halo{size}", f"ripple{size}"), pearl(design, pr, size, kind)))
         print(key, " ".join(f"{k}={v:.4f}" for k, v in res[key].items()))
-    r4, r5b, dev, ch = res["r4"], res["r5b"], res["device"], res["chosen"]
-    assert ch["middle"] <= 0.01, ("card does not continue the panel", ch)
-    assert dev["middle"] >= 0.05 and r5b["middle"] >= 0.05, ("unequal radii must show as a discontinuity", dev, r5b)
-    assert ch["card"] <= dev["card"] - 0.05, ("the card shows the clock more than R5c's device configuration", ch, dev)
-    assert ch["blotch"] <= 0.75 * dev["blotch"], ("colour blotches inside the card", ch, dev)
-    assert ch["ghost"] <= min(dev["ghost"], r4["ghost"]) and ch["ghost"] <= 0.75 * r5b["ghost"], ("duplicate contours", ch, dev, r4, r5b)
-    assert ch["flicker"] <= min(dev["flicker"], r4["flicker"]), ("temporal change while scrolling", ch, dev, r4)
-    assert ch["chroma"] <= 0.01, ("chroma changed", ch)
-    assert ch["card"] <= res["ref40"]["card"] <= res["ref34"]["card"], ("residual must follow the panel radius", res)
-    assert ch["digit"] <= r4["digit"] - 0.08, ("operator does not reduce the clock", ch, r4)
-    print("shade card struct sim: R5d panel 50 / card auto (= 50), rings 8 taps 64 px vs R5c device 50/20: card middle = panel "
-          f"within {ch['middle']:.3f} (50/20 {dev['middle']:.3f}), clock residual in the card {ch['card']:.3f} (50/20 {dev['card']:.3f}, "
-          f"40/40 {res['ref40']['card']:.3f}, 34/34 {res['ref34']['card']:.3f}), colour blotch {ch['blotch']:.4f} (50/20 {dev['blotch']:.4f}), "
-          f"ghost {ch['ghost']:.4f} (50/20 {dev['ghost']:.4f}, R4 {r4['ghost']:.4f}, R5b {r5b['ghost']:.4f}), flicker {ch['flicker']:.5f} "
-          f"(50/20 {dev['flicker']:.5f}, R4 {r4['flicker']:.5f}), chroma {ch['chroma']:.4f}; struct.h taps = model")
+    dev, r5, ch = res["device"], res["r5d"], res["chosen"]
+    assert r5["core160"] >= 0.95 and r5["pearl160"] > 1.02, ("the deviation rule should keep the disc's core (the pearl)", r5)
+    assert ch["core160"] <= 0.85 and ch["pearl160"] <= 0.97 and ch["pearl44"] <= 0.97, ("pearl: a core kept brighter than its flanks", ch)
+    assert ch["core44"] <= r5["core44"] - 0.05, ("the numeral's core is not attenuated more than R5d", ch, r5)
+    assert max(ch["halo160"], ch["halo44"]) <= 0.15 and max(ch["ripple160"], ch["ripple44"]) <= 0.02, ("halo or new extremum", ch)
+    assert ch["middle"] <= 0.01 and dev["middle"] >= 0.05, ("card does not continue the panel / unequal radii unseen", ch, dev)
+    assert ch["card"] <= r5["card"] - 0.04 and ch["panel"] <= r5["panel"] - 0.04, ("the clock is not lower than R5d's", ch, r5)
+    assert ch["ghost"] <= r5["ghost"] and ch["flicker"] <= r5["flicker"], ("duplicate contours or temporal change", ch, r5)
+    assert ch["chroma"] <= 0.01 and ch["blotch"] <= r5["blotch"] + 0.001, ("chroma changed", ch, r5)
+    print("shade card struct sim: R5e context rule, rings3 12 taps reach 96 k 0.6, 50/50 vs R5d deviation rule (rings 8, 64, 0.85): "
+          f"160 px disc core {ch['core160']:.2f} (R5d {r5['core160']:.2f}), pearl index {ch['pearl160']:.2f} (R5d {r5['pearl160']:.2f}), "
+          f"numeral stroke core {ch['core44']:.2f} (R5d {r5['core44']:.2f}), halo <= {max(ch['halo160'], ch['halo44']):.3f}, "
+          f"ripple <= {max(ch['ripple160'], ch['ripple44']):.3f}; clock in the card {ch['card']:.3f} (R5d {r5['card']:.3f}, 50/20 {dev['card']:.3f}), "
+          f"on the panel {ch['panel']:.3f} (R5d {r5['panel']:.3f}); card = panel within {ch['middle']:.4f}; ghost {ch['ghost']:.4f} "
+          f"(R5d {r5['ghost']:.4f}); flicker {ch['flicker']:.5f} (R5d {r5['flicker']:.5f}); chroma {ch['chroma']:.4f}; struct.h taps = model")
 
 
 def main():
