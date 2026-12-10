@@ -38,7 +38,7 @@ public final class ShadeStructControlsTest {
         assertEquals("0", SettingsRegistry.get("sf.srstruct").defaultValue);
         assertEquals("96", SettingsRegistry.get("sf.srstructreach").defaultValue);
         assertEquals("0.08", SettingsRegistry.get("sf.srstructlo").defaultValue);
-        assertEquals("12", SettingsRegistry.get("sf.srstructtaps").defaultValue);
+        assertEquals("8", SettingsRegistry.get("sf.srstructtaps").defaultValue);
         assertEquals("0", SettingsRegistry.get("sf.srstructdiag").defaultValue);
         assertEquals("1", SettingsRegistry.get("shadestructpanel").defaultValue);
     }

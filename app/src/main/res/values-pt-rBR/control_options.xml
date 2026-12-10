@@ -2,11 +2,11 @@
 <resources>
     <string name="control_option_ec6472de3478">10 %</string>
     <string name="control_option_7b52009b64fd">12</string>
+    <string name="control_option_c9a11e491b3a">13 leituras por pixel</string>
     <string name="control_option_4d04d593eab2">25 %</string>
     <string name="control_option_1b6453892473">4</string>
     <string name="control_option_c1dfd96eea8c">6</string>
     <string name="control_option_fe5dbbcea5ce">8</string>
-    <string name="control_option_dc54e93b19bb">9 leituras por pixel</string>
     <string name="control_option_20d73871dda7">Abaixo do limite</string>
     <string name="control_option_3c5d28cf50f3">Acompanha o cartão durante gestos</string>
     <string name="control_option_8d954776f1cd">Adaptativa</string>
@@ -100,7 +100,7 @@
     <string name="control_option_5e752f3cd7ac">Qualquer toque</string>
     <string name="control_option_5a83874989ff">Quatro cantos</string>
     <string name="control_option_808eb0b380d3">Raio único</string>
-    <string name="control_option_675a16e6fe98">Referência: 13 leituras por pixel</string>
+    <string name="control_option_7985ab762c41">Referência: 9 leituras por pixel</string>
     <string name="control_option_0098cc642404">Região do sistema; padrão atual</string>
     <string name="control_option_326b1b817735">Região inteira já no primeiro quadro</string>
     <string name="control_option_d28c21104d9d">Remove mais estrutura; formas grandes ficam mais suaves</string>

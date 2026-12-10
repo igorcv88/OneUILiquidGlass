@@ -10,11 +10,11 @@ final class ControlOptions {
         switch (value) {
             case "10 %": return R.string.control_option_ec6472de3478;
             case "12": return R.string.control_option_7b52009b64fd;
+            case "13 leituras por pixel": return R.string.control_option_c9a11e491b3a;
             case "25 %": return R.string.control_option_4d04d593eab2;
             case "4": return R.string.control_option_1b6453892473;
             case "6": return R.string.control_option_c1dfd96eea8c;
             case "8": return R.string.control_option_fe5dbbcea5ce;
-            case "9 leituras por pixel": return R.string.control_option_dc54e93b19bb;
             case "Abaixo do limite": return R.string.control_option_20d73871dda7;
             case "Acompanha o cartão durante gestos": return R.string.control_option_3c5d28cf50f3;
             case "Adaptativa": return R.string.control_option_8d954776f1cd;
@@ -108,7 +108,7 @@ final class ControlOptions {
             case "Qualquer toque": return R.string.control_option_5e752f3cd7ac;
             case "Quatro cantos": return R.string.control_option_5a83874989ff;
             case "Raio único": return R.string.control_option_808eb0b380d3;
-            case "Referência: 13 leituras por pixel": return R.string.control_option_675a16e6fe98;
+            case "Referência: 9 leituras por pixel": return R.string.control_option_7985ab762c41;
             case "Região do sistema; padrão atual": return R.string.control_option_0098cc642404;
             case "Região inteira já no primeiro quadro": return R.string.control_option_326b1b817735;
             case "Remove mais estrutura; formas grandes ficam mais suaves": return R.string.control_option_d28c21104d9d;

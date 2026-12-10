@@ -1164,8 +1164,8 @@ public final class Controls {
         put(c("sf.srstructtaps", "Amostras da supressão").fmt(Format.CHOICE).in(GLASS, ADV).on(SH)
                 .choice("4", "4", "Menor custo, mais padrão fixo")
                 .choice("6", "6", "Intermediário")
-                .choice("8", "8", "9 leituras por pixel")
-                .choice("12", "12", "Referência: 13 leituras por pixel")
+                .choice("8", "8", "Referência: 9 leituras por pixel")
+                .choice("12", "12", "13 leituras por pixel")
                 .help("Leituras extras da textura por pixel coberto pela central." + restart));
         put(c("sf.srstructdiag", "Diagnóstico da supressão").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
                 .choice("0", "Ausente", "Nenhum programa contém o diagnóstico")

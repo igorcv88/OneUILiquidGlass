@@ -248,7 +248,7 @@ Observar que as propriedades `lightglass` e `shadelightglass` se aplicam a super
 | `sf.srstruct` | 0 | Central refrativa: supressão de estruturas no blur do painel e dos cartões (R5; 0–1; 0 = nada emitido, GLSL idêntico ao optics 29; R5e: luma em direção à média de um contexto amplo (três anéis), na mesma proporção no núcleo e nas bordas de uma estrutura; croma mantida; só com sf.shaderefract 1 e filtragem nativa; exige reiniciar o userspace) |
 | `sf.srstructreach` | 96 | Central refrativa: alcance da supressão de estruturas em px de tela (R5e: anel do meio; anéis em metade, 1 e 2 vezes; 16–96; exige reiniciar o userspace) |
 | `sf.srstructlo` | 0.08 | Central refrativa: contraste relativo do pixel com o contexto a partir do qual a supressão é plena (R5e; 0,02–0,3; exige reiniciar o userspace) |
-| `sf.srstructtaps` | 12 | Central refrativa: leituras extras por pixel da supressão de estruturas (R5e; 4, 6, 8 ou 12; padrão 12; exige reiniciar o userspace) |
+| `sf.srstructtaps` | 8 | Central refrativa: leituras extras por pixel da supressão de estruturas (R5e; 4, 6, 8 ou 12; padrão 8, aprovado na R5e; exige reiniciar o userspace) |
 | `sf.srstructdiag` | 0 | Central refrativa: diagnóstico compilado da supressão de estruturas (R5; 1 = vermelho peso, azul painel identificado; exige reiniciar o userspace) |
 | `shadestructpanel` | 1 | Central desbloqueada: a supressão de estruturas também no blur do painel, com o Quick Settings recolhido (R5; ao vivo; só com sf.clear st:1; 0 = só os cartões) |
 | `shadesample` | 250 | inteiro 100–900 ms | Central desbloqueada aberta: intervalo entre leituras do fundo enquanto nada está pendente (detecção). Não altera as confirmações (300/900/1800 ms); 900 = cadência do #233. Experimento da rodada R2 |

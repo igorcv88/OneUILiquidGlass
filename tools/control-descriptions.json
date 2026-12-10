@@ -275,8 +275,8 @@
     "Rodada R5e. Contraste relativo do pixel com o contexto (|luma - média| / (média + 0,06)) a partir do qual a supressão de estruturas é plena; abaixo, ela cai a zero numa área uniforme (0,02–0,3). Referência 0,08."
   ],
   "sf.srstructtaps": [
-    "Round R5e. Extra texture reads per pixel covered by the shade for the structure suppression: 4, 6, 8 or 12 (reference: 13 reads in all, against 1 without it). Fewer is cheaper but leaves more of the fixed sampling pattern.",
-    "Rodada R5e. Leituras extras da textura por pixel coberto pela central para a supressão de estruturas: 4, 6, 8 ou 12 (referência: 13 leituras no total, contra 1 sem ela). Menos é mais barato, mas deixa mais do padrão fixo de amostragem."
+    "Round R5e. Extra texture reads per pixel covered by the shade for the structure suppression: 4, 6, 8 or 12 (reference, approved: 8, 9 reads in all, against 1 without it). Fewer is cheaper but leaves more of the fixed sampling pattern.",
+    "Rodada R5e. Leituras extras da textura por pixel coberto pela central para a supressão de estruturas: 4, 6, 8 ou 12 (referência, aprovada: 8, 9 leituras no total, contra 1 sem ela). Menos é mais barato, mas deixa mais do padrão fixo de amostragem."
   ],
   "sf.srstructdiag": [
     "Round R5. Compiles a diagnostic into the structure suppression: red shows its weight, blue marks the panel the compositor recognised. 0 leaves it out of every program. Turn it off after the check.",
