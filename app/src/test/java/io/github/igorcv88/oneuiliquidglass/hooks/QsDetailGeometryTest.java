@@ -223,6 +223,28 @@ public class QsDetailGeometryTest {
         assertTrue("shared 66-level prefix read only once", t.layersRead < 90);
     }
 
+    @Test public void bimorphicCoordinatorCacheHandlesAlternatingCoordinatorSubclasses() {
+        AltNode node = new AltNode();
+        AltCoordA a = new AltCoordA();
+        AltCoordB b = new AltCoordB();
+        a.layer.graphicsLayer.impl.alpha = 0.5f;
+        b.layer.graphicsLayer.impl.alpha = 0.8f;
+        node.coordinator.wrappedBy = a;
+        a.wrappedBy = b;
+        QsComposeGeometry.Traversal t = new QsComposeGeometry.Traversal();
+        assertEquals(0.4f, t.alpha(node), 0.0001f);
+        assertEquals(0.4f, QsComposeGeometry.alpha(node), 0.0001f);
+    }
+
+    static final class AltNode { final AltCoordB coordinator = new AltCoordB(); }
+    static class AltCoordBase {
+        final R8Layer layer = new R8Layer();
+        final Layout layoutNode = new Layout();
+        AltCoordBase wrappedBy;
+    }
+    static final class AltCoordA extends AltCoordBase {}
+    static final class AltCoordB extends AltCoordBase {}
+
     private static StackTraceElement frame(String owner) {
         return new StackTraceElement(owner, "invoke", null, -1);
     }

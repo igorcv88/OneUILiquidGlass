@@ -747,6 +747,28 @@ public final class QuickSettingsEdgeLightTest {
         assertNull(get(e, "lastGridViewportKey"));
     }
 
+    @Test public void activePopupDetailCountTracksBindAndUnbindAndDetailAdmitDeduplicatesMorphSizes() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        edge.panel(new Controller(host, new Adapter()));
+        assertEquals(0, ((Integer) get(edge, "activePopupDetails")).intValue());
+
+        Object el1 = new Object(), node1 = new Object();
+        edge.element(el1, new Shape(), 0f, 1f, edge.selected(QsDetailOwner.POPUP_ROLE));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el1, node1);
+        assertEquals(1, ((Integer) get(edge, "activePopupDetails")).intValue());
+
+        // Compatible rebind during morph keeps count at 1 and does not park popup-detail bridge.
+        BlurDrawable detailBlur = seed(edge, node1);
+        Object el2 = new Object();
+        edge.element(el2, new Shape(), 0f, 1f, edge.selected(QsDetailOwner.POPUP_ROLE));
+        call(edge, "bind", new Class<?>[]{Object.class, Object.class}, el2, node1);
+        assertEquals(1, ((Integer) get(edge, "activePopupDetails")).intValue());
+        assertTrue("popup-detail compatible rebind must not park its bridge mid-morph", detailBlur.getAlpha() > 0);
+
+        call(edge, "unbind", new Class<?>[]{Object.class}, node1);
+        assertEquals(0, ((Integer) get(edge, "activePopupDetails")).intValue());
+    }
+
     public static final class PopupNode {
         final PopupCoordinator coordinator;
         PopupNode(int w, int h, float x, float y) { coordinator = new PopupCoordinator(w, h, x, y); }

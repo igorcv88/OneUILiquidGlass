@@ -54,6 +54,7 @@ final class QuickSettingsEdgeLight {
     private static final int MAX_POOLED_BRIDGES = 8;
     private final ArrayList<BackgroundBlurBridge> bridgePool = new ArrayList<>(MAX_POOLED_BRIDGES);
     private Object pooledRoot;
+    private int activePopupDetails;
     private final ClassLoader loader;
     final QsDetailProbe detailProbe = new QsDetailProbe();
     private final BooleanSupplier enabled, option, master;
@@ -446,7 +447,7 @@ final class QuickSettingsEdgeLight {
     }
 
     private Object activePopupDetailSurrounding(Object innerNode, Edge innerEdge, int width, int height, int inset) {
-        if (!container(innerEdge) || inset <= 0 || nodes.isEmpty()) return null;
+        if (activePopupDetails == 0 || !container(innerEdge) || inset <= 0 || nodes.isEmpty()) return null;
         for (Map.Entry<Object, Edge> entry : nodes.entrySet()) {
             Object detailNode = entry.getKey();
             Edge detailEdge = entry.getValue();
@@ -519,6 +520,7 @@ final class QuickSettingsEdgeLight {
             closeRegions("host-replaced");
             nodes.clear(); elements.clear(); knownElements.clear();
             popupNodes.clear(); popupCoverage.clear();
+            activePopupDetails = 0;
             hostGeneration++;
         }
         host = new WeakReference<>(view instanceof View ? (View) view : null);
@@ -579,7 +581,10 @@ final class QuickSettingsEdgeLight {
                     && diagnostic.count(QuickSettingsEdgeDiagnostics.Event.ELEMENT_UNMATCHED))
                 diagnostic.event(QuickSettingsEdgeDiagnostics.Event.ELEMENT_UNMATCHED,
                         "element=" + identity(element) + " node=" + identity(node) + " pending=" + elements.size());
-            if (e != null) { releaseNode(e); nodes.remove(node); }
+            if (e != null) {
+                if (QsDetailOwner.POPUP_ROLE.equals(e.spec.token.role) && activePopupDetails > 0) activePopupDetails--;
+                releaseNode(e); nodes.remove(node);
+            }
             return;
         }
         if (e != null && e.spec == s) return;
@@ -591,7 +596,11 @@ final class QuickSettingsEdgeLight {
             e.clipRetryPosted = false;
             compatibleRebinds++;
         } else {
-            if (e != null) releaseNode(e);
+            if (e != null) {
+                if (QsDetailOwner.POPUP_ROLE.equals(e.spec.token.role) && activePopupDetails > 0) activePopupDetails--;
+                releaseNode(e);
+            }
+            if (QsDetailOwner.POPUP_ROLE.equals(s.token.role)) activePopupDetails++;
             nodes.put(node, new Edge(s));
         }
         if (QsDetailOwner.outer(s.token.role)) suppressed = false;
@@ -610,6 +619,7 @@ final class QuickSettingsEdgeLight {
             Edge e = nodes.isEmpty() ? null : nodes.remove(node);
             if (e != null) {
                 if (QsDetailOwner.POPUP_ROLE.equals(e.spec.token.role)) {
+                    if (activePopupDetails > 0) activePopupDetails--;
                     for (Map.Entry<Object, Edge> en : nodes.entrySet()) {
                         Edge other = en.getValue();
                         if (other.popupDetailOwner != null && other.popupDetailOwner.get() == node) {
@@ -922,7 +932,9 @@ final class QuickSettingsEdgeLight {
     }
 
     private void logDetailAdmit(Edge e, Object node, String reason, float radius, float tag, int alphaSent) {
-        String state = reason + ":" + e.lastWidth + "x" + e.lastHeight + ":" + (tag >= 0f);
+        String state = Probe.trace
+                ? reason + ":" + e.lastWidth + "x" + e.lastHeight + ":" + (tag >= 0f)
+                : reason + ":" + (tag >= 0f);
         if (state.equals(e.detailAdmitState)) return;
         e.detailAdmitState = state;
         Probe.log("QS_DETAIL_ADMIT", "role=" + e.spec.token.role + " token=" + e.spec.token.id

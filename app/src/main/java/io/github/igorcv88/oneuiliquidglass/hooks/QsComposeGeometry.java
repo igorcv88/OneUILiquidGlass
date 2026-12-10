@@ -14,18 +14,30 @@ final class QsComposeGeometry {
         return Reflect.read(node, "coordinator");
     }
 
-    private static volatile Class<?> lastCoordType;
-    private static volatile java.lang.reflect.Field lastWrappedBy;
-    private static volatile java.lang.reflect.Field lastLayer;
+    // Bimorphic fast-path cache for the two hot Compose NodeCoordinator subclasses
+    // (InnerNodeCoordinator & LayoutModifierNodeCoordinator), avoiding ConcurrentHashMap lookups
+    // on ~65-level ancestor walks at 120 Hz.
+    private static volatile Class<?> coordTypeA, coordTypeB;
+    private static volatile java.lang.reflect.Field wrappedByA, wrappedByB, layerA, layerB;
+    private static volatile Class<?> lastLayerType, lastSourceType, lastImplType;
+    private static volatile java.lang.reflect.Field lastGraphicsLayer, lastImpl, lastImplAlpha;
+
+    private static java.lang.reflect.Field coordField(Class<?> type, boolean wantLayer) {
+        if (type == coordTypeA) return wantLayer ? layerA : wrappedByA;
+        if (type == coordTypeB) return wantLayer ? layerB : wrappedByB;
+        java.lang.reflect.Field wb = Reflect.field(type, "wrappedBy");
+        java.lang.reflect.Field ly = Reflect.field(type, "layer");
+        if (coordTypeA == null) {
+            wrappedByA = wb; layerA = ly; coordTypeA = type;
+        } else {
+            wrappedByB = wb; layerB = ly; coordTypeB = type;
+        }
+        return wantLayer ? ly : wb;
+    }
 
     private static Object parent(Object coordinator) {
         if (coordinator == null) return null;
-        Class<?> type = coordinator.getClass();
-        java.lang.reflect.Field f = type == lastCoordType ? lastWrappedBy : null;
-        if (f == null) {
-            f = Reflect.field(type, "wrappedBy");
-            if (f != null) { lastCoordType = type; lastWrappedBy = f; lastLayer = Reflect.field(type, "layer"); }
-        }
+        java.lang.reflect.Field f = coordField(coordinator.getClass(), false);
         if (f == null) return null;
         try { return f.get(coordinator); }
         catch (IllegalAccessException | RuntimeException e) { return null; }
@@ -33,9 +45,7 @@ final class QsComposeGeometry {
 
     private static Object layerOf(Object coordinator) {
         if (coordinator == null) return null;
-        Class<?> type = coordinator.getClass();
-        java.lang.reflect.Field f = type == lastCoordType ? lastLayer : null;
-        if (f == null) f = Reflect.field(type, "layer");
+        java.lang.reflect.Field f = coordField(coordinator.getClass(), true);
         if (f == null) return null;
         try { return f.get(coordinator); }
         catch (IllegalAccessException | RuntimeException e) { return null; }
@@ -121,12 +131,32 @@ final class QsComposeGeometry {
 
     private static float ownAlpha(Object coordinator) {
         Object layer = layerOf(coordinator);
-        Object source = Reflect.read(layer, "graphicsLayer");
+        if (layer == null) return 1f;
+        Object source = fastRead(layer, "graphicsLayer", 0);
         if (source == null) source = Reflect.read(layer, "renderNode");
         if (source == null) return 1f;
-        Object value = Reflect.read(Reflect.read(source, "impl"), "alpha");
+        Object impl = fastRead(source, "impl", 1);
+        Object value = impl == null ? null : fastRead(impl, "alpha", 2);
         if (!(value instanceof Number)) value = get(source, "getAlpha");
         return value instanceof Number ? ((Number) value).floatValue() : 1f;
+    }
+
+    private static Object fastRead(Object target, String name, int slot) {
+        Class<?> type = target.getClass();
+        java.lang.reflect.Field f;
+        if (slot == 0) {
+            f = type == lastLayerType ? lastGraphicsLayer : null;
+            if (f == null) { f = Reflect.field(type, name); if (f != null) { lastGraphicsLayer = f; lastLayerType = type; } }
+        } else if (slot == 1) {
+            f = type == lastSourceType ? lastImpl : null;
+            if (f == null) { f = Reflect.field(type, name); if (f != null) { lastImpl = f; lastSourceType = type; } }
+        } else {
+            f = type == lastImplType ? lastImplAlpha : null;
+            if (f == null) { f = Reflect.field(type, name); if (f != null) { lastImplAlpha = f; lastImplType = type; } }
+        }
+        if (f == null) return null;
+        try { return f.get(target); }
+        catch (IllegalAccessException | RuntimeException e) { return null; }
     }
 
     static final class Traversal {
