@@ -440,7 +440,9 @@ final class QsSliderHooks {
         p.setObjectExtra("qsSliderFrame",null);Frame f=(Frame)extra;
         int bucket = Float.isNaN(f.progress) ? -1 : f.progress <= .01f ? 0 : f.progress >= .99f ? 100 : Math.abs(f.progress-.5f)<.02f ? 50 : 1;
         int status=(bucket+1)*8+f.stages
-                +(QsSliderOrigin.BRIGHTNESS.equals(f.role)?1024:QsSliderOrigin.VOLUME.equals(f.role)?2048:0);
+                +(QsSliderOrigin.BRIGHTNESS.equals(f.role)?1024:QsSliderOrigin.VOLUME.equals(f.role)?2048
+                :QsSliderOrigin.BRIGHTNESS_DETAIL.equals(f.role)?3072:QsSliderOrigin.VOLUME_DETAIL.equals(f.role)?4096
+                :QsSliderOrigin.DETAIL.equals(f.role)?5120:0);
         Integer old=statuses.put(f.scope,status);
         if(old==null || old!=status) {
             Probe.log("QS_SLIDER_STATUS", "id=" + Integer.toHexString(System.identityHashCode(f.scope))

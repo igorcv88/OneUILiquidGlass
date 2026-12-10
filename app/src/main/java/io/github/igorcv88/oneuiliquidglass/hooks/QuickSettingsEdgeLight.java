@@ -555,6 +555,7 @@ final class QuickSettingsEdgeLight {
             if (e != null) releaseNode(e);
             nodes.put(node, new Edge(s));
         }
+        if (QsDetailOwner.outer(s.token.role)) suppressed = false;
         coverage.stage(s.token, "bound", "element=" + identity(element) + " node=" + identity(node));
         if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.BIND))
             diagnostic.event(QuickSettingsEdgeDiagnostics.Event.BIND,
@@ -605,11 +606,11 @@ final class QuickSettingsEdgeLight {
         // The media artwork already occupies the container: an independent SF blur contour
         // would create a second, wide halo. Its AGSL hairline follows the artwork exactly.
         if (!usesCompositor(e.spec.token.role)) { e.release(); return false; }
-        if (!active() || suppressed) { e.release(); return false; }
+        boolean outerDetail = QsDetailOwner.outer(e.spec.token.role);
+        if (!active() || (suppressed && !outerDetail)) { e.release(); return false; }
         View v = host.get();
         if (fadeHost.get() != v) fade();
         if (edgeFade <= 0f) { e.release(); return false; }
-        boolean outerDetail = QsDetailOwner.outer(e.spec.token.role);
         int nodeAlpha = edgeAlpha(edgeFade * (container(e) || outerDetail
                 ? QsComposeGeometry.alpha(node) : traversal.alpha(node)));
         if (nodeAlpha == 0) {
@@ -859,7 +860,12 @@ final class QuickSettingsEdgeLight {
             redrawNodes();
         }
         alpha = edgeAlpha(f);
-        if (!sf || suppressed) releaseAll();
+        if (suppressed && detailOpen()) suppressed = false;
+        if (!sf) releaseAll();
+        else if (suppressed) {
+            for (Edge e : nodes.values())
+                if (e.bridge != null && !QsDetailOwner.outer(e.spec.token.role)) e.release();
+        }
         else for (Map.Entry<Object, Edge> entry : nodes.entrySet()) {
             Edge e = entry.getValue();
             if (e.bridge == null || e.invalidTag) continue;
@@ -926,6 +932,7 @@ final class QuickSettingsEdgeLight {
     }
 
     private void closeRegions(String reason) {
+        suppressed = false;
         int before = 0;
         for (Edge e : nodes.values()) if (e.bridge != null) before++;
         releaseAll();
@@ -1044,7 +1051,7 @@ final class QuickSettingsEdgeLight {
         // A slider drag: Samsung fades every other capsule, and their light goes with their
         // compositor regions (suppress) instead of relying on the layer alpha alone. The dragged
         // slider's container keeps its optics. Not a failure: the outline state is left as it is.
-        if (dragging && !e.spec.token.role.equals("slider")) return;
+        if (dragging && !outerDetail && !e.spec.token.role.equals("slider")) return;
         if (o == null || !QsCapsuleOptics.available() || !enabled.getAsBoolean()) {
             coverage.stage(e.spec.token, "fallback", "disabled-or-shader"); return;
         }
@@ -1155,11 +1162,21 @@ final class QuickSettingsEdgeLight {
         }
     }
 
+    private boolean detailOpen() {
+        for (Map.Entry<Object, Edge> entry : nodes.entrySet()) {
+            Edge e = entry.getValue();
+            if (QsDetailOwner.outer(e.spec.token.role) && traversal.alpha(entry.getKey()) > 0f) return true;
+        }
+        return false;
+    }
+
     synchronized void suppress(boolean on) {
+        if (on && detailOpen()) return;
         if (suppressed == on) return;
         suppressed = on;
         int released = 0;
-        if (on) for (Edge e : nodes.values()) if (e.bridge != null) { e.release(); released++; }
+        if (on) for (Edge e : nodes.values())
+            if (e.bridge != null && !QsDetailOwner.outer(e.spec.token.role)) { e.release(); released++; }
         Probe.log("QS_EDGE_SUPPRESS", "session=" + coverage.session() + " trigger=slider dragging=" + on + " nodes=" + nodes.size() + " released=" + released);
         // Drag start: the faded capsules' cached display lists still hold their AGSL light; draw
         // them again without it (draw invalidation only, no recomposition mid-gesture).

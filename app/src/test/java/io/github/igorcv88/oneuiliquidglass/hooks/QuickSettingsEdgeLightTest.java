@@ -162,6 +162,55 @@ public final class QuickSettingsEdgeLightTest {
         assertEquals("idempotent", 1, restored[0]);
     }
 
+    @Test public void detailSliderDragPreservesActiveBrightnessAndSoundDetailRegions() throws Exception {
+        for (String detailRole : new String[]{QsDetailOwner.BRIGHTNESS_ROLE, QsDetailOwner.SOUND_ROLE}) {
+            QuickSettingsEdgeLight edge = edge(true, true, true);
+            edge.panel(new Controller(host, new Adapter()));
+            Object detailEl = new Object(), detailNode = new Object();
+            Object sliderEl = new Object(), sliderNode = new Object();
+            edge.element(detailEl, new Shape(), 0f, 1f, edge.selected(detailRole));
+            edge.element(sliderEl, new Shape(), 1f, 1f, edge.selected("slider"));
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, detailEl, detailNode);
+            call(edge, "bind", new Class<?>[]{Object.class, Object.class}, sliderEl, sliderNode);
+            BlurDrawable detailBlur = seed(edge, detailNode);
+            BlurDrawable sliderBlur = seed(edge, sliderNode);
+
+            edge.suppress(true);
+            assertFalse(detailRole + " must block grid slider suppression", edge.suppressed());
+            assertNotNull(get(nodes(edge).get(detailNode), "bridge"));
+            assertNotNull(get(nodes(edge).get(sliderNode), "bridge"));
+            assertTrue(detailBlur.getAlpha() > 0);
+            assertTrue(sliderBlur.getAlpha() > 0);
+
+            call(edge, "refresh", new Class<?>[0]);
+            assertNotNull(get(nodes(edge).get(detailNode), "bridge"));
+            assertTrue(detailBlur.getAlpha() > 0);
+
+            // Closing the detail returns to the grid, where grid brightness drag suppression works again.
+            call(edge, "unbind", new Class<?>[]{Object.class}, detailNode);
+            Object tileNode = bind(edge);
+            BlurDrawable tileBlur = seed(edge, tileNode);
+            edge.suppress(true);
+            assertTrue(edge.suppressed());
+            assertReleased(tileBlur);
+            edge.suppress(false);
+            assertFalse(edge.suppressed());
+        }
+    }
+
+    @Test public void closingPanelMidDragClearsStaleSuppressionForNextSession() throws Exception {
+        QuickSettingsEdgeLight edge = edge(true, true, true);
+        MutableAdapter adapter = new MutableAdapter();
+        edge.panel(new Controller(host, adapter));
+        Object node = bind(edge);
+        seed(edge, node);
+        edge.suppress(true);
+        assertTrue(edge.suppressed());
+        adapter.expansionFraction.value = 0f;
+        edge.check();
+        assertFalse("panel exit must clear stale slider suppression", edge.suppressed());
+    }
+
     public static final class DrawInvalidation {
         static int count;
         public static void invalidate(Object node){count++;}

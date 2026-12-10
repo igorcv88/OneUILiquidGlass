@@ -34,6 +34,25 @@ public class QsSliderOriginTest {
         assertEquals(QsSliderOrigin.UNKNOWN, QsSliderOrigin.identifyClassNames(java.util.Arrays.asList(
                 prefix+"BrightBarKt$$ExternalSyntheticLambda1",prefix+"VolumeBarKt$$ExternalSyntheticLambda12")));
     }
+    @Test public void detailSlidersIdentifyAsDetailRolesAndNeverSuppressDetailContainers() {
+        String tiles = "com.android.systemui.samsung.quicksetting.ui.tiles.";
+        String details = "com.android.systemui.samsung.quicksetting.ui.details.";
+        assertEquals(QsSliderOrigin.BRIGHTNESS_DETAIL,
+                QsSliderOrigin.identify(stack(details + "SecBrightnessDetailSceneKt")));
+        assertEquals(QsSliderOrigin.VOLUME_DETAIL,
+                QsSliderOrigin.identify(stack(details + "soundcraft.SoundCraftMainKt")));
+        assertEquals(QsSliderOrigin.DETAIL,
+                QsSliderOrigin.identify(stack(details + "GenericDetailSceneKt")));
+        assertEquals(QsSliderOrigin.BRIGHTNESS_DETAIL, QsSliderOrigin.identifyClassNames(java.util.Arrays.asList(
+                tiles + "IconProgressBarKt$$ExternalSyntheticLambda9",
+                details + "SecBrightnessDetailSceneKt$$ExternalSyntheticLambda2")));
+        assertEquals(QsSliderOrigin.VOLUME_DETAIL, QsSliderOrigin.identifyClassNames(java.util.Arrays.asList(
+                tiles + "IconProgressBarKt$$ExternalSyntheticLambda9",
+                details + "soundcraft.SoundCraftMainKt$$ExternalSyntheticLambda4")));
+        assertFalse(QsSliderOrigin.suppress(QsSliderOrigin.BRIGHTNESS_DETAIL));
+        assertFalse(QsSliderOrigin.suppress(QsSliderOrigin.VOLUME_DETAIL));
+        assertFalse(QsSliderOrigin.suppress(QsSliderOrigin.DETAIL));
+    }
     private static StackTraceElement[] stack(String clazz) {
         return new StackTraceElement[]{new StackTraceElement(clazz,"compose","Firmware.java",14)};
     }

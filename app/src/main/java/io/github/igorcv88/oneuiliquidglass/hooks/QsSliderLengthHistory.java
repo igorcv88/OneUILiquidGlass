@@ -10,10 +10,13 @@ final class QsSliderLengthHistory {
     Float replace(Object scope, String role, float length) {
         if (scope == null || !Float.isFinite(length)) return null;
         int slot = QsSliderOrigin.BRIGHTNESS.equals(role) ? 0
-                : QsSliderOrigin.VOLUME.equals(role) ? 1 : 2;
+                : QsSliderOrigin.VOLUME.equals(role) ? 1
+                : QsSliderOrigin.BRIGHTNESS_DETAIL.equals(role) ? 2
+                : QsSliderOrigin.VOLUME_DETAIL.equals(role) ? 3
+                : QsSliderOrigin.DETAIL.equals(role) ? 4 : 5;
         float[] previous = values.get(scope);
         if (previous == null) {
-            previous = new float[] { Float.NaN, Float.NaN, Float.NaN };
+            previous = new float[] { Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN };
             values.put(scope, previous);
         }
         float old = previous[slot];
