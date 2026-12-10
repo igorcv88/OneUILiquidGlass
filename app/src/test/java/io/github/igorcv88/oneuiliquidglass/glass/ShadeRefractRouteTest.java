@@ -166,6 +166,28 @@ public class ShadeRefractRouteTest {
     }
 
     /**
+     * PR 235 R5e: the R5d device ran the app's saved 20 px under a 50 px panel again. With the structure
+     * operator compiled (st:1) the card takes the settled panel's radius whatever the saved manual value,
+     * which stays saved and applies again without the operator; disc and an unsettled panel are unchanged.
+     */
+    @Test public void theStructureOperatorMatchesTheCardToThePanel() throws Exception {
+        String st = "o:29,t:3,sr:1,rf:0,rm:1,st:1";
+        Tuning saved20 = tuning(config("sf.clear", st, "shaderefractradius", "20", "panelblurcap", "50"));
+        assertEquals(20, saved20.shadeRefractRadius);
+        assertEquals(50, SemBlurBridge.shadeRegionRadius(saved20, 50));
+        assertEquals("matched-structure", SemBlurBridge.radiiState(saved20, 50, 50));
+        Tuning auto = tuning(config("sf.clear", st, "panelblurcap", "50"));
+        assertEquals(50, SemBlurBridge.shadeRegionRadius(auto, 50));
+        assertEquals("matched", SemBlurBridge.radiiState(auto, 50, 50));
+        assertEquals("unsettled panel: the saved value", 20, SemBlurBridge.shadeRegionRadius(saved20, -1));
+        Tuning noStruct = tuning(config("sf.clear", "o:29,t:3,sr:1,rf:0,rm:1,st:0", "shaderefractradius", "20"));
+        assertEquals(20, SemBlurBridge.shadeRegionRadius(noStruct, 50));
+        assertEquals("manual", SemBlurBridge.radiiState(noStruct, 20, 50));
+        Tuning disc = tuning(config("sf.clear", "o:29,t:3,sr:1,rf:1,st:1", "shaderefractradius", "20"));
+        assertEquals(20, SemBlurBridge.shadeRegionRadius(disc, 50));
+    }
+
+    /**
      * PR 233 final round: with shaderefractdiag off the module never sends the diagnostic level, in any
      * panel state; the two levels it does send keep their fraction under 1/16-exact radii (fp16) and
      * stay under the shader's 0.7 split. A tag that a scaled region distorts is the compositor's to

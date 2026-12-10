@@ -36,9 +36,9 @@ public final class ShadeStructControlsTest {
         assertNotNull(SettingsRegistry.get("shadestructpanel"));
         // Off by default: the compositor emits nothing and keeps the optics-29 text.
         assertEquals("0", SettingsRegistry.get("sf.srstruct").defaultValue);
-        assertEquals("48", SettingsRegistry.get("sf.srstructreach").defaultValue);
+        assertEquals("96", SettingsRegistry.get("sf.srstructreach").defaultValue);
         assertEquals("0.08", SettingsRegistry.get("sf.srstructlo").defaultValue);
-        assertEquals("8", SettingsRegistry.get("sf.srstructtaps").defaultValue);
+        assertEquals("12", SettingsRegistry.get("sf.srstructtaps").defaultValue);
         assertEquals("0", SettingsRegistry.get("sf.srstructdiag").defaultValue);
         assertEquals("1", SettingsRegistry.get("shadestructpanel").defaultValue);
     }
@@ -69,5 +69,13 @@ public final class ShadeStructControlsTest {
         assertEquals(Applicability.Kind.NEEDS_RESTART, notCompiled.rule("shadestructpanel").kind);
         assertEquals(Applicability.NEEDS_STRUCT_COMPILED, notCompiled.rule("shadestructpanel").reason);
         assertEquals(Applicability.Kind.ACTIVE, rules(CLEAR_ST, "shaderefract", "1").rule("shadestructpanel").kind);
+    }
+
+    /** R5e: with the operator compiled the card radius follows the panel; the saved value is shown inactive. */
+    @Test public void theCardRadiusIsMatchedWhileTheOperatorIsCompiled() {
+        assertEquals(Applicability.Kind.ACTIVE, rules(CLEAR29, "shaderefract", "1").rule("shaderefractradius").kind);
+        Applicability.Result r = rules(CLEAR_ST, "shaderefract", "1", "shaderefractradius", "20").rule("shaderefractradius");
+        assertEquals(Applicability.Kind.INACTIVE, r.kind);
+        assertEquals(Applicability.STRUCT_MATCHES_RADII, r.reason);
     }
 }

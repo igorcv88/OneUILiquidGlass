@@ -743,6 +743,8 @@ public final class Tuning {
             if (!line.equals(lastLogged)) {
                 lastLogged = line; cached = next; generation++;
                 Probe.log("TUNING", line);
+                String sources = sources();
+                if (!sources.equals(lastSources)) { lastSources = sources; Probe.log("TUNING_SOURCE", sources); }
                 if (!changeListeners.isEmpty()) {
                     final int publishedGeneration = generation;
                     final long publishedRevision = revision;
@@ -872,6 +874,34 @@ public final class Tuning {
 
     /** The compositor optics whose profile-2 strength channel the module encodes (sfhook/refract.h). */
     public static final int SHADE_REFRACT_OPTICS = 27;
+
+    /** PR 235 R5e: keys whose provenance the physical rounds verify (TUNING_SOURCE). */
+    static final String[] SOURCED = {"panelblurcap", "shaderefractradius", "shaderefract", "shadestructpanel",
+            "paneldim", "paneldimramp", "shadehdr", "textswap"};
+    private static String lastSources;
+
+    /**
+     * Where a key's effective value comes from: "app" (the app's config provider, which wins), "prop"
+     * (debug.oulg.KEY, read only when the app sends no value) or "default". The R5d preflight saw
+     * debug.oulg.shaderefractradius = 0 while the effective value was the app's saved 20.
+     */
+    public static String source(String key) {
+        if (io.github.igorcv88.oneuiliquidglass.config.ConfigClient.override(key) != null) return "app";
+        return systemProp(key, "").isEmpty() ? "default" : "prop";
+    }
+
+    /** key=value@source for SOURCED; an app value that hides a different raw property adds /prop=raw. */
+    static String sources() {
+        StringBuilder b = new StringBuilder();
+        for (String key : SOURCED) {
+            String app = io.github.igorcv88.oneuiliquidglass.config.ConfigClient.override(key);
+            String raw = systemProp(key, "");
+            if (b.length() > 0) b.append(' ');
+            b.append(key).append('=').append(app != null ? app : raw.isEmpty() ? "-" : raw).append('@').append(source(key));
+            if (app != null && !raw.isEmpty() && !raw.equals(app)) b.append("/prop=").append(raw);
+        }
+        return b.toString();
+    }
 
     private static float number(String key, float fallback) {
         String v = prop(key, "");

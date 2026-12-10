@@ -291,6 +291,9 @@ public final class Applicability {
                 // SemBlurBridge.shadeRegionRadius: the tag's region radius of an admitted card. Live.
                 if (!lens) return inactive(NEEDS_LENS);
                 if (!on("shaderefract")) return inactive(NEEDS_SHADE_REFRACT);
+                // R5e (SemBlurBridge.structureMatches): with the structure operator compiled the cards take
+                // the panel's radius; the saved value is kept for when it is not compiled.
+                if (key.equals("shaderefractradius") && compiledShadeStruct(v("sf.clear"))) return inactive(STRUCT_MATCHES_RADII);
                 return compiledShadeRefract(v("sf.clear")) ? ACTIVE : new Result(Kind.NEEDS_RESTART, NEEDS_SR_COMPILED);
             case "sf.srband":
             case "sf.sramp":
@@ -400,6 +403,7 @@ public final class Applicability {
         return false;
     }
 
+    static final String STRUCT_MATCHES_RADII = "Com a supressão de estruturas compilada, os cartões usam o raio do painel";
     static final String NEEDS_STRUCT = "Ligue a supressão de estruturas (sf.srstruct acima de 0)",
             NEEDS_STRUCT_COMPILED = "Compile a supressão de estruturas (sf.srstruct acima de 0) e reinicie o userspace";
     static final String NEEDS_CLEAR = "Usado com o vidro Transparente",

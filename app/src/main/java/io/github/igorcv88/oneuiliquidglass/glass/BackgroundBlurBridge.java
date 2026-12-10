@@ -289,9 +289,14 @@ public final class BackgroundBlurBridge implements Backdrop {
                         + " scaleKnown=" + scaleKnown + " short=" + boundsShort
                         + " " + ShadePanelState.SHADE.describe() + " srdim=" + t.sfShadeDim + " paneldim=" + t.panelDim
                         + " departHeld=" + departHeld + " regionFade=" + t.shadeRegionFade);
+                if (refract && "matched-structure".equals(SemBlurBridge.radiiState(t, px, ShadePanelState.SHADE.regionRadius())))
+                    Probe.log("SHADE_RADII_MATCHED", "panelPx=" + ShadePanelState.SHADE.regionRadius() + " cardPx=" + px
+                            + " savedManual=" + t.shadeRefractRadius + " source=" + Tuning.source("shaderefractradius")
+                            + " (structure operator compiled: the cards take the panel's radius; the saved value is kept)");
                 if (refract && "manual".equals(SemBlurBridge.radiiState(t, px, ShadePanelState.SHADE.regionRadius())))
                     Probe.log("SHADE_RADII_MISMATCH", "panelPx=" + ShadePanelState.SHADE.regionRadius() + " cardPx=" + px
-                            + " shaderefractradius=" + t.shadeRefractRadius + " panelblurcap=" + t.panelBlurCap
+                            + " shaderefractradius=" + t.shadeRefractRadius + " source=" + Tuning.source("shaderefractradius")
+                            + " panelblurcap=" + t.panelBlurCap
                             + " (the card samples another blurred image than the panel; automatic follows the panel)");
                 if (refract && shadeLevelSent == SemBlurBridge.SHADE_LEVEL_DIM && Math.abs(t.sfShadeDim - ShadePanelState.SHADE.dimAlpha()) > 0.005f)
                     Probe.log("SHADE_REFRACT_DIM_MISMATCH", "srdim=" + t.sfShadeDim + " panelDim=" + ShadePanelState.SHADE.dimAlpha()

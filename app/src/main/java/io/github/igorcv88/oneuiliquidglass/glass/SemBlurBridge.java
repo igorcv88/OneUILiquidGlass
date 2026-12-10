@@ -413,6 +413,10 @@ public final class SemBlurBridge implements Backdrop {
      * anyway) falls back to 12.
      */
     static int shadeRegionRadius(Tuning t, int panelRadius) {
+        // PR 235 R5e: with the structure operator compiled (sf.clear st:1, native path) the panel and the
+        // cards run one operator on one image, so a card's region takes the settled panel's radius. The
+        // saved manual radius is kept, not rewritten; it applies again once the operator is not compiled.
+        if (structureMatches(t, panelRadius)) return Math.max(10, panelRadius);
         if (t.shadeRefractRadius > 0) return t.shadeRefractRadius;
         if (t.sfShadeFilter != 0 || panelRadius <= 0) return SHADE_DISC_REGION;
         return Math.max(10, panelRadius);
@@ -429,8 +433,21 @@ public final class SemBlurBridge implements Backdrop {
     static String radiiState(Tuning t, int regionPx, int panelRadius) {
         if (t.sfShadeFilter != 0) return "disc";
         if (panelRadius <= 0) return "unsettled";
-        if (regionPx == Math.max(10, panelRadius)) return "matched";
+        if (regionPx == Math.max(10, panelRadius))
+            return structureMatches(t, panelRadius) && t.shadeRefractRadius > 0 && t.shadeRefractRadius != regionPx
+                    ? "matched-structure" : "matched";
         return t.shadeRefractRadius > 0 ? "manual" : "unsettled";
+    }
+
+    /**
+     * PR 235 R5e: the R5d device again ran cards at 20 px inside a 50 px panel. The collector asked for the
+     * automatic radius; the raw property debug.oulg.shaderefractradius read 0, but the app's saved value
+     * (20, from the R5b instructions) is served by its config provider, which Tuning reads first. Under the
+     * structure operator the radii are matched by rule ("matched-structure" when a saved manual value is
+     * set aside), so the configuration no longer depends on that saved value.
+     */
+    static boolean structureMatches(Tuning t, int panelRadius) {
+        return t.sfShadeStruct && t.sfShadeFilter == 0 && panelRadius > 0;
     }
 
     /** The tagged radius of a level: the largest floor(r) + fraction not above r (at most 1 px off). */

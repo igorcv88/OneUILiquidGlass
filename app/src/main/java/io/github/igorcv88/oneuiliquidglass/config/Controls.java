@@ -1152,19 +1152,20 @@ public final class Controls {
         // PR 235 R5 (sfhook/struct.h): structure suppression on the shade blur, panel and cards alike.
         put(c("sf.srstruct", "Supressão de estruturas no blur").fmt(Format.PERCENT_1).in(GLASS, STD).on(SH).step(.05)
                 .help("Onde o blur ainda deixa reconhecível uma estrutura grande de alto contraste (um relógio,"
-                        + " faixas), o brilho vai para a média local; as cores ficam onde estão e o raio do painel não"
-                        + " muda. 0 desliga (compositor idêntico ao anterior). Referência inicial 0,85." + restart));
+                        + " faixas), o brilho vai para a média de um contexto amplo, na mesma proporção no núcleo e nas"
+                        + " bordas; as cores ficam onde estão e o raio do painel não muda. 0 desliga (compositor idêntico"
+                        + " ao anterior). Referência 0,6." + restart));
         put(c("sf.srstructreach", "Alcance da supressão").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
-                .help("Raio da vizinhança em que a supressão mede a estrutura e calcula a média; maior alcança"
-                        + " estruturas maiores e suaviza mais os limites. Referência 48 px." + restart));
+                .help("Raio do anel do meio do contexto (os outros ficam na metade e no dobro); maior alcança"
+                        + " estruturas maiores. Referência 96 px." + restart));
         put(c("sf.srstructlo", "Limiar da supressão").fmt(Format.PLAIN).in(GLASS, ADV).on(SH).step(.01)
-                .help("Contraste relativo a partir do qual a supressão começa a agir (plena 0,17 acima);"
-                        + " menor também atenua bordas suaves. Referência 0,08." + restart));
+                .help("Contraste relativo do pixel com o contexto a partir do qual a supressão é plena; abaixo"
+                        + " ela diminui até zero numa área uniforme. Referência 0,08." + restart));
         put(c("sf.srstructtaps", "Amostras da supressão").fmt(Format.CHOICE).in(GLASS, ADV).on(SH)
                 .choice("4", "4", "Menor custo, mais padrão fixo")
                 .choice("6", "6", "Intermediário")
-                .choice("8", "8", "Referência: 9 leituras por pixel")
-                .choice("12", "12", "Maior custo")
+                .choice("8", "8", "9 leituras por pixel")
+                .choice("12", "12", "Referência: 13 leituras por pixel")
                 .help("Leituras extras da textura por pixel coberto pela central." + restart));
         put(c("sf.srstructdiag", "Diagnóstico da supressão").fmt(Format.CHOICE).in(TECH, TEC).on(SH)
                 .choice("0", "Ausente", "Nenhum programa contém o diagnóstico")
