@@ -129,9 +129,8 @@ public final class ShadeTone implements CaptureHub.Client {
             int epoch=previewEpoch;
             previewAcceptedAt=frame.capturedAt;
             frame.retain();
-            float blur=glassBlurPx();
             worker().post(() -> {
-                ToneGrid grid=grid(frame,-1,blur);
+                ToneGrid grid=grid(frame,-1);
                 MAIN.post(() -> {
                     frame.release();previewWorking=false;
                     if(epoch==previewEpoch)publish(grid);
@@ -231,9 +230,8 @@ public final class ShadeTone implements CaptureHub.Client {
             done = true;
             CaptureHub.unregister(this);
             frame.retain();
-            float blur = glassBlurPx();
             worker().post(() -> {
-                ToneGrid grid = grid(frame, generation, blur);
+                ToneGrid grid = grid(frame, generation);
                 MAIN.post(() -> { frame.release(); if (!cancelled) { if(epoch==previewEpoch)publish(grid); result.accept(epoch==previewEpoch?grid:null); } scheduleDrop(); });
             });
         }
@@ -248,31 +246,45 @@ public final class ShadeTone implements CaptureHub.Client {
     }
     private static void scheduleDrop() { MAIN.removeCallbacks(DROP); MAIN.postDelayed(DROP, 1000); }
     static final int BANDS = 32;
-    /**
-     * R5h: the shade glass's blur radius (screen px): the panel region's while it is known (the card
-     * radius is matched to it, SHADE_RADII_MATCHED), else the configured cap (debug.oulg.panelblurcap).
-     */
-    static float glassBlurPx() {
-        int r = ShadePanelState.SHADE.regionRadius();
-        if (r > 0) return r;
-        int cap = Tuning.get().panelBlurCap;
-        return cap > 0 ? cap : 0f;
-    }
     static final float PREFETCH_SCALE = 0.125f;
     /** Luminance bands of the whole frame (screen coordinates), or null. Worker thread. */
-    /**
-     * R5h: {@code blurPx}, the shade glass's blur radius in screen px (read on the main thread when the
-     * frame is handed over): the cells' quantiles are those of the backdrop as the glass blurs it.
-     */
-    private static ToneGrid grid(CaptureHub.Frame frame, int generation, float blurPx) {
+    private static ToneGrid grid(CaptureHub.Frame frame, int generation) {
         try {
             if (!software(frame)) return null;
             int w = soft.getWidth(), h = soft.getHeight();
+            int bandPx = Math.max(1, (h + BANDS - 1) / BANDS);
+            int n = (h + bandPx - 1) / bandPx;
+            float[] mean = new float[n], p90 = new float[n], rgb = new float[3 * n];
+            int[] row = new int[w];
             // Every pixel of a low-resolution prefetch, every third of a full one.
             int step = frame.scale < 0.3f ? 1 : 3;
-            return ToneGrid.reduce((y, row) -> soft.getPixels(row, 0, w, 0, y, w, 1), w, h, step, BANDS,
-                    frame.crop.left, frame.crop.top, frame.scale, blurPx, generation, frame.capturedAt);
+            float[] samples = new float[(bandPx / step + 1) * (w / step + 1)];
+            for (int b = 0; b < n; b++) {
+                int count = 0;
+                long sr = 0, sg = 0, sb = 0;
+                for (int y = b * bandPx; y < Math.min(h, (b + 1) * bandPx); y += step) {
+                    soft.getPixels(row, 0, w, 0, y, w, 1);
+                    for (int x = 0; x < w; x += step) {
+                        int c = row[x];
+                        samples[count++] = luma(c);
+                        sr += (c >> 16) & 255; sg += (c >> 8) & 255; sb += c & 255;
+                    }
+                }
+                double sum = 0;
+                for (int i = 0; i < count; i++) sum += samples[i];
+                mean[b] = count == 0 ? 0f : (float) (sum / count);
+                rgb[3 * b] = count == 0 ? 0f : (float) (sr / (255.0 * count));
+                rgb[3 * b + 1] = count == 0 ? 0f : (float) (sg / (255.0 * count));
+                rgb[3 * b + 2] = count == 0 ? 0f : (float) (sb / (255.0 * count));
+                java.util.Arrays.sort(samples, 0, count);
+                p90[b] = count == 0 ? 0f : samples[Math.min(count - 1, (int) (count * 0.9f))];
+            }
+            // Bands in screen px: the frame is the capture crop scaled by frame.scale.
+            return new ToneGrid(frame.crop.top, Math.max(1, Math.round(bandPx / frame.scale)), mean, p90, rgb, generation, frame.capturedAt);
         } catch (RuntimeException e) { Probe.error("SHADE_PREFETCH_FAILED", e); return null; }
+    }
+    private static float luma(int c) {
+        return (float) ((0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255.0);
     }
     /** Keeps a software copy of the frame in {@link #soft}; false if it cannot. Worker thread. */
     private static boolean software(CaptureHub.Frame frame) {

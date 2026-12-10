@@ -26,48 +26,13 @@ public final class ShadePerceptualPolicy {
     // The previous renderer used 24/255 as its largest direct (unanimated) veil change.
     private static final int SMALL_VEIL_STEP = 24;
 
-    /**
-     * A backdrop sample. {@code mean}, {@code bright} and the colour are the whole viewport's: they
-     * give the Body brightness weight and its colour, as the cards draw them (one basis per opening).
-     * {@code legibility} (PR 235 R5h, null: none) is what each ink is judged on where text actually
-     * sits (ShadeSpatialContrast); without it each ink is judged on the whole viewport, as before.
-     */
-    public record Sample(long captured, float mean, float bright, float r, float g, float b, Legibility legibility) {
-        public Sample(long captured, float mean, float bright, float r, float g, float b) {
-            this(captured, mean, bright, r, g, b, null);
-        }
+    public record Sample(long captured, float mean, float bright, float r, float g, float b) {
         boolean valid() {
-            return captured >= 0 && unit(mean) && unit(bright) && unit(r) && unit(g) && unit(b)
-                    && (legibility == null || legibility.valid());
+            return captured >= 0 && unit(mean) && unit(bright) && unit(r) && unit(g) && unit(b);
         }
         boolean near(Sample other) {
             return close(mean, other.mean) && close(bright, other.bright)
-                    && close(r, other.r) && close(g, other.g) && close(b, other.b)
-                    && (legibility == null ? other.legibility == null : legibility.near(other.legibility));
-        }
-        /** This sample's whole-viewport reading with {@code l} as its legibility basis. */
-        public Sample with(Legibility l) { return new Sample(captured, mean, bright, r, g, b, l); }
-    }
-
-    /**
-     * PR 235 R5h: the backdrop each ink is judged on, as sRGB colours with the ink's shoulder already
-     * applied: the light ink over the bright side of the areas under text (the whole viewport's rule,
-     * mean pulled towards the bright quantile), the dark ink over their dark side (mean pulled towards
-     * the dark quantile). Device gen 48 judged both inks on the whole viewport (0.457/0.740): the
-     * bright strokes across the backdrop's right half made the light ink look short and the dark ink
-     * was chosen, while the text sat over 0.30-0.40 and its dark quantile was darker still.
-     */
-    public record Legibility(float lightR, float lightG, float lightB, float darkR, float darkG, float darkB) {
-        boolean valid() {
-            return unit(lightR) && unit(lightG) && unit(lightB) && unit(darkR) && unit(darkG) && unit(darkB);
-        }
-        float lightLuma() { return BodyLift.luma(lightR, lightG, lightB); }
-        float darkLuma() { return BodyLift.luma(darkR, darkG, darkB); }
-        boolean near(Legibility o) {
-            return o != null && close(lightLuma(), o.lightLuma()) && close(darkLuma(), o.darkLuma());
-        }
-        public String describe() {
-            return String.format(java.util.Locale.ROOT, "lightBasis=%.4f darkBasis=%.4f", lightLuma(), darkLuma());
+                    && close(r, other.r) && close(g, other.g) && close(b, other.b);
         }
     }
 
@@ -639,7 +604,7 @@ public final class ShadePerceptualPolicy {
     }
 
     /** The smallest neutral veil over {@code m} (within maxVeil, as {@link #repair}) that makes it legible. */
-    static Material veiled(Sample sample, Material m, Model model, float weight, float swapGain) {
+    private static Material veiled(Sample sample, Material m, Model model, float weight, float swapGain) {
         boolean lightInk = model.nativeLightInk != m.swap;
         float max = Math.max(0f, Math.min(.75f, model.maxVeil));
         float previous = (m.veil >>> 24) / 255f;
@@ -670,35 +635,12 @@ public final class ShadePerceptualPolicy {
         float[] body = new float[3], illumination = new float[3];
         int blurTint = !model.veilDrawn ? model.nativeTint
                 : material.swap ? material.veil : VeilMath.over(material.veil, model.nativeTint);
-        int[] layers = {blurTint, model.fill};
-        BodyLift.body(rgb, layers, body);
+        BodyLift.body(rgb, new int[]{blurTint, model.fill}, body);
         BodyLift.delta(body, model.bodyLift(sample.r, sample.g, sample.b) * weight, lightInk, model.cap, illumination);
         BodyLift.limitHighlights(illumination, sample.bright);
-        Legibility l = sample.legibility;
-        if (l != null) {
-            // R5h: the card's Body brightness is one light for the whole card, taken from the whole
-            // viewport (the basis the cards draw it from); the glass under the text is local.
-            float[] local = lightInk ? new float[]{l.lightR, l.lightG, l.lightB} : new float[]{l.darkR, l.darkG, l.darkB};
-            BodyLift.body(local, layers, body);
-        }
         float luma = BodyLift.luma(clamp(body[0] + illumination[0]), clamp(body[1] + illumination[1]),
                 clamp(body[2] + illumination[2]));
         return hdrDimmed(luma, model.displayDim);
-    }
-
-    /** {@link #predictedLuma}, for the surfaces that compose the card body themselves (media, region trace). */
-    public static float bodyLuma(Sample sample, Material material, Model model, float weight) {
-        return predictedLuma(sample, material, model, weight);
-    }
-
-    /**
-     * R5h: the margin (luma, >= 0 legible) of {@code material} on {@code sample} with the panel dim
-     * {@code dimOn} (a card of an opening whose palette turned the dim on keeps it, whatever its own ink).
-     */
-    public static float marginUnder(Sample sample, Material material, Model model, float weight, boolean dimOn, float gain) {
-        boolean lightInk = model.nativeLightInk != material.swap;
-        float luma = predictedLuma(sample, material, model, weight) * bodyGain(material, dimOn, gain);
-        return lightInk ? model.cap - luma : luma - model.lift;
     }
 
     /** A body luma as seen beside HDR content: dimmed by {@code dim} in linear light (gamma 2.2). */
