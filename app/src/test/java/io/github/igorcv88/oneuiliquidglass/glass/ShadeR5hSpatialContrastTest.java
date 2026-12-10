@@ -6,14 +6,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.awt.image.BufferedImage;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import javax.imageio.ImageIO;
 
 import org.junit.Test;
 
@@ -35,15 +33,31 @@ public final class ShadeR5hSpatialContrastTest {
 
     // ---- fixture ----
 
+    /** Binary PPM (P6, 8 bit): the unit-test classpath is android.jar, without java.awt/javax.imageio. */
     private static int[] argb(String name, boolean mirror) throws Exception {
         try (InputStream in = ShadeR5hSpatialContrastTest.class.getClassLoader().getResourceAsStream(name)) {
             assertNotNull(name, in);
-            BufferedImage im = ImageIO.read(in);
-            int w = im.getWidth(), h = im.getHeight();
+            byte[] all = in.readAllBytes();
+            int[] pos = {0};
+            if (!"P6".equals(token(all, pos))) throw new IllegalStateException("not P6: " + name);
+            int w = Integer.parseInt(token(all, pos)), h = Integer.parseInt(token(all, pos));
+            if (Integer.parseInt(token(all, pos)) != 255) throw new IllegalStateException("not 8 bit: " + name);
+            int o = pos[0] + 1;
             int[] px = new int[w * h];
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = im.getRGB(mirror ? w - 1 - x : x, y);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int i = o + 3 * (y * w + (mirror ? w - 1 - x : x));
+                px[y * w + x] = 0xff000000 | (all[i] & 0xff) << 16 | (all[i + 1] & 0xff) << 8 | (all[i + 2] & 0xff);
+            }
             return px;
         }
+    }
+    private static String token(byte[] b, int[] pos) {
+        int i = pos[0];
+        while (Character.isWhitespace(b[i])) i++;
+        int start = i;
+        while (!Character.isWhitespace(b[i])) i++;
+        pos[0] = i;
+        return new String(b, start, i - start, java.nio.charset.StandardCharsets.US_ASCII);
     }
     /** The capture as the device reduces it, the cells' quantiles on the glass's 40 px blur (panelPx=40 logged). */
     static final float BLUR = 40f;
@@ -52,7 +66,7 @@ public final class ShadeR5hSpatialContrastTest {
         return ToneGrid.reduce((y, row) -> System.arraycopy(px, y * w, row, 0, w), w, h, 1, 32, 0, 0, .125f, blur, 48, at);
     }
     static ToneGrid soundcloud(boolean mirror) throws Exception {
-        return grid(argb("pr235_r5h_soundcloud_180x390.png", mirror), 180, 390, 1000);
+        return grid(argb("pr235_r5h_soundcloud_180x390.ppm", mirror), 180, 390, 1000);
     }
     private static ToneGrid uniform(int rgb) {
         int[] px = new int[180 * 390];
