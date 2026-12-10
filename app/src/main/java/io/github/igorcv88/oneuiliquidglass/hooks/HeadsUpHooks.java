@@ -787,9 +787,15 @@ public final class HeadsUpHooks {
                         int previous = shadeActiveColorMode;
                         shadeActiveColorMode = ShadeColorReconcile.next(outcome, mode, previous);
                         boolean p3Enabled = P3DisplayProbe.edgeCompatEnabled();
-                        List<ShadeColorReconcile.Card> cards = new ArrayList<>();
+                        // R5f: a sample that changes nothing (almost every one, 30 per second while
+                        // the shade is open) builds no card wrappers: they are made only when a
+                        // card's edge does not follow the mode.
+                        List<State> snapshot = stateSnapshot();
+                        boolean stale = false;
+                        for (State s : snapshot) if (s.glass != null && s.p3LastMode != shadeActiveColorMode) { stale = true; break; }
+                        List<ShadeColorReconcile.Card> cards = stale ? new ArrayList<>() : Collections.emptyList();
                         StringBuilder ids = new StringBuilder();
-                        for (State s : stateSnapshot()) {
+                        if (stale) for (State s : snapshot) {
                             cards.add(new ShadeColorReconcile.Card() {
                                 @Override public boolean hasGlass() { return s.glass != null; }
                                 @Override public int lastMode() { return s.p3LastMode; }
@@ -1133,7 +1139,11 @@ public final class HeadsUpHooks {
                             && m.getRawY() > h * 0.30f && m.getRawY() < h * 0.80f;
                     int action = m.getActionMasked();
                     long down = m.getDownTime();
-                    if (action == android.view.MotionEvent.ACTION_DOWN && down != gestureDown) { gestureDown = down; gestureUp = false; }
+                    if (action == android.view.MotionEvent.ACTION_DOWN && down != gestureDown) {
+                        gestureDown = down; gestureUp = false;
+                        // R5f: a touch on SystemUI may change what is behind the shade: full preview rate.
+                        ShadeTone.previewActivity();
+                    }
                     else if ((action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) && down == gestureDown && !gestureUp) {
                         gestureUp = true; gestureUpAt = android.os.SystemClock.uptimeMillis();
                     }
@@ -2625,6 +2635,7 @@ public final class HeadsUpHooks {
                 if (stayedLocked) lockedP3Mode = previousLockedMode;
                 shadeActiveColorMode = -1;
                 barStateAt = android.os.SystemClock.uptimeMillis();
+                ShadeTone.previewActivity();
                 Probe.log("BAR_STATE", "state=" + barState);
                 // Every card's optics timeline starts over on a state change (OPTICS lines).
                 for (State s : stateSnapshot()) { s.opticsLines = 0; s.finalSeen = false; s.lastOptics = null; }
@@ -2735,6 +2746,7 @@ public final class HeadsUpHooks {
             }
             Probe.log("P3_EDGE_ROUTE", "phase=" + (next ? "shadeOpen" : "shadeClose")
                     + " mode=" + shadeActiveColorMode + " compat=" + edgeCompat);
+            ShadeTone.previewShade(next);
             if (next) { shadeOpens++; beginShadeTone(controller); startShadeColorWatch(); }
             else { stopShadeColorWatch("close"); endShadeTone(); }
             if (Probe.trace && next) {
@@ -3137,6 +3149,8 @@ public final class HeadsUpHooks {
          * R5e: one line per card when its shown alpha first falls below .5, .25, .1, .02 and 0 in a
          * transition (reset once whole again): requested and sent alpha, the region (radius, tag, level),
          * the panel's applied dim and the exit visibility. Requested state, not presented pixels.
+         * R5f: logged after this pre-draw's commit (scale, tag, fade), so regionState() and
+         * submitted are what the coming draw records, not the previous frame's state.
          */
         void exitMilestone(View v, float shown, float fade) {
             if (shown >= 0.999f) { exitMilestone = 0; return; }
@@ -3145,7 +3159,8 @@ public final class HeadsUpHooks {
             Probe.log("SHADE_EXIT_MILESTONE", "viewId=" + Integer.toHexString(System.identityHashCode(v))
                     + " generation=" + shadeOpens + " below=" + EXIT_MILESTONES[exitMilestone - 1]
                     + " shown=" + String.format(java.util.Locale.ROOT, "%.4f", shown)
-                    + " regionA=" + Math.round(255f * fade) + " " + compBridge.regionState()
+                    + " regionA=" + Math.round(255f * fade) + " submitted=" + compBridge.submittedAlpha()
+                    + " recorded=" + compBridge.recorded() + " " + compBridge.regionState()
                     + " panelApplied=" + Integer.toHexString(panelApplied) + " exitVisible=" + round2(exitVisible())
                     + " uptime=" + android.os.SystemClock.uptimeMillis());
         }
@@ -4530,7 +4545,6 @@ public final class HeadsUpHooks {
                     if (continuous) {
                         fade = io.github.igorcv88.oneuiliquidglass.glass.ShadeExitDim.regionFade(fade);
                         if (!stacked && !leaving && sr != null && Math.abs(sr.getTranslationX()) < 1f) exitObserve(a, now);
-                        exitMilestone(v, shown, fade);
                     }
                     // The Samsung region does not take its drawable's alpha: a leaving card's is
                     // whole or gone even where the shade has no cut.
@@ -4557,6 +4571,7 @@ public final class HeadsUpHooks {
                         try { compBridge.setScaled(untag); }
                         catch (ReflectiveOperationException e) { Probe.error("BLUR_DRAWABLE_SCALE_FAILED", e); }
                         if (compBridge.setRegionFade(stacked ? 0f : fade)) v.invalidate();
+                        if (continuous) exitMilestone(v, shown, stacked ? 0f : fade);
                     }
                     if (semBridge != null) {
                         try { semBridge.setScaled(untag); }

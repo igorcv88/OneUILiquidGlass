@@ -38,7 +38,29 @@ public final class ShadeTone implements CaptureHub.Client {
     public static void listen(java.util.function.Consumer<PanelScene.Snapshot> listener) {listeners.add(listener);}
     public static PanelScene.Snapshot decision(ToneGrid grid) {return PANELS.accept(grid);}
     /** A task event (any thread): the shared scene may confirm the next consistent samples quickly. */
-    public static void taskChanged(long at) {PANELS.task(at);}
+    public static void taskChanged(long at) {PANELS.task(at);previewActivity();}
+    /** R5f: the closed-shade preview's content-driven rate (PreviewCadence). Main thread only. */
+    private static final PreviewCadence CADENCE=new PreviewCadence();
+    private static ToneGrid previewPrevious;
+    private static void wake(boolean idleEnded) {
+        if(!idleEnded)return;
+        Probe.log("PREVIEW_RATE","hz="+PreviewCadence.ACTIVE_HZ+" why=wake");
+        CaptureHub.wake();
+    }
+    /** An event that may change the backdrop (any thread): the preview returns to its full rate at once. */
+    public static void previewActivity() {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()){MAIN.post(ShadeTone::previewActivity);return;}
+        wake(CADENCE.activity(android.os.SystemClock.uptimeMillis()));
+    }
+    /** The shade opened or closed (main thread): never idle while open. */
+    public static void previewShade(boolean open) {wake(CADENCE.hold(open,android.os.SystemClock.uptimeMillis()));}
+    private static void previewFrame(ToneGrid grid) {
+        long now=android.os.SystemClock.uptimeMillis();
+        boolean wasIdle=CADENCE.idle(now);
+        wake(CADENCE.frame(previewPrevious,grid,now));
+        previewPrevious=grid;
+        if(!wasIdle&&CADENCE.idle(now))Probe.log("PREVIEW_RATE","hz="+PreviewCadence.IDLE_HZ+" why=static frames="+PreviewCadence.STATIC_FRAMES);
+    }
     private static void publish(ToneGrid grid) {
         if(grid==null || (liveGrid!=null&&grid.takenAt<=liveGrid.takenAt))return;
         PanelScene.Snapshot previous=lastPublished;
@@ -111,7 +133,7 @@ public final class ShadeTone implements CaptureHub.Client {
         @Override public void onViewAttachedToWindow(View v) {registeredAt=android.os.SystemClock.uptimeMillis();CaptureHub.register(this);}
         @Override public void onViewDetachedFromWindow(View v) {CaptureHub.unregister(this);}
         @Override public View view() {return anchor.get();}
-        @Override public int hz() {return enabled.getAsBoolean()?8:0;}
+        @Override public int hz() {return enabled.getAsBoolean()?CADENCE.hz(android.os.SystemClock.uptimeMillis()):0;}
         @Override public boolean evenHidden() {return true;}
         @Override public boolean fullDisplayCapture() {return true;}
         @Override public float scale() {return PREFETCH_SCALE;}
@@ -133,7 +155,7 @@ public final class ShadeTone implements CaptureHub.Client {
                 ToneGrid grid=grid(frame,-1);
                 MAIN.post(() -> {
                     frame.release();previewWorking=false;
-                    if(epoch==previewEpoch)publish(grid);
+                    if(epoch==previewEpoch){publish(grid);previewFrame(grid);}
                 });
             });
         }

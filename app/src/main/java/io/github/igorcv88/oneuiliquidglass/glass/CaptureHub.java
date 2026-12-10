@@ -126,6 +126,11 @@ public final class CaptureHub {
         MAIN.post(TICK);
     }
 
+    /** R5f: an idle client asks for its full rate again: the next tick runs now, not at the idle period's end. */
+    public static void wake() {
+        MAIN.post(() -> { if (!ticking) return; MAIN.removeCallbacks(TICK); MAIN.post(TICK); });
+    }
+
     public static void unregister(Client client) {
         for (int i = clients.size() - 1; i >= 0; i--) {
             Client c = clients.get(i).get();
@@ -205,9 +210,9 @@ public final class CaptureHub {
             Rect r = new Rect(xy[0] - MARGIN_PX, xy[1] - MARGIN_PX, xy[0] + v.getWidth() + MARGIN_PX, xy[1] + v.getHeight() + MARGIN_PX);
             if (crop == null) crop = r; else crop.union(r);
             try {
-                Object root = v.getClass().getMethod("getViewRootImpl").invoke(v);
+                Object root = rootOf(v);
                 if (root != null && !windows.containsKey(root)) {
-                    Object sc = root.getClass().getMethod("getSurfaceControl").invoke(root);
+                    Object sc = surfaceOf(root);
                     if (sc instanceof SurfaceControl && ((SurfaceControl) sc).isValid()) windows.put(root, copy((SurfaceControl) sc));
                     else surfaceless++;
                 }
@@ -241,6 +246,23 @@ public final class CaptureHub {
         worker.post(() -> capture(displayId, finalCrop, exclude, captureScale, requestedAt));
     }
 
+    /**
+     * R5f: the window's SurfaceControl through hidden API, with the two methods looked up once
+     * (getMethod on every tick of every client allocated and searched the class 8 times a second).
+     * Null: no root yet. Throws as the reflective calls do.
+     */
+    private static java.lang.reflect.Method rootGetter, surfaceGetter;
+    static Object rootOf(View v) throws ReflectiveOperationException {
+        java.lang.reflect.Method m = rootGetter;
+        if (m == null) rootGetter = m = View.class.getMethod("getViewRootImpl");
+        return m.invoke(v);
+    }
+    static Object surfaceOf(Object root) throws ReflectiveOperationException {
+        if (root == null) return null;
+        java.lang.reflect.Method m = surfaceGetter;
+        if (m == null || m.getDeclaringClass() != root.getClass()) surfaceGetter = m = root.getClass().getMethod("getSurfaceControl");
+        return m.invoke(root);
+    }
     /** The clients' views of an in-flight capture taken with nothing excluded (empty otherwise). */
     private static final List<WeakReference<View>> unexcluded = new ArrayList<>();
     /** Whether any client's window now has a valid surface (it may have appeared in an unexcluded capture). */
@@ -249,8 +271,7 @@ public final class CaptureHub {
             View v = ref.get();
             if (v == null) continue;
             try {
-                Object root = v.getClass().getMethod("getViewRootImpl").invoke(v);
-                Object sc = root == null ? null : root.getClass().getMethod("getSurfaceControl").invoke(root);
+                Object sc = surfaceOf(rootOf(v));
                 if (sc instanceof SurfaceControl && ((SurfaceControl) sc).isValid()) return true;
             } catch (ReflectiveOperationException | RuntimeException e) { return true; }
         }
