@@ -114,6 +114,12 @@ public final class ShadePerceptualPolicy {
      * and PREFER_GAIN more than the current one, sustained over the persistent confirmation. The opening's
      * own choice (the approved acquisition) is never replaced this way; small oscillations around the
      * intermediate region cannot flip back, since the ink taken then has the larger margin.
+     *
+     * <p>R5d: the opening's choice is protected only on the opening's own backdrop (near its reference).
+     * A session opened over a dark backdrop that then moves into the band (white at -0.0065 on gen 28's
+     * 0.491/0.547) was never revised, so it stayed short while the same backdrop opened directly takes
+     * dark ink at 0.0631: with acquisition and revision on one body model (bodyGain) the preference now
+     * applies as soon as the backdrop has left the opening's sample.
      */
     private boolean preferInk;
     public void preferInk(boolean on) { preferInk = on; }
@@ -203,6 +209,36 @@ public final class ShadePerceptualPolicy {
     /** The deficit (>= 0) the material in use was accepted with; a repair must beat it by RELEVANT. */
     private float baseline;
 
+    /**
+     * PR 235 R5d: the panel dim as the shade draws it. A refracting card's body takes {@code gain}
+     * (1 - sf.srdim) while the panel is dimmed; the dim comes on with the swapped palette (adoptGrid)
+     * and is not taken off before the shade closes. {@link #acquire} judged the swapped candidate with
+     * that gain, while every revision judged both candidates without it: on device gen 28 the same
+     * 0.491/0.547 backdrop gave dark ink 0.0631 of margin at the opening and 0.1077 in the revisions
+     * that followed. Both now take {@link #bodyGain}: the gain the candidate would be drawn with.
+     */
+    private float dimGain = 1f;
+    private boolean dimOn;
+    /** The panel dim now ({@code on}) and the body gain it gives a refracting card (1: none). */
+    public void panelDim(boolean on, float gain) {
+        dimOn = on;
+        dimGain = Float.isFinite(gain) && gain > 0f && gain <= 1f ? gain : 1f;
+    }
+    public boolean dimOn() { return dimOn; }
+    public float dimGain() { return dimGain; }
+    /** The body gain of a candidate: the dim applies if it is on now or comes on with the swapped palette. */
+    static float bodyGain(Material m, boolean dimOn, float gain) { return dimOn || m.swap ? gain : 1f; }
+    /** A candidate's predicted body (luma) as drawn under the current panel dim. */
+    private float body(Sample sample, Material m, Model model, float weight) {
+        return predictedLuma(sample, m, model, weight) * bodyGain(m, dimOn, dimGain);
+    }
+    /** {@link #deficit} with the body as drawn under the current panel dim. */
+    private float drawnDeficit(Sample sample, Material material, Model model, float weight) {
+        boolean lightInk = model.nativeLightInk != material.swap;
+        float usage = body(sample, material, model, weight);
+        return lightInk ? usage - model.cap : model.lift - usage;
+    }
+
     /** Starts without a model: the accepted deficit is taken as none (any deficit above RELEVANT counts). */
     public void start(Sample sample, Material material) { start(sample, material, null); }
 
@@ -217,7 +253,7 @@ public final class ShadePerceptualPolicy {
         last = null;
         bodyWeight = BodyLift.adaptiveWeight(sample.mean, sample.bright);
         opticalBasis = sample; opticalCandidate = null; opticalSince = -1; opticsNote = "start";
-        baseline = model == null || sample == null || !sample.valid() ? 0f : Math.max(0f, deficit(sample, material, model, bodyWeight));
+        baseline = model == null || sample == null || !sample.valid() ? 0f : Math.max(0f, drawnDeficit(sample, material, model, bodyWeight));
     }
 
     /** The baseline deficit (for the trace and tests). */
@@ -336,7 +372,7 @@ public final class ShadePerceptualPolicy {
         track(next);
         float judged = judgeWeight(next);
         boolean lightInk = model.nativeLightInk != current.swap;
-        float usage = predictedLuma(next, current, model, judged);
+        float usage = body(next, current, model, judged);
         float target = lightInk ? model.cap : model.lift;
         float deficit = lightInk ? usage - target : target - usage;
         String reason = null;
@@ -368,13 +404,13 @@ public final class ShadePerceptualPolicy {
         Material other = alternative.swap != current.swap ? alternative : opposite;
         boolean switchesInk = other.swap != current.swap;
         boolean otherLightInk = model.nativeLightInk != other.swap;
-        float otherLuma = predictedLuma(next, other, model, judged);
+        float otherLuma = body(next, other, model, judged);
         boolean otherLegible = otherLightInk ? otherLuma <= model.cap : otherLuma >= model.lift;
-        float repairedLuma = predictedLuma(next, repair, model, judged);
+        float repairedLuma = body(next, repair, model, judged);
         boolean needsMore = lightInk ? repairedLuma > target + DEAD_BAND : repairedLuma < target - DEAD_BAND;
         Material accepted = (step > SMALL_VEIL_STEP || needsMore) && switchesInk && otherLegible
                 ? other : repair;
-        float result = predictedLuma(next, accepted, model, judged);
+        float result = body(next, accepted, model, judged);
         boolean acceptedLightInk = model.nativeLightInk != accepted.swap;
         float remaining = acceptedLightInk ? result - model.cap : model.lift - result;
         if (deficit - remaining <= DEAD_BAND) {
@@ -390,12 +426,12 @@ public final class ShadePerceptualPolicy {
      * null), or null with {@link #last} untouched when no preference applies.
      */
     private Material prefer(Sample next, Material other, Model model, float deficit, float judged) {
-        if (!preferInk || !revised || other.swap == current.swap) {
+        if (!preferInk || (!revised && next.near(reference)) || other.swap == current.swap) {
             if (pendingSince >= 0 && pendingDirection == PREFER) pendingSince = -1;
             return null;
         }
         boolean otherLightInk = model.nativeLightInk != other.swap;
-        float luma = predictedLuma(next, other, model, judged);
+        float luma = body(next, other, model, judged);
         float otherMargin = otherLightInk ? model.cap - luma : luma - model.lift;
         float margin = -deficit;
         boolean better = margin < RELEVANT && otherMargin >= RELEVANT && otherMargin - margin >= PREFER_GAIN;
@@ -426,7 +462,7 @@ public final class ShadePerceptualPolicy {
         float altDeficit = Float.NaN;
         if (lighter) {
             boolean altLightInk = model.nativeLightInk != alternative.swap;
-            float luma = predictedLuma(next, alternative, model, judged);
+            float luma = body(next, alternative, model, judged);
             altDeficit = altLightInk ? luma - model.cap : model.lift - luma;
             lighter = altDeficit <= 0f;
         }
@@ -460,7 +496,7 @@ public final class ShadePerceptualPolicy {
             // The accepted material is drawn with the weight an opening over this sample would take,
             // and its accepted deficit is measured with that weight (as start() does).
             bodyWeight = BodyLift.adaptiveWeight(next.mean, next.bright);
-            baseline = Math.max(0f, deficit(next, accepted, model, bodyWeight));
+            baseline = Math.max(0f, drawnDeficit(next, accepted, model, bodyWeight));
             opticalBasis = next;
         }
         opticalSince = -1; opticalCandidate = null;
@@ -489,7 +525,7 @@ public final class ShadePerceptualPolicy {
         while (low < high) {
             int mid = (low + high) >>> 1;
             Material test = neutral(mid, lightInk);
-            float luma = predictedLuma(sample, test, model, weight);
+            float luma = body(sample, test, model, weight);
             if (lightInk ? luma <= target : luma >= target) high = mid;
             else low = mid + 1;
         }
@@ -562,7 +598,8 @@ public final class ShadePerceptualPolicy {
     /** Margin (luma, >= 0 legible) of a material on a sample, its swapped ink's body taking {@code swapGain}. */
     static float margin(Sample sample, Material material, Model model, float weight, float swapGain) {
         boolean lightInk = model.nativeLightInk != material.swap;
-        float luma = predictedLuma(sample, material, model, weight) * (material.swap ? swapGain : 1f);
+        // The opening: the panel is not dimmed yet; the swapped palette turns it on (bodyGain, dim off).
+        float luma = predictedLuma(sample, material, model, weight) * bodyGain(material, false, swapGain);
         return lightInk ? model.cap - luma : luma - model.lift;
     }
 

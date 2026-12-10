@@ -1308,6 +1308,8 @@ public final class HeadsUpHooks {
                 Probe.log("SHADE_ACQUIRE_CHOICE", "generation=" + shadeOpens + " luma=" + whole
                         + " p90=" + sample.bright() + " proposed=" + proposed.style() + "/" + Integer.toHexString(proposed.veil)
                         + " swapGain=" + acquireSwapGain() + " hdrRatio=" + shadeHdrRatio + " " + choice.describe());
+                // R5d: the revisions judge with the same dim gain the acquisition did (bodyGain).
+                shadePolicy.panelDim(io.github.igorcv88.oneuiliquidglass.glass.ShadePanelState.SHADE.dimmed(), acquireSwapGain());
                 shadePolicy.start(sample, accepted, shadeModel());
             }
             appliedOpticalRevision = shadePolicy.opticalRevision();
@@ -1931,12 +1933,14 @@ public final class HeadsUpHooks {
             Material opposite = ShadePerceptualPolicy.initial(sample,
                     ShadeTone.oppositeFor(grid.whole(), current.material, true), model);
             configureShadePolicy();
+            shadePolicy.panelDim(io.github.igorcv88.oneuiliquidglass.glass.ShadePanelState.SHADE.dimmed(), acquireSwapGain());
             Material accepted = shadePolicy.offer(sample, proposal, opposite, model);
             ShadePerceptualPolicy.Trace trace = shadePolicy.lastTrace();
             if (Probe.trace && trace != null) Probe.log("SHADE_POLICY_SAMPLE", "generation=" + shadeOpens
                     + " source=" + source + " age=" + (android.os.SystemClock.uptimeMillis() - grid.takenAt)
                     + " up=" + android.os.SystemClock.uptimeMillis() + " " + trace.describe()
                     + " optics=" + shadePolicy.opticsNote() + " hdrRatio=" + shadeHdrRatio
+                    + " dim=" + (shadePolicy.dimOn() ? "on" : "off") + " dimGain=" + shadePolicy.dimGain()
                     + " weight=" + String.format(java.util.Locale.ROOT, "%.3f", shadePolicy.bodyWeight()));
             if (accepted != null) adoptGrid(grid, "legibility", accepted.light, accepted);
             else if (shadePolicy.opticalRevision() != appliedOpticalRevision) applyShadeOptics(grid);
