@@ -17,6 +17,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
@@ -51,6 +52,7 @@ import io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable;
 import io.github.igorcv88.oneuiliquidglass.glass.GlassSpec;
 import io.github.igorcv88.oneuiliquidglass.glass.P3EdgeSelection;
 import io.github.igorcv88.oneuiliquidglass.glass.P3ModeBus;
+import io.github.igorcv88.oneuiliquidglass.glass.ShadeColorReconcile;
 import io.github.igorcv88.oneuiliquidglass.glass.NotificationEdgeLineGain;
 import io.github.igorcv88.oneuiliquidglass.glass.CornerGeometry;
 import io.github.igorcv88.oneuiliquidglass.glass.PanelStructTag;
@@ -704,6 +706,130 @@ public final class HeadsUpHooks {
             });
         });
     }
+    // R5e edge addendum: the open unlocked shade's own colour-mode watcher (ShadeColorReconcile).
+    // Same worker, signal and cadence as the heads-up watcher, which runs only collapsed; this
+    // one runs only expanded, so they never run together and the heads-up path is unchanged.
+    private final Runnable shadeColorTick = this::sampleShadeColorAsync;
+    private boolean shadeColorWatching, shadeColorInFlight, shadeColorUnknown;
+    private int shadeColorGeneration, shadeColorSamples, shadeColorFailures, shadeColorChanges;
+    private long shadeColorStartedAt, shadeColorQueryMaxUs;
+
+    private View shadeColorAnchor() {
+        View panel = panelView == null ? null : panelView.get();
+        if (panel != null && panel.isAttachedToWindow()) return panel;
+        for (State s : stateSnapshot()) {
+            View v = s.background.get();
+            if (v != null && v.isAttachedToWindow()) return v;
+        }
+        return null;
+    }
+    private boolean shadeColorEligible() {
+        return ShadeColorReconcile.watch(enabled && P3DisplayProbe.edgeCompatEnabled(),
+                Boolean.TRUE.equals(shadeExpanded),
+                barState != null && barState == Eligibility.BAR_SHADE, shadeColorAnchor() != null);
+    }
+    private void startShadeColorWatch() {
+        if (shadeColorWatching || !shadeColorEligible()) return;
+        shadeColorWatching = true;
+        shadeColorInFlight = shadeColorUnknown = false;
+        shadeColorSamples = shadeColorFailures = shadeColorChanges = 0;
+        shadeColorQueryMaxUs = 0;
+        shadeColorStartedAt = android.os.SystemClock.uptimeMillis();
+        Probe.log("SHADE_COLOR_WATCH", "state=start generation=" + shadeColorGeneration
+                + " mode=" + shadeActiveColorMode + " intervalMs=" + ShadeColorReconcile.INTERVAL_MS);
+        main.postDelayed(shadeColorTick, ShadeColorReconcile.INTERVAL_MS);
+    }
+    private void stopShadeColorWatch(String why) {
+        if (!shadeColorWatching) return;
+        shadeColorWatching = false;
+        shadeColorInFlight = false;
+        shadeColorGeneration++;
+        main.removeCallbacks(shadeColorTick);
+        Probe.log("SHADE_COLOR_WATCH", "state=stop why=" + why
+                + " elapsedMs=" + (android.os.SystemClock.uptimeMillis() - shadeColorStartedAt)
+                + " samples=" + shadeColorSamples + " failures=" + shadeColorFailures
+                + " changes=" + shadeColorChanges + " maxQueryUs=" + shadeColorQueryMaxUs
+                + " mode=" + shadeActiveColorMode);
+    }
+    /** An event that may switch the display (a task change): sample now instead of at the tick. */
+    private void kickShadeColor() {
+        if (!shadeColorWatching || shadeColorInFlight) return;
+        main.removeCallbacks(shadeColorTick);
+        main.post(shadeColorTick);
+    }
+    private void sampleShadeColorAsync() {
+        if (!shadeColorWatching || shadeColorInFlight) return;
+        if (!shadeColorEligible()) { stopShadeColorWatch("ineligible"); return; }
+        View anchor = shadeColorAnchor();
+        Context context = anchor.getContext();
+        int generation = shadeColorGeneration;
+        long sampleStarted = android.os.SystemClock.uptimeMillis();
+        shadeColorInFlight = true;
+        p3PopupWorker.execute(() -> {
+            long queryStarted = android.os.SystemClock.elapsedRealtimeNanos();
+            int mode = P3DisplayProbe.activeColorMode(context);
+            long queryUs = (android.os.SystemClock.elapsedRealtimeNanos() - queryStarted) / 1000;
+            main.post(() -> {
+                ShadeColorReconcile.Outcome outcome = ShadeColorReconcile.accept(
+                        shadeColorWatching, generation, shadeColorGeneration, mode, shadeActiveColorMode);
+                if (outcome == ShadeColorReconcile.Outcome.STALE) return;
+                shadeColorInFlight = false;
+                shadeColorSamples++;
+                shadeColorQueryMaxUs = Math.max(shadeColorQueryMaxUs, queryUs);
+                try {
+                    if (outcome == ShadeColorReconcile.Outcome.UNKNOWN) {
+                        shadeColorFailures++;
+                        if (!shadeColorUnknown) Probe.log("SHADE_COLOR_UNKNOWN", "kept=" + shadeActiveColorMode
+                                + " generation=" + generation + " queryUs=" + queryUs);
+                        shadeColorUnknown = true;
+                    } else {
+                        shadeColorUnknown = false;
+                        int previous = shadeActiveColorMode;
+                        shadeActiveColorMode = ShadeColorReconcile.next(outcome, mode, previous);
+                        boolean p3Enabled = P3DisplayProbe.edgeCompatEnabled();
+                        List<ShadeColorReconcile.Card> cards = new ArrayList<>();
+                        StringBuilder ids = new StringBuilder();
+                        for (State s : stateSnapshot()) {
+                            cards.add(new ShadeColorReconcile.Card() {
+                                @Override public boolean hasGlass() { return s.glass != null; }
+                                @Override public int lastMode() { return s.p3LastMode; }
+                                @Override public void apply(int m) {
+                                    s.applyP3Mode(m, "shadeWatch", p3Enabled);
+                                    View v = s.background.get();
+                                    if (ids.length() < 160) ids.append(ids.length() == 0 ? "" : ",")
+                                            .append(v == null ? "null" : Integer.toHexString(System.identityHashCode(v)));
+                                }
+                            });
+                        }
+                        int routed = ShadeColorReconcile.reconcile(cards, shadeActiveColorMode);
+                        if (outcome == ShadeColorReconcile.Outcome.CHANGED || routed > 0) {
+                            if (outcome == ShadeColorReconcile.Outcome.CHANGED) shadeColorChanges++;
+                            long now = android.os.SystemClock.uptimeMillis();
+                            View host = shadeColorAnchor();
+                            Probe.log("SHADE_COLOR_RECONCILE", "previous=" + previous
+                                    + " next=" + shadeActiveColorMode
+                                    + " changed=" + (outcome == ShadeColorReconcile.Outcome.CHANGED)
+                                    + " compat=" + MaterialResolver.p3Compat(barState, false, p3Enabled, shadeActiveColorMode)
+                                    + " routed=" + routed + " views=" + ids
+                                    + " generation=" + generation
+                                    + " displayRatio=" + round2(currentHdrRatio(host == null ? null : host.getDisplay()))
+                                    + " queryUs=" + queryUs + " roundTripMs=" + (now - sampleStarted)
+                                    + " taskAgoMs=" + (now - BackdropEvents.lastChange()));
+                        }
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    Probe.error("SHADE_COLOR_WATCH_FAILED", e);
+                    stopShadeColorWatch("error");
+                    return;
+                }
+                if (!shadeColorEligible()) { stopShadeColorWatch("ineligible"); return; }
+                long now = android.os.SystemClock.uptimeMillis();
+                main.postDelayed(shadeColorTick, Math.max(ShadeColorReconcile.MIN_GAP_MS,
+                        ShadeColorReconcile.INTERVAL_MS - (now - sampleStarted)));
+            });
+        });
+    }
+
     /** When barState last changed (uptime ms), for the optics timeline. */
     private long barStateAt;
     /** Set once HybridBackdrop could not be built; heads-up rows then keep the plain compositor blur. */
@@ -1424,6 +1550,9 @@ public final class HeadsUpHooks {
             main.removeCallbacks(p3PopupTick);
             if (!p3PopupQueryInFlight) main.post(p3PopupTick);
         }
+        // R5e edge addendum: the open shade samples at once too; its watcher still covers a
+        // switch that comes later or inside the same app.
+        kickShadeColor();
         // Final round of PR 233: the unlocked shade samples at once too (gen 94 of the device log
         // ignored every task change while its backdrop alternated under a fixed material).
         if (Boolean.TRUE.equals(shadeExpanded) && shadeGrid != null && resampleCancel == null) {
@@ -2532,8 +2661,8 @@ public final class HeadsUpHooks {
                     }
                     s.refreshLens(); s.invalidate();
                 }
-                if (barState == Eligibility.BAR_SHADE) startP3PopupWatch();
-                else { stopP3PopupWatch(); refreshLockedP3("barState", true); }
+                if (barState == Eligibility.BAR_SHADE) { startP3PopupWatch(); startShadeColorWatch(); }
+                else { stopP3PopupWatch(); stopShadeColorWatch("barState"); refreshLockedP3("barState", true); }
                 if (Probe.trace) {
                     // Scrims settle after the state change; snapshot them once the animation is done.
                     int at = barState;
@@ -2606,8 +2735,8 @@ public final class HeadsUpHooks {
             }
             Probe.log("P3_EDGE_ROUTE", "phase=" + (next ? "shadeOpen" : "shadeClose")
                     + " mode=" + shadeActiveColorMode + " compat=" + edgeCompat);
-            if (next) { shadeOpens++; beginShadeTone(controller); }
-            else endShadeTone();
+            if (next) { shadeOpens++; beginShadeTone(controller); startShadeColorWatch(); }
+            else { stopShadeColorWatch("close"); endShadeTone(); }
             if (Probe.trace && next) {
                 // Every blur in the shade window once it has settled: finds blurs no hook knows about.
                 for (State s : stateSnapshot()) {
