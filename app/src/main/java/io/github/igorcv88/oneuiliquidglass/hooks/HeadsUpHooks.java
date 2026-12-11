@@ -1899,6 +1899,8 @@ public final class HeadsUpHooks {
      * the opening's first info was never tagged again until the shade closed.
      */
     private static final long PANEL_STRUCT_POLL_MS = 120;
+    /** While an expanded Quick Settings holds the gate closed: its hand-off is read within ~2 frames. */
+    private static final long PANEL_STRUCT_HANDOFF_POLL_MS = 33;
     private final PanelStructTag.Hold panelStructHold = new PanelStructTag.Hold();
     /** One poll in flight at most: callers (every shade update, every blur info) never postpone it. */
     private boolean panelStructPollPosted;
@@ -1906,7 +1908,7 @@ public final class HeadsUpHooks {
         if (panelStructPollPosted || tag == null || barState == null || barState != Eligibility.BAR_SHADE
                 || !Boolean.TRUE.equals(shadeExpanded)) return;
         panelStructPollPosted = true;
-        main.postDelayed(panelStructPoll, PANEL_STRUCT_POLL_MS);
+        main.postDelayed(panelStructPoll, panelStructHold.awaitingHandoff() ? PANEL_STRUCT_HANDOFF_POLL_MS : PANEL_STRUCT_POLL_MS);
     }
     private final Runnable panelStructPoll = () -> {
         panelStructPollPosted = false;
@@ -1916,7 +1918,7 @@ public final class HeadsUpHooks {
         float ambient = ambientQs();
         PanelStructTag.Qs qs = PanelStructTag.qs(qsSurface());
         String gate = panelStructReason(t, qs, ambient);
-        if (panelStructHold.refresh(gate == null, tag.tagged())) {
+        if (panelStructHold.refresh(gate, tag.tagged(), qs)) {
             logPanelStruct(t, tag, gate, qs, ambient, " via=poll");
             refreshPanelStruct();
         }

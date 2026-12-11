@@ -237,4 +237,21 @@ public class PanelStructTagTest {
         assertFalse(Tuning.compiledShadeStruct(""));
         assertFalse(Tuning.compiledShadeStruct(null));
     }
+    @Test public void quickSettingsHandOffReadmitsOnTheFirstDefiniteRead() {
+        // PR239 C: lateral return from an expanded Quick Settings to the shade.
+        PanelStructTag.Hold hold = new PanelStructTag.Hold();
+        assertTrue(hold.refresh("qsOpen", true, PanelStructTag.Qs.OPEN));      // removed at once
+        assertTrue(hold.awaitingHandoff());
+        assertFalse(hold.refresh("qsOpen", false, PanelStructTag.Qs.OPEN));
+        assertTrue(hold.refresh(null, false, PanelStructTag.Qs.HIDDEN));       // first definite read
+        assertFalse(hold.awaitingHandoff());
+        // Any other closing still needs two reads to come back.
+        assertTrue(hold.refresh("qsUnknown", true, PanelStructTag.Qs.UNKNOWN));
+        assertFalse(hold.refresh(null, false, PanelStructTag.Qs.HIDDEN));
+        assertTrue(hold.refresh(null, false, PanelStructTag.Qs.HIDDEN));
+        // A collapsed (not hidden) panel after qsOpen is not the definite hand-off.
+        hold.refresh("qsOpen", true, PanelStructTag.Qs.OPEN);
+        assertFalse(hold.refresh(null, false, PanelStructTag.Qs.COLLAPSED));
+        assertTrue(hold.refresh(null, false, PanelStructTag.Qs.COLLAPSED));
+    }
 }

@@ -226,13 +226,29 @@ public final class PanelStructTag {
      */
     public static final class Hold {
         private int pending;
+        /** Why the gate was last closed (null: open, or never read). */
+        private String closedBy;
         /** Whether to apply the panel's info again now. */
         public boolean refresh(boolean want, boolean tagged) {
+            return refresh(want ? null : "closed", tagged, Qs.UNKNOWN);
+        }
+        /**
+         * PR239 C: the owner hand-off (Quick Settings on screen expanded, then read HIDDEN, a definite
+         * state) re-admits on that first read: the lateral return to the shade drew ~236 ms without the
+         * tag while two 120 ms polls confirmed it. Every other re-admission still needs two reads.
+         */
+        public boolean refresh(String gate, boolean tagged, Qs qs) {
+            boolean want = gate == null;
+            boolean handoff = want && qs == Qs.HIDDEN && awaitingHandoff();
+            if (gate != null || want == tagged) closedBy = gate;
             if (want == tagged) { pending = 0; return false; }
-            if (!want || ++pending >= 2) { pending = 0; return true; }
+            if (!want) { pending = 0; return true; }
+            if (handoff || ++pending >= 2) { pending = 0; closedBy = null; return true; }
             return false;
         }
-        public void reset() { pending = 0; }
+        /** Whether the gate is closed by an expanded Quick Settings, the one hand-off read faster. */
+        public boolean awaitingHandoff() { return "qsOpen".equals(closedBy) || "qsAmbientOpen".equals(closedBy); }
+        public void reset() { pending = 0; closedBy = null; }
     }
 
     private final Slot slot;
