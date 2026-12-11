@@ -5701,6 +5701,10 @@ public final class HeadsUpHooks {
          */
         void release(boolean restore) {
             clearPlate();
+            // PR239 WP3: a released row (hidden or recycled for another notification) never carries
+            // this card's exceptional ink correction into the next one, even in the same opening.
+            View releasedRow = row.get();
+            if (releasedRow != null) inkState.forget(System.identityHashCode(releasedRow));
             wakeParked = false; wakeRoot = null; wakeSurfaceGeneration = -1;
             if (p3SettlePosted) { main.removeCallbacks(p3Settle); p3SettlePosted = false; }
             p3LastMode = -1;
