@@ -134,6 +134,7 @@ public final class HeadsUpHooks {
         long content = 0;
         int rows = 0, media = 0;
         boolean leading = true, anyVisible = false;
+        int lastBottom = Integer.MIN_VALUE;
         for (int i = 0; i < stack.getChildCount(); i++) {
             View c = stack.getChildAt(i);
             if (rowClass != null && rowClass.isInstance(c) && c.getVisibility() == View.VISIBLE && c.getHeight() > 0) { anyVisible = true; break; }
@@ -152,12 +153,16 @@ public final class HeadsUpHooks {
                 if (leading) media++;
                 continue;
             }
-            if (leading) top = Math.max(containerTop, stackOrigin + c.getTop() + Math.round(c.getTranslationY()));
+            int rowTop = stackOrigin + c.getTop() + Math.round(c.getTranslationY());
+            if (leading) top = Math.max(containerTop, rowTop);
             leading = false;
             content += drawn;
+            lastBottom = Math.max(lastBottom, rowTop + drawn);
             rows++;
         }
-        bottom = (int) Math.min(bottom, top + content);
+        // The last text row's drawn bottom, gaps between rows included (PR239 focal: 5 rows at a 240 px
+        // pitch, 216 drawn, ended 96 px short when only the heights were summed).
+        bottom = (int) Math.min(bottom, Math.max(top + content, lastBottom));
         if (rows == 0 || bottom <= top) { stackSource = "empty rows=" + rows; return null; }
         int left = xy[0] + Math.round(stack.getWidth() * .12f), right = xy[0] + Math.round(stack.getWidth() * .88f);
         stackSource = "stack rows=" + rows + " media=" + media + " region=" + left + "," + top + "," + right + "," + bottom;
