@@ -318,8 +318,10 @@ public final class QuickSettingsHooks {
             // would bypass the constructor hooks; run them interpreted instead.
             deoptimize(boxMethod, named(resolve("androidx.compose.foundation.BorderKt"), "border-xT4_qwU"),
                     named(resolve("androidx.compose.foundation.BackgroundKt"), "background-bw27NRU"));
-            for (Constructor<?> k : border.getDeclaredConstructors()) if (k != borderInit) deoptimize(k);
-            for (Constructor<?> k : background.getDeclaredConstructors()) if (k != backgroundInit) deoptimize(k);
+            if (QsDeopt.broad()) {
+                for (Constructor<?> k : border.getDeclaredConstructors()) if (k != borderInit) deoptimize(k);
+                for (Constructor<?> k : background.getDeclaredConstructors()) if (k != backgroundInit) deoptimize(k);
+            }
             hookPanel();
             hookSlider();
             hookIconTile();
