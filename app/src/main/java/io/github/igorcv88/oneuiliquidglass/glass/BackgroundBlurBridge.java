@@ -95,8 +95,24 @@ public final class BackgroundBlurBridge implements Backdrop {
     public boolean shadeRefracting() { return "on".equals(shadeRefract); }
     private int lastPx, lastTint;
     private final float[] lastRadii = new float[8];
+    private float regionalGain = 1f;
     private boolean built;
     private boolean wakeParked;
+
+    /**
+     * WP3a (optics 30, sf.clear tm:1): sets the regional tonal gain for this refracting shade card.
+     * Encoded into the TR corner radius's FP16-safe band [0.25..0.875] when compiled; no-op on optics 29.
+     */
+    public void setRegionalGain(float gain) throws ReflectiveOperationException {
+        float clamped = Float.isFinite(gain) ? Math.max(0.25f, Math.min(2.828f, gain)) : 1f;
+        if (Math.abs(clamped - regionalGain) < 0.01f) return;
+        regionalGain = clamped;
+        if (built && shadeRefracting() && Tuning.get().sfShadeTonemap) {
+            update(lastPx, lastTint, lastRadii);
+        }
+    }
+
+    public float regionalGain() { return regionalGain; }
     private BackgroundBlurBridge(Drawable d, boolean lensMode) throws ReflectiveOperationException {
         drawable = d;
         this.lensMode = lensMode;
@@ -280,6 +296,9 @@ public final class BackgroundBlurBridge implements Backdrop {
             }
             tl = SemBlurBridge.cornerTag(tl, profile); tr = SemBlurBridge.cornerTag(tr, profile);
             bl = SemBlurBridge.cornerTag(bl, profile); br = SemBlurBridge.cornerTag(br, profile);
+            if (refract && t.sfShadeTonemap && !pill && !nowBar && Math.abs(regionalGain - 1f) >= 0.04f) {
+                tr = RegionalTone.encodeGainRadius(tl, regionalGain);
+            }
             boolean profileEncoded = false;
             if (nowBar && profile == 1 && t.sfOptics >= 15
                     && radii[0] == radii[2] && radii[0] == radii[4] && radii[0] == radii[6]) {

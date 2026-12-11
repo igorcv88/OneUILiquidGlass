@@ -56,6 +56,49 @@ public final class CardBasis {
         return visible || !anyVisible;
     }
 
+    /**
+     * True when the laid-out rows are stacked/overlapping (e.g. collapsed at ty=4, 144, 144, 144
+     * before the opening animation runs). Two consecutive rows whose tops are closer than half the
+     * previous row's drawn height are not yet at their resting positions.
+     */
+    public static boolean rowsOverlapping(int[] rowTops, int[] rowHeights, int count) {
+        if (count < 2) return false;
+        for (int i = 1; i < count; i++) {
+            int minStep = Math.max(1, rowHeights[i - 1] / 2);
+            if (rowTops[i] - rowTops[i - 1] < minStep) return true;
+        }
+        return false;
+    }
+
+    /**
+     * WP3 resting stack geometry from the native stack algorithm's parameters:
+     * {@code stackOrigin + topPadding} for the first row, advancing by {@code drawnHeight + gap}
+     * per row (including leading media rows, which push the text rows down without joining the
+     * text band). Returns {@code [top, bottom]} clipped to {@code containerBottom}, or {@code null}
+     * if no text row fits. Independent of transient opening translations and prior sessions.
+     */
+    public static int[] restingStackBand(int stackOrigin, int topPadding, int gap,
+                                         int[] drawnHeights, boolean[] isMedia, int count,
+                                         int containerBottom) {
+        if (count <= 0) return null;
+        int cursor = stackOrigin + Math.max(0, topPadding);
+        int g = Math.max(0, gap);
+        int textTop = Integer.MAX_VALUE;
+        int textBottom = Integer.MIN_VALUE;
+        for (int i = 0; i < count; i++) {
+            int h = Math.max(0, drawnHeights[i]);
+            if (h <= 0) continue;
+            if (!isMedia[i]) {
+                if (textTop == Integer.MAX_VALUE) textTop = cursor;
+                textBottom = Math.max(textBottom, cursor + h);
+            }
+            cursor += h + g;
+        }
+        if (textTop == Integer.MAX_VALUE || textBottom <= textTop) return null;
+        int clippedBottom = containerBottom > textTop ? Math.min(containerBottom, textBottom) : textBottom;
+        return clippedBottom > textTop ? new int[]{textTop, clippedBottom} : null;
+    }
+
     public static void drawnRows(int y, int viewH, int actual, int clipTop, int clipBottom, int[] out) {
         int h = actual > 0 ? actual : viewH;
         int top = Math.max(0, clipTop);

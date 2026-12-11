@@ -66,4 +66,48 @@ public class RegionalToneTest {
         assertEquals(rgb[0] / rgb[1], (rgb[0] * g) / (rgb[1] * g), 1e-6f); // channel ratios unchanged
         assertTrue(RegionalTone.scalesAlone(2.36f, .85f) == false);
     }
+
+    @Test public void linearGainPreservesGamutAndMatchesTargetLuminance() {
+        // Saturated dark blue lifted by 2.5x: channels stay <= 1.0 and luminance reaches target.
+        float[] blue = {0.02f, 0.05f, 0.55f};
+        float y0 = RegionalTone.luminance(RegionalTone.W709, blue[0], blue[1], blue[2]);
+        float g = 2.5f;
+        RegionalTone.applyLinearGain(blue, g, RegionalTone.W709);
+        assertTrue(blue[0] <= 1f && blue[1] <= 1f && blue[2] <= 1f);
+        float y1 = RegionalTone.luminance(RegionalTone.W709, blue[0], blue[1], blue[2]);
+        assertEquals(y0 * g, y1, 1e-4f);
+
+        // HDR highlight > 1.0 darkened for white text: pure scaling without clipping.
+        float[] hdr = {1.8f, 1.5f, 1.2f};
+        RegionalTone.applyLinearGain(hdr, 0.11f, RegionalTone.W709);
+        assertEquals(1.8f * 0.11f, hdr[0], 1e-5f);
+        assertEquals(1.5f * 0.11f, hdr[1], 1e-5f);
+    }
+
+    @Test public void fp16GainChannelRoundTripsAcrossAllSlotsAndRadii() {
+        // Identity near g=1 leaves radius untouched.
+        assertEquals(107.125f, RegionalTone.encodeGainRadius(107.125f, 1.0f), 0f);
+        assertEquals(1.0f, RegionalTone.decodeGainRadius(107.125f), 1e-6f);
+        // Every encoded gain across [0.25 .. 2.80] lands on an exact 1/16 fraction (fp16-exact up to r=128).
+        float[] radii = {48.125f, 72.125f, 107.125f, 125.125f};
+        float[] gains = {0.25f, 0.35f, 0.50f, 0.70f, 1.35f, 1.75f, 2.20f, 2.80f};
+        for (float r : radii) {
+            for (float g : gains) {
+                float enc = RegionalTone.encodeGainRadius(r, g);
+                float frac = enc - (float) Math.floor(enc);
+                assertEquals("frac must be exact multiple of 1/16", Math.round(frac * 16f) / 16f, frac, 1e-6f);
+                assertTrue(frac >= 0.25f && frac <= 0.875f);
+                float dec = RegionalTone.decodeGainRadius(enc);
+                // Half-step of 0.35 stops is ~13% relative accuracy.
+                assertTrue("decoded " + dec + " too far from " + g, Math.abs(Math.log(dec / g)) < 0.16);
+            }
+        }
+    }
+
+    @Test public void compiledShadeTonemapParsesTmFlag() {
+        assertTrue(Tuning.compiledShadeTonemap("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:1"));
+        assertFalse(Tuning.compiledShadeTonemap("hu:1,kg:1,o:29,sr:1,rf:0,rm:1,st:1"));
+        assertFalse(Tuning.compiledShadeTonemap("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:0"));
+        assertFalse(Tuning.compiledShadeTonemap(null));
+    }
 }

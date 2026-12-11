@@ -89,4 +89,27 @@ public class CardBasisTest {
         org.junit.Assert.assertFalse(CardBasis.stackRowEligible(false, true));
         org.junit.Assert.assertTrue(CardBasis.stackRowEligible(true, true));
     }
+
+    @Test public void restingStackBandReproducesStabilizedPositionsFromAmbientTopPadding() {
+        // Exact numbers from physical collection 20261211_151938:
+        // Initial collapsed ty = 4, 144, 144, 144, 144; amb.topPadding = 386, gap = 24;
+        // Stabilized positions = 390, 630, 870, 1110, 1350 (+231 = 1581).
+        int[] collapsedTops = {4, 144, 144, 144, 144};
+        int[] heights = {216, 216, 216, 216, 231};
+        boolean[] media = {false, false, false, false, false};
+        assertTrue(CardBasis.rowsOverlapping(collapsedTops, heights, 5));
+
+        int[] stabilizedTops = {390, 630, 870, 1110, 1350};
+        assertFalse(CardBasis.rowsOverlapping(stabilizedTops, heights, 5));
+
+        int[] band = CardBasis.restingStackBand(0, 386, 24, heights, media, 5, 3120);
+        // 386 + 4*(216+24) + 231 = 386 + 960 + 231 = 1577 (within 4 px of stabilized 390..1581).
+        assertArrayEquals(new int[]{386, 1577}, band);
+
+        // Leading media row pushes the first text row down without joining the text band.
+        int[] withMediaH = {420, 216, 216};
+        boolean[] withMedia = {true, false, false};
+        int[] bandWithMedia = CardBasis.restingStackBand(0, 386, 24, withMediaH, withMedia, 3, 3120);
+        assertArrayEquals(new int[]{386 + 420 + 24, 386 + 420 + 24 + 216 + 24 + 216}, bandWithMedia);
+    }
 }

@@ -453,6 +453,8 @@ public final class Tuning {
      * glass takes from the colour behind it is not drawn twice.
      */
     public final boolean sfShadeRim;
+    /** Optics 30: whether the compositor compiles the regional tonal operator (sf.clear tm:1). */
+    public final boolean sfShadeTonemap;
     /**
      * PR 235 R5 (sfhook/struct.h): whether the running compositor compiled the shade structure operator
      * (sf.clear st:1: srstruct > 0 with shaderefract 1 and the native filter). Only then does the module
@@ -671,6 +673,7 @@ public final class Tuning {
         sfShadeRefract = compiledShadeRefract(prop("sf.clear", ""));
         sfShadeFilter = compiledShadeFilter(prop("sf.clear", ""));
         sfShadeRim = compiledShadeRim(prop("sf.clear", ""));
+        sfShadeTonemap = compiledShadeTonemap(prop("sf.clear", ""));
         sfShadeStruct = compiledShadeStruct(prop("sf.clear", ""));
         shadeStructPanel = number("shadestructpanel", 1f) >= 1f;
         headerGap = clamp(number("headergap", 7f), 0f, 8f);
@@ -898,6 +901,13 @@ public final class Tuning {
     static boolean compiledShadeRim(String state) {
         if (state == null) return false;
         for (String raw : state.split(",")) if (raw.trim().equals("rm:1")) return true;
+        return false;
+    }
+
+    /** sf.clear's tm:1 (optics 30); absent (older binaries) or tm:0: no compositor regional tone. */
+    static boolean compiledShadeTonemap(String state) {
+        if (state == null) return false;
+        for (String raw : state.split(",")) if (raw.trim().equals("tm:1")) return true;
         return false;
     }
 
