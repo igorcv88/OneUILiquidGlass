@@ -992,6 +992,11 @@ static const struct oulg_clear OULG_CLEAR_DEFAULT = {
 static float oulg_in(float v, float lo, float hi, float fallback) { return v >= lo && v <= hi ? v : fallback; }
 #include "struct.h"
 
+static void oulg_fix_optics30(struct oulg_clear *c) {
+    if (c->srtonemap != 1 || c->smode != 1 || c->sfilter != 0) c->srtonemap = 0;
+    c->qsxfade = oulg_in(c->qsxfade, 0.0f, 1.0f, 0.0f);
+}
+
 // Out-of-range values fall back to the starting values; edge > core is lowered to core, and a dome
 // with l0 + 3 l2 > 0.45 reverts to the starting dome.
 static void oulg_fix_clear(struct oulg_clear *c) {
@@ -1039,8 +1044,7 @@ static void oulg_fix_clear(struct oulg_clear *c) {
     c->slong = oulg_in(c->slong, 1.0f, 2.5f, d->slong);
     c->srim = oulg_in(c->srim, 0.0f, 1.5f, d->srim);
     if (c->sdiag != 1 || c->smode != 1) c->sdiag = 0;
-    if (c->srtonemap != 1 || c->smode != 1 || c->sfilter != 0) c->srtonemap = 0;
-    c->qsxfade = oulg_in(c->qsxfade, 0.0f, 1.0f, 0.0f);
+    oulg_fix_optics30(c);
     oulg_fix_struct(c);
 }
 

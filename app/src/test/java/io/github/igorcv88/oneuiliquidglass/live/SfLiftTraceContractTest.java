@@ -32,11 +32,13 @@ public class SfLiftTraceContractTest {
         assertTrue("the trace reads debug.oulg.trace once, in the constructor", gate > 0);
         int block = c.indexOf("if (lift_trace) {", gate);
         assertTrue(block > gate);
-        int end = c.indexOf("hook_count = 4;", block);
+        int end = c.indexOf("hook_count = 6;", block);
         assertTrue(end > block);
-        String inside = c.substring(block, end + "hook_count = 4;".length());
-        assertTrue(inside.contains("\"glAttachShader\"") && inside.contains("\"glUseProgram\"") && inside.contains("hook_count = 4;"));
-        assertEquals("the default walk patches the two original hooks only", 1, count(c, "static int hook_count = 2;"));
+        String inside = c.substring(block, end + "hook_count = 6;".length());
+        assertTrue(inside.contains("\"glAttachShader\"") && inside.contains("\"glUseProgram\"")
+                && inside.contains("\"glLinkProgram\"") && inside.contains("hook_count = 6;"));
+        assertEquals("the default walk patches glShaderSource, eglGetProcAddress and glCompileShader only",
+                1, count(c, "static int hook_count = 3;"));
         assertTrue(c.contains("for (int h = 0; h < hook_count; h++)"));
         // Exported names would interpose RenderEngine's through DT_NEEDED with the trace off.
         assertFalse(Pattern.compile("^void glUseProgram\\(|^void glAttachShader\\(", Pattern.MULTILINE).matcher(c).find());

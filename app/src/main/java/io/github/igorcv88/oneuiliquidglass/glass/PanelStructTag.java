@@ -35,8 +35,21 @@ public final class PanelStructTag {
     /** struct.h OULG_STRUCT_PANEL_R (Shade) and OULG_STRUCT_QS_R (Quick Settings, optics 30). */
     public static final float RADIUS = 44.25f;
     public static final float QS_RADIUS = 46.25f;
+    /** Technical kill-switch for QS structural suppression equivalence (default on; 0 disables). */
+    public static final String QS_STRUCT_PROP = "debug.oulg.qsstructpanel";
     /** Distinct structural-suppression owner for the shared global r=50 panel blur. */
     public enum Owner { NONE, SHADE, QS }
+
+    public static boolean qsStructEnabled() {
+        try {
+            Class<?> props = Class.forName("android.os.SystemProperties");
+            String v = (String) props.getMethod("get", String.class, String.class)
+                    .invoke(null, QS_STRUCT_PROP, "");
+            return !"0".equals(v);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return true;
+        }
+    }
     /** An unlikely corner radius, used only to find the storage the single-radius setter writes. */
     public static final float SENTINEL = 37.375f;
     /** Distinct unlikely corners for the four-corner setter, in its argument order. */

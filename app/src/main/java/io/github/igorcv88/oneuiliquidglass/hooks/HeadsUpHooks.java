@@ -2018,7 +2018,7 @@ public final class HeadsUpHooks {
                 io.github.igorcv88.oneuiliquidglass.config.ProductFlags.QUICK_SETTINGS);
         return PanelStructTag.resolveOwner(t.sfShadeStruct, t.shadeStructPanel,
                 t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(),
-                t.sfQsStruct, t.qsStructPanel, qsEnabled, unlockedOpen, qs, ambient);
+                t.sfQsStruct, PanelStructTag.qsStructEnabled(), qsEnabled, unlockedOpen, qs, ambient);
     }
     private String panelStructReason(Tuning t, PanelStructTag.Qs qs, float ambient) {
         boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
