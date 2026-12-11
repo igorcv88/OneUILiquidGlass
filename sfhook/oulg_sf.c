@@ -64,18 +64,23 @@ static void *resolve(const char *name, void *ours) {
 // entries already point here and are left alone. RELRO pages are made writable only for the write,
 // never executable.
 struct got_hook { const char *name; void *ours; void **real; int patched; };
-static struct got_hook hooks[4];
-static int hook_count = 2;
+static struct got_hook hooks[6];
+static int hook_count = 3;
 static int lift_trace;
+static void oulg_compile_shader(GLuint shader);
+static void oulg_link_program(GLuint program);
 static void oulg_attach_shader(GLuint program, GLuint shader);
 static void oulg_use_program(GLuint program);
 struct oulg_clear;
 static unsigned lift_bits(const char *frag, const struct oulg_clear *cl);
 static void lift_note_shader(GLuint shader, unsigned bits, const struct oulg_clear *cl);
+static void xfade_note_shader(GLuint shader);
 typedef void (*AttachFn)(GLuint, GLuint);
 typedef void (*UseProgramFn)(GLuint);
+typedef void (*LinkProgramFn)(GLuint);
 static AttachFn real_attach;
 static UseProgramFn real_use_program;
+static LinkProgramFn real_link_program;
 /** Entries replaced in surfaceflinger's own executable, where DZIF's RenderEngine imports both. */
 static int main_patched;
 /** Pages whose protection could not be put back after a write (left writable). */
@@ -231,18 +236,21 @@ __attribute__((constructor)) static void loaded(void) {
     __android_log_print(ANDROID_LOG_INFO, TAG, "LOADED pid=%d", getpid());
     hooks[0] = (struct got_hook) { "glShaderSource", (void *) glShaderSource, (void **) &real_shader_source, 0 };
     hooks[1] = (struct got_hook) { "eglGetProcAddress", (void *) eglGetProcAddress, (void **) &real_get_proc, 0 };
+    hooks[2] = (struct got_hook) { "glCompileShader", (void *) oulg_compile_shader, (void **) &real_compile, 0 };
     char trace[PROP_VALUE_MAX] = "";
     lift_trace = __system_property_get("debug.oulg.trace", trace) > 0 && strcmp(trace, "1") == 0;
     if (lift_trace) {
-        hooks[2] = (struct got_hook) { "glAttachShader", (void *) oulg_attach_shader, (void **) &real_attach, 0 };
-        hooks[3] = (struct got_hook) { "glUseProgram", (void *) oulg_use_program, (void **) &real_use_program, 0 };
-        hook_count = 4;
+        hooks[3] = (struct got_hook) { "glAttachShader", (void *) oulg_attach_shader, (void **) &real_attach, 0 };
+        hooks[4] = (struct got_hook) { "glUseProgram", (void *) oulg_use_program, (void **) &real_use_program, 0 };
+        hooks[5] = (struct got_hook) { "glLinkProgram", (void *) oulg_link_program, (void **) &real_link_program, 0 };
+        hook_count = 6;
     }
     dl_iterate_phdr(patch_object, NULL);
     // Objects loaded later are not walked. On DZIF the executable itself imports both functions
     // (dzif-port.md), and it is loaded before the entry point; main=0 means that did not hold.
     if (lift_trace)
-        __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_TRACE on glAttachShader=%d glUseProgram=%d", hooks[2].patched, hooks[3].patched);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_TRACE on glCompileShader=%d glAttachShader=%d glUseProgram=%d glLinkProgram=%d",
+                            hooks[2].patched, hooks[3].patched, hooks[4].patched, hooks[5].patched);
     __android_log_print(main_patched && !prot_failed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG, "GOT_DONE glShaderSource=%d eglGetProcAddress=%d main=%d protfail=%d",
                         hooks[0].patched, hooks[1].patched, main_patched, prot_failed);
     char exe[256];
@@ -308,14 +316,95 @@ static void dump_text(const char *tag, GLuint shader, const char *text) {
     close(fd);
 }
 
+// Deduplicate shader compilation (HANDOFF 9.5): compiles() already validates the rewritten source
+// inside glShaderSource; Skia immediately calls glCompileShader on the same shader object. Skipping
+// the redundant second compile (kill-switch debug.oulg.sf.dedupcompile=0) cuts ~50% of compile stall.
+#define PRECOMP_MAX 128
+struct precomp_entry { GLuint shader; int ok; uint64_t hash; double verify_ms; };
+static struct precomp_entry precomp[PRECOMP_MAX];
+static pthread_mutex_t precomp_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static double mono_ms_f(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double) ts.tv_sec * 1000.0 + (double) ts.tv_nsec / 1e6;
+}
+
+static int dedup_compile_on(void) {
+    char v[PROP_VALUE_MAX] = {0};
+    return !(__system_property_get("debug.oulg.sf.dedupcompile", v) > 0 && v[0] == '0');
+}
+
+static void precomp_set(GLuint shader, int ok, uint64_t hash, double verify_ms) {
+    pthread_mutex_lock(&precomp_lock);
+    int slot = -1;
+    for (int i = 0; i < PRECOMP_MAX; i++) {
+        if (precomp[i].shader == shader) { slot = i; break; }
+        if (slot < 0 && precomp[i].shader == 0) slot = i;
+    }
+    if (slot < 0) slot = (int) (shader % PRECOMP_MAX);
+    precomp[slot] = (struct precomp_entry) { shader, ok, hash, verify_ms };
+    pthread_mutex_unlock(&precomp_lock);
+}
+
+static int precomp_take(GLuint shader, uint64_t *hash_out, double *verify_ms_out) {
+    int ok = 0;
+    pthread_mutex_lock(&precomp_lock);
+    for (int i = 0; i < PRECOMP_MAX; i++) {
+        if (precomp[i].shader != shader) continue;
+        ok = precomp[i].ok;
+        if (hash_out) *hash_out = precomp[i].hash;
+        if (verify_ms_out) *verify_ms_out = precomp[i].verify_ms;
+        precomp[i].ok = 0;
+        break;
+    }
+    pthread_mutex_unlock(&precomp_lock);
+    return ok;
+}
+
 // Compiles text into shader now and reports whether the driver accepted it.
-static int compiles(GLuint shader, const char *text) {
+static int compiles(GLuint shader, const char *text, uint64_t hash) {
     const GLchar *one[1] = {text};
     real_shader_source(shader, 1, one, NULL);
+    double t0 = mono_ms_f();
     GLint ok = 0;
     real_compile(shader);
     real_get_shaderiv(shader, GL_COMPILE_STATUS, &ok);
+    double dt = mono_ms_f() - t0;
+    precomp_set(shader, ok ? 1 : 0, hash, dt);
     return ok;
+}
+
+static void oulg_compile_shader(GLuint shader) {
+    if (!real_compile) real_compile = (CompileFn) resolve("glCompileShader", (void *) oulg_compile_shader);
+    uint64_t hash = 0;
+    double verify_ms = 0.0;
+    int precompiled = precomp_take(shader, &hash, &verify_ms);
+    if (precompiled && dedup_compile_on()) {
+        if (lift_trace)
+            __android_log_print(ANDROID_LOG_INFO, TAG,
+                "SF_COMPILE_COST shader=%u hash=%016llx verifyMs=%.2f compileMs=0.00 skipped=1",
+                shader, (unsigned long long) hash, verify_ms);
+        return;
+    }
+    double t0 = lift_trace ? mono_ms_f() : 0.0;
+    if (real_compile) real_compile(shader);
+    if (lift_trace && hash != 0) {
+        double dt = mono_ms_f() - t0;
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "SF_COMPILE_COST shader=%u hash=%016llx verifyMs=%.2f compileMs=%.2f skipped=0",
+            shader, (unsigned long long) hash, verify_ms, dt);
+    }
+}
+
+static void oulg_link_program(GLuint program) {
+    if (!real_link_program) real_link_program = (LinkProgramFn) resolve("glLinkProgram", (void *) oulg_link_program);
+    double t0 = lift_trace ? mono_ms_f() : 0.0;
+    if (real_link_program) real_link_program(program);
+    if (lift_trace) {
+        double dt = mono_ms_f() - t0;
+        if (dt >= 4.0)
+            __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LINK_COST program=%u linkMs=%.2f", program, dt);
+    }
 }
 
 // Fragment rewrites read outputs that only rewritten vertex shaders declare. Skia compiles a
@@ -504,6 +593,12 @@ static void clear_params(struct oulg_clear *c) {
     c->slo = prop_float("debug.oulg.sf.srstructlo", c->slo);
     c->staps = (int) prop_float("debug.oulg.sf.srstructtaps", (float) c->staps);
     c->stdiag = (int) prop_float("debug.oulg.sf.srstructdiag", 0.0f);
+    // Optics 30: WP3 regional tonal operator (default on with native shade refract; 0 restores optics 29),
+    // QS structural suppression equivalence (default on with srstruct > 0; 0 restores optics 29),
+    // and WP2 profile-3 crossfade emulation (default 0 until SF_XFADE k= is confirmed).
+    c->srtonemap = (int) prop_float("debug.oulg.sf.srtonemap", (c->smode == 1 && c->sfilter == 0) ? 1.0f : 0.0f);
+    c->qsst = (int) prop_float("debug.oulg.sf.qsstruct", c->sstruct > 0.0f ? 1.0f : 0.0f);
+    c->qsxfade = prop_float("debug.oulg.sf.qsxfade", 0.0f);
     oulg_fix_clear(c);
 }
 
@@ -536,6 +631,14 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
     if (oulg_struct_on(c)) {
         size_t used = strlen(state);
         snprintf(state + used, sizeof state - used, ",st:1");
+    }
+    if (oulg_qs_struct_on(c)) {
+        size_t used = strlen(state);
+        snprintf(state + used, sizeof state - used, ",qsst:1");
+    }
+    if (oulg_tonemap_on(c)) {
+        size_t used = strlen(state);
+        snprintf(state + used, sizeof state - used, ",tm:1");
     }
     int rc = __system_property_set("debug.oulg.sf.clear", state);
     __android_log_print(ANDROID_LOG_INFO, TAG,
@@ -620,8 +723,12 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
         }
     }
     int used = 0;
+    precomp_set(shader, 0, 0, 0.0);
     if (joined && strstr(joined, "gl_Position")) {
-        char *full = oulg_rewrite_vertex(joined, 1);
+        struct oulg_clear vclear;
+        clear_params(&vclear);
+        int tm = oulg_tonemap_on(&vclear);
+        char *full = oulg_rewrite_vertex_ex(joined, 1, tm);
         if (!full && strstr(joined, "radii_selector") && strstr(joined, "varccoord_S0") && strstr(joined, "vTransformedCoords_")) {
             // A rounded-rect vertex shader this rewrite does not recognise: its fragment shader
             // could expect outputs it lacks.
@@ -630,14 +737,15 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
             dump_text("REWRITE_UNRECOGNISED vertex", shader, joined);
         }
         if (full) {
-            int ok = compiles(shader, full);
-            __android_log_print(ANDROID_LOG_INFO, TAG, "REWRITE vertex shader=%u compiled=%d", shader, ok);
+            uint64_t jhash = fnv1a(joined, strlen(joined));
+            int ok = compiles(shader, full, jhash);
+            __android_log_print(ANDROID_LOG_INFO, TAG, "REWRITE vertex shader=%u compiled=%d tm=%d", shader, ok, tm);
             dump_text(ok ? "REWRITE_OK vertex" : "REWRITE_FAILED vertex", shader, full);
             free(full);
             used = ok;
             if (!ok) {
-                char *zero = oulg_rewrite_vertex(joined, 0);
-                used = zero && compiles(shader, zero);
+                char *zero = oulg_rewrite_vertex_ex(joined, 0, tm);
+                used = zero && compiles(shader, zero, jhash);
                 free(zero);
                 if (!used) { vertex_broken = 1; __android_log_print(ANDROID_LOG_WARN, TAG, "REWRITE vertex unusable; fragment rewrites off"); }
             }
@@ -648,10 +756,12 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
         layered_blur(profiles);
         struct oulg_clear clear;
         clear_params(&clear);
+        if (lift_trace && oulg_extra_images(joined) > 0 && strstr(joined, "varccoord_S0"))
+            xfade_note_shader(shader);
         char *frag = vertex_broken ? NULL : oulg_rewrite_fragment_cl(joined, dbg, profiles, &clear);
         if (!frag) frag = oulg_rewrite_clip_cl(joined, dbg, profiles, &clear);
         if (frag) {
-            int ok = compiles(shader, frag);
+            int ok = compiles(shader, frag, fnv1a(joined, strlen(joined)));
             const char *family = strstr(joined, "uinvRadiiXY") ? "EllipticalRRectClip"
                     : strstr(joined, "uradiusPlusHalf_S") ? "CircularRRectClip" : "FillRRect";
             __android_log_print(ANDROID_LOG_INFO, TAG, "REWRITE fragment shader=%u compiled=%d family=%s",
@@ -714,6 +824,10 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
 static GLuint lift_shader[LIFT_MAX], lift_program[LIFT_MAX];
 static unsigned lift_shader_bits[LIFT_MAX], lift_program_bits[LIFT_MAX];
 static int lift_shaders, lift_programs;
+// WP2 crossfade uniform probe (SF_XFADE k=) and program binary capability probe (SF_PROGBIN).
+static GLuint xfade_shader[LIFT_MAX], xfade_program[LIFT_MAX];
+static int xfade_logged[LIFT_MAX];
+static int xfade_shaders, xfade_programs, progbin_logged;
 static pthread_mutex_t lift_lock = PTHREAD_MUTEX_INITIALIZER;
 static long long lift_last_ms = -1, lift_burst_start;
 static unsigned lift_burst_binds, lift_burst_bits;
@@ -745,6 +859,14 @@ static void lift_note_shader(GLuint shader, unsigned bits, const struct oulg_cle
     __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_COMPILED shader=%u bits=%u hl=%.3f kl=%.3f t=%lld",
                         shader, bits, (double) cl->lift[0], (double) cl->lift[1], mono_ms());
 }
+static void xfade_note_shader(GLuint shader) {
+    if (!lift_trace) return;
+    pthread_mutex_lock(&lift_lock);
+    int i = 0;
+    while (i < xfade_shaders && xfade_shader[i] != shader) i++;
+    if (i == xfade_shaders && xfade_shaders < LIFT_MAX) xfade_shader[xfade_shaders++] = shader;
+    pthread_mutex_unlock(&lift_lock);
+}
 static void oulg_attach_shader(GLuint program, GLuint shader) {
     if (real_attach) real_attach(program, shader);
     pthread_mutex_lock(&lift_lock);
@@ -756,13 +878,63 @@ static void oulg_attach_shader(GLuint program, GLuint shader) {
         if (j < LIFT_MAX) { lift_program[j] = program; lift_program_bits[j] = lift_shader_bits[i]; }
         break;
     }
+    for (int i = 0; i < xfade_shaders; i++) {
+        if (xfade_shader[i] != shader) continue;
+        int j = 0;
+        while (j < xfade_programs && xfade_program[j] != program) j++;
+        if (j == xfade_programs && xfade_programs < LIFT_MAX) {
+            xfade_program[xfade_programs] = program;
+            xfade_logged[xfade_programs] = 0;
+            xfade_programs++;
+        }
+        break;
+    }
     pthread_mutex_unlock(&lift_lock);
+}
+static void probe_xfade_uniforms(GLuint program) {
+    typedef void (*GetProgramivFn)(GLuint, GLenum, GLint *);
+    typedef void (*GetActiveUniformFn)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, GLchar *);
+    typedef GLint (*GetUniformLocationFn)(GLuint, const GLchar *);
+    typedef void (*GetUniformfvFn)(GLuint, GLint, GLfloat *);
+    GetProgramivFn p_iv = (GetProgramivFn) resolve("glGetProgramiv", NULL);
+    GetActiveUniformFn p_au = (GetActiveUniformFn) resolve("glGetActiveUniform", NULL);
+    GetUniformLocationFn p_ul = (GetUniformLocationFn) resolve("glGetUniformLocation", NULL);
+    GetUniformfvFn p_fv = (GetUniformfvFn) resolve("glGetUniformfv", NULL);
+    if (!p_iv || !p_au || !p_ul || !p_fv) return;
+    GLint count = 0;
+    p_iv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint i = 0; i < count && i < 32; i++) {
+        char name[64]; GLsizei len = 0; GLint size = 0; GLenum type = 0;
+        p_au(program, (GLuint) i, sizeof name, &len, &size, &type, name);
+        if (type != GL_FLOAT || size != 1) continue;
+        GLint loc = p_ul(program, name);
+        if (loc < 0) continue;
+        GLfloat val = 0.0f;
+        p_fv(program, loc, &val);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "SF_XFADE program=%u uniform=%s k=%.4f", program, name, (double) val);
+    }
+}
+static void probe_progbin_once(void) {
+    if (progbin_logged) return;
+    progbin_logged = 1;
+    typedef void (*GetIntegervFn)(GLenum, GLint *);
+    GetIntegervFn p_iv = (GetIntegervFn) resolve("glGetIntegerv", NULL);
+    if (!p_iv) return;
+    GLint nfmt = -1;
+    // GL_NUM_PROGRAM_BINARY_FORMATS = 0x87FE (GLES 3.0)
+    p_iv(0x87FE, &nfmt);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "SF_PROGBIN formats=%d", (int) nfmt);
 }
 static void oulg_use_program(GLuint program) {
     if (real_use_program) real_use_program(program);
+    if (lift_trace && !progbin_logged) probe_progbin_once();
+    int do_xfade = 0;
     unsigned bits = 0;
     pthread_mutex_lock(&lift_lock);
     for (int j = 0; j < lift_programs; j++) if (lift_program[j] == program) { bits = lift_program_bits[j]; break; }
+    for (int j = 0; j < xfade_programs; j++) {
+        if (xfade_program[j] == program && !xfade_logged[j]) { xfade_logged[j] = 1; do_xfade = 1; break; }
+    }
     long long now = bits ? mono_ms() : 0;
     long long ended_start = 0; unsigned ended_binds = 0, ended_bits = 0; int began = 0;
     if (bits) {
@@ -776,6 +948,7 @@ static void oulg_use_program(GLuint program) {
     long long last = lift_last_ms;
     unsigned binds_now = lift_burst_binds;
     pthread_mutex_unlock(&lift_lock);
+    if (do_xfade) probe_xfade_uniforms(program);
     if (!bits) return;
     if (ended_binds)
         __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_BURST start=%lld end<=%lld binds=%u bits=%u",
@@ -794,6 +967,10 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
     if (procs_logged < 24 && name) { procs_logged++; __android_log_print(ANDROID_LOG_INFO, TAG, "PROC %s", name); }
     if (!real_get_proc) real_get_proc = (GetProcFn) resolve("eglGetProcAddress", (void *) eglGetProcAddress);
     if (name && strcmp(name, "glShaderSource") == 0) return (__eglMustCastToProperFunctionPointerType) glShaderSource;
+    if (name && strcmp(name, "glCompileShader") == 0) {
+        if (!real_compile) real_compile = (CompileFn) (real_get_proc ? real_get_proc(name) : NULL);
+        return real_compile ? (__eglMustCastToProperFunctionPointerType) oulg_compile_shader : NULL;
+    }
     if (lift_trace && name && strcmp(name, "glAttachShader") == 0) {
         if (!real_attach) real_attach = (AttachFn) (real_get_proc ? real_get_proc(name) : NULL);
         return real_attach ? (__eglMustCastToProperFunctionPointerType) oulg_attach_shader : NULL;
@@ -801,6 +978,10 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
     if (lift_trace && name && strcmp(name, "glUseProgram") == 0) {
         if (!real_use_program) real_use_program = (UseProgramFn) (real_get_proc ? real_get_proc(name) : NULL);
         return real_use_program ? (__eglMustCastToProperFunctionPointerType) oulg_use_program : NULL;
+    }
+    if (lift_trace && name && strcmp(name, "glLinkProgram") == 0) {
+        if (!real_link_program) real_link_program = (LinkProgramFn) (real_get_proc ? real_get_proc(name) : NULL);
+        return real_link_program ? (__eglMustCastToProperFunctionPointerType) oulg_link_program : NULL;
     }
     return real_get_proc ? real_get_proc(name) : NULL;
 }
