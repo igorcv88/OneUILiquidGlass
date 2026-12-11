@@ -44,9 +44,32 @@ public class SfLiftTraceContractTest {
         assertFalse(Pattern.compile("^void glUseProgram\\(|^void glAttachShader\\(", Pattern.MULTILINE).matcher(c).find());
         assertTrue(c.contains("static void oulg_use_program(GLuint program) {"));
         assertTrue(c.contains("static void oulg_attach_shader(GLuint program, GLuint shader) {"));
-        // eglGetProcAddress hands the wrappers out only with the trace on.
-        assertTrue(c.contains("if (lift_trace && name && strcmp(name, \"glUseProgram\") == 0)"));
-        assertTrue(c.contains("if (lift_trace && name && strcmp(name, \"glAttachShader\") == 0)"));
+        // eglGetProcAddress hands the wrappers out only with the trace or the crossfade diagnostic on.
+        assertTrue(c.contains("if ((lift_trace || xfade_installed) && name && strcmp(name, \"glUseProgram\") == 0)"));
+        assertTrue(c.contains("if ((lift_trace || xfade_installed) && name && strcmp(name, \"glAttachShader\") == 0)"));
+        assertTrue(c.contains("if (xfade_installed && name && strcmp(name, \"glUniform1f\") == 0)"));
+    }
+
+    /**
+     * PR239 WP2: the draw hooks of the crossfade diagnostic are patched only when
+     * debug.oulg.sf.xfadediag exists at load; its value is then polled (no compositor restart).
+     */
+    @Test public void crossfadeDiagnosticIsOptInAtLoadAndRuntimeToggled() throws Exception {
+        String c = read("sfhook/oulg_sf.c");
+        int gate = c.indexOf("xfade_installed = __system_property_get(\"debug.oulg.sf.xfadediag\", xd) > 0;");
+        assertTrue(gate > 0);
+        int block = c.indexOf("if (xfade_installed) {", gate);
+        int end = c.indexOf("hook_count = 8;", block);
+        assertTrue(block > gate && end > block);
+        String inside = c.substring(block, end);
+        assertTrue(inside.contains("\"glUniform1f\"") && inside.contains("\"glUniform1fv\"") && inside.contains("\"glUseProgram\""));
+        assertFalse(Pattern.compile("^void glUniform1f", Pattern.MULTILINE).matcher(c).find());
+        // Runtime switch: re-read at most every 500 ms from the render thread.
+        assertTrue(c.contains("if (now - xfade_poll_ms < 500) return;"));
+        // The uniform wrappers forward first and do nothing more unless a crossfade program is bound.
+        assertTrue(c.contains("if (xfd.current >= 0) xfade_value(location, v0);"));
+        // The use-program wrapper leaves the trace work to the trace.
+        assertTrue(c.contains("if (xfade_installed) xfade_bind(program);\n    if (!lift_trace) return;"));
     }
 
     @Test public void liftMarkerIsTheEmittedLiftLine() throws Exception {

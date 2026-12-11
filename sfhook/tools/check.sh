@@ -22,6 +22,9 @@ cc -std=c99 -Wall -Wextra -Werror -O2 -o "$OUT/hc" health_check.c
 cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -Ihook_stubs -I.. -o "$OUT/hic" hook_init_check.c -lm
 "$OUT/hic"
 sh optics30_check.sh
+# PR239 WP2: crossfade emulation equivalence and the dynamic SF_XFADE uniform tracking.
+cc -std=c99 -Wall -Wextra -Werror -I.. -o "$OUT/xd" xfade_diag_check.c -lm
+"$OUT/xd"
 # Image reads the rewrite leaves untouched (RenderEngine's small-radius crossfade): detection, the
 # positive control and the device dump's rewritten programs.
 cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -I.. -o "$OUT/ic" image_check.c

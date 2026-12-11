@@ -28,7 +28,9 @@
 #include "relocs.h"
 #include "health.h"
 
+#include "xfade_diag.h"
 #define TAG "OULG_SF"
+#define OULG_XFADE_FILE "/data/misc/surfaceflinger/oulg_xfade"
 #define DUMP "/data/misc/surfaceflinger/oulg_shaders.txt"
 #define MAX_SEEN 8192
 
@@ -64,9 +66,26 @@ static void *resolve(const char *name, void *ours) {
 // entries already point here and are left alone. RELRO pages are made writable only for the write,
 // never executable.
 struct got_hook { const char *name; void *ours; void **real; int patched; };
-static struct got_hook hooks[6];
+static struct got_hook hooks[8];
 static int hook_count = 3;
 static int lift_trace;
+/**
+ * WP2 crossfade diagnostic: the draw hooks are installed when debug.oulg.sf.xfadediag exists when
+ * this library loads (any value; absent, nothing more is patched, as without the trace). Its value
+ * is then re-read at most every 500 ms from the render thread, so the collector switches it on and
+ * off without restarting the compositor.
+ */
+static int xfade_installed;
+static volatile int xfade_on;
+static void oulg_uniform1f(GLint location, GLfloat v0);
+static void oulg_uniform1fv(GLint location, GLsizei count, const GLfloat *value);
+typedef void (*Uniform1fFn)(GLint, GLfloat);
+typedef void (*Uniform1fvFn)(GLint, GLsizei, const GLfloat *);
+static Uniform1fFn real_uniform1f;
+static Uniform1fvFn real_uniform1fv;
+static struct xfd_state xfd = { .count = 0, .current = -1 };
+static void xfade_linked(GLuint program);
+static void xfade_bind(GLuint program);
 static void oulg_compile_shader(GLuint shader);
 static void oulg_link_program(GLuint program);
 static void oulg_attach_shader(GLuint program, GLuint shader);
@@ -245,6 +264,22 @@ __attribute__((constructor)) static void loaded(void) {
         hooks[5] = (struct got_hook) { "glLinkProgram", (void *) oulg_link_program, (void **) &real_link_program, 0 };
         hook_count = 6;
     }
+    char xd[PROP_VALUE_MAX] = "";
+    xfade_installed = __system_property_get("debug.oulg.sf.xfadediag", xd) > 0;
+    if (xfade_installed) {
+        xfade_on = xd[0] == '1';
+        hooks[3] = (struct got_hook) { "glAttachShader", (void *) oulg_attach_shader, (void **) &real_attach, 0 };
+        hooks[4] = (struct got_hook) { "glUseProgram", (void *) oulg_use_program, (void **) &real_use_program, 0 };
+        hooks[5] = (struct got_hook) { "glLinkProgram", (void *) oulg_link_program, (void **) &real_link_program, 0 };
+        hooks[6] = (struct got_hook) { "glUniform1f", (void *) oulg_uniform1f, (void **) &real_uniform1f, 0 };
+        hooks[7] = (struct got_hook) { "glUniform1fv", (void *) oulg_uniform1fv, (void **) &real_uniform1fv, 0 };
+        hook_count = 8;
+    }
+    // The collector's proof that this PID carries the diagnostic hooks (a stale file names another PID).
+    {
+        FILE *xf = fopen(OULG_XFADE_FILE, "we");
+        if (xf) { fprintf(xf, "installed=%d on=%d pid=%d\n", xfade_installed, (int) xfade_on, getpid()); fclose(xf); }
+    }
     dl_iterate_phdr(patch_object, NULL);
     // Objects loaded later are not walked. On DZIF the executable itself imports both functions
     // (dzif-port.md), and it is loaded before the entry point; main=0 means that did not hold.
@@ -412,6 +447,7 @@ static void oulg_link_program(GLuint program) {
     if (!real_link_program || real_link_program == oulg_link_program) return;
     double t0 = lift_trace ? mono_ms_f() : 0.0;
     real_link_program(program);
+    if (xfade_installed) xfade_linked(program);
     if (lift_trace) {
         double dt = mono_ms_f() - t0;
         if (dt >= 4.0)
@@ -785,7 +821,7 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
         layered_blur(profiles);
         struct oulg_clear clear;
         clear_params(&clear);
-        if (lift_trace && oulg_extra_images(joined) > 0 && strstr(joined, "varccoord_S0"))
+        if ((lift_trace || xfade_installed) && oulg_extra_images(joined) > 0 && strstr(joined, "varccoord_S0"))
             xfade_note_shader(shader);
         char *frag = vertex_broken ? NULL : oulg_rewrite_fragment_cl(joined, dbg, profiles, &clear);
         if (!frag) frag = oulg_rewrite_clip_cl(joined, dbg, profiles, &clear);
@@ -889,7 +925,7 @@ static void lift_note_shader(GLuint shader, unsigned bits, const struct oulg_cle
                         shader, bits, (double) cl->lift[0], (double) cl->lift[1], mono_ms());
 }
 static void xfade_note_shader(GLuint shader) {
-    if (!lift_trace) return;
+    if (!lift_trace && !xfade_installed) return;
     pthread_mutex_lock(&lift_lock);
     int i = 0;
     while (i < xfade_shaders && xfade_shader[i] != shader) i++;
@@ -916,6 +952,7 @@ static void oulg_attach_shader(GLuint program, GLuint shader) {
             xfade_logged[xfade_programs] = 0;
             xfade_programs++;
         }
+        if (xfade_installed) xfd_attach(&xfd, program);
         break;
     }
     pthread_mutex_unlock(&lift_lock);
@@ -956,7 +993,9 @@ static void probe_progbin_once(void) {
 }
 static void oulg_use_program(GLuint program) {
     if (real_use_program && real_use_program != oulg_use_program) real_use_program(program);
-    if (lift_trace && !progbin_logged) probe_progbin_once();
+    if (xfade_installed) xfade_bind(program);
+    if (!lift_trace) return;
+    if (!progbin_logged) probe_progbin_once();
     int do_xfade = 0;
     unsigned bits = 0;
     pthread_mutex_lock(&lift_lock);
@@ -989,6 +1028,76 @@ static void oulg_use_program(GLuint program) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_BIND n=%u program=%u bits=%u t=%lld", binds_now, program, bits, now);
 }
 
+// WP2 crossfade diagnostic glue (xfade_diag.h): render thread only, like every GL call here.
+static long long xfade_poll_ms;
+static unsigned xfade_binds;
+static void xfade_poll(void) {
+    if ((++xfade_binds & 63u) != 1u) return;
+    long long now = mono_ms();
+    if (now - xfade_poll_ms < 500) return;
+    xfade_poll_ms = now;
+    char v[PROP_VALUE_MAX] = "";
+    __system_property_get("debug.oulg.sf.xfadediag", v);
+    int on = v[0] == '1';
+    if (on == xfade_on) return;
+    xfade_on = on;
+    if (!on) xfd.current = -1;
+    __android_log_print(ANDROID_LOG_INFO, TAG, "SF_XFADE_DIAG on=%d programs=%d t=%lld scope=uniform-write", on, xfd.count, now);
+}
+static void xfade_linked(GLuint program) {
+    if (xfd_find(&xfd, program) < 0) return;
+    typedef void (*GetProgramivFn)(GLuint, GLenum, GLint *);
+    typedef void (*GetActiveUniformFn)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, GLchar *);
+    typedef GLint (*GetUniformLocationFn)(GLuint, const GLchar *);
+    GetProgramivFn p_iv = (GetProgramivFn) resolve("glGetProgramiv", NULL);
+    GetActiveUniformFn p_au = (GetActiveUniformFn) resolve("glGetActiveUniform", NULL);
+    GetUniformLocationFn p_ul = (GetUniformLocationFn) resolve("glGetUniformLocation", NULL);
+    GLint loc = -1, count = 0;
+    char name[64] = "";
+    if (p_iv && p_au && p_ul) {
+        p_iv(program, GL_ACTIVE_UNIFORMS, &count);
+        for (GLint i = 0; i < count && i < 32 && loc < 0; i++) {
+            GLsizei len = 0; GLint size = 0; GLenum type = 0;
+            p_au(program, (GLuint) i, sizeof name, &len, &size, &type, name);
+            if (type == GL_FLOAT && size == 1 && xfd_is_mix_name(name)) loc = p_ul(program, name);
+        }
+    }
+    xfd_linked(&xfd, program, loc);
+    int i = xfd_find(&xfd, program);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "SF_XFADE_LINK program=%u gen=%u loc=%d uniform=%s",
+                        program, i >= 0 ? xfd.p[i].gen : 0u, (int) loc, loc >= 0 ? name : "none");
+}
+static void xfade_bind(GLuint program) {
+    xfade_poll();
+    if (xfade_on) xfd_bind(&xfd, program);
+    else xfd.current = -1;
+}
+static void xfade_value(GLint location, GLfloat v) {
+    long long now = mono_ms();
+    int cur = xfd.current;
+    if (xfd_uniform(&xfd, location, v, now))
+        __android_log_print(ANDROID_LOG_INFO, TAG, "SF_XFADE_DRAW program=%u gen=%u k=%.4f t=%lld",
+                            xfd.p[cur].id, xfd.p[cur].gen, (double) v, now);
+    if (!xfd_summary_due(&xfd, now)) return;
+    for (int i = 0; i < xfd.count; i++) {
+        if (!xfd.p[i].draws) continue;
+        __android_log_print(ANDROID_LOG_INFO, TAG, "SF_XFADE_SUM program=%u gen=%u draws=%u k=%.4f min=%.4f max=%.4f dropped=%u t=%lld",
+                            xfd.p[i].id, xfd.p[i].gen, xfd.p[i].draws, (double) xfd.p[i].k,
+                            (double) xfd.p[i].kmin, (double) xfd.p[i].kmax, xfd.dropped, now);
+    }
+    xfd_summary_reset(&xfd, now);
+}
+static void oulg_uniform1f(GLint location, GLfloat v0) {
+    if (!real_uniform1f) real_uniform1f = (Uniform1fFn) resolve("glUniform1f", (void *) oulg_uniform1f);
+    if (real_uniform1f && real_uniform1f != oulg_uniform1f) real_uniform1f(location, v0);
+    if (xfd.current >= 0) xfade_value(location, v0);
+}
+static void oulg_uniform1fv(GLint location, GLsizei count, const GLfloat *value) {
+    if (!real_uniform1fv) real_uniform1fv = (Uniform1fvFn) resolve("glUniform1fv", (void *) oulg_uniform1fv);
+    if (real_uniform1fv && real_uniform1fv != oulg_uniform1fv) real_uniform1fv(location, count, value);
+    if (xfd.current >= 0 && count >= 1 && value) xfade_value(location, value[0]);
+}
+
 // Resolves a GL entry point via real_get_proc or dlsym, rejecting self-reference to prevent recursion.
 static void *resolve_proc(const char *name, void *ours) {
     void *p = (real_get_proc && real_get_proc != eglGetProcAddress) ? (void *) real_get_proc(name) : NULL;
@@ -1008,17 +1117,25 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
         if (!real_compile) real_compile = (CompileFn) resolve_proc(name, (void *) oulg_compile_shader);
         return real_compile ? (__eglMustCastToProperFunctionPointerType) oulg_compile_shader : NULL;
     }
-    if (lift_trace && name && strcmp(name, "glAttachShader") == 0) {
+    if ((lift_trace || xfade_installed) && name && strcmp(name, "glAttachShader") == 0) {
         if (!real_attach) real_attach = (AttachFn) resolve_proc(name, (void *) oulg_attach_shader);
         return real_attach ? (__eglMustCastToProperFunctionPointerType) oulg_attach_shader : NULL;
     }
-    if (lift_trace && name && strcmp(name, "glUseProgram") == 0) {
+    if ((lift_trace || xfade_installed) && name && strcmp(name, "glUseProgram") == 0) {
         if (!real_use_program) real_use_program = (UseProgramFn) resolve_proc(name, (void *) oulg_use_program);
         return real_use_program ? (__eglMustCastToProperFunctionPointerType) oulg_use_program : NULL;
     }
-    if (lift_trace && name && strcmp(name, "glLinkProgram") == 0) {
+    if ((lift_trace || xfade_installed) && name && strcmp(name, "glLinkProgram") == 0) {
         if (!real_link_program) real_link_program = (LinkProgramFn) resolve_proc(name, (void *) oulg_link_program);
         return real_link_program ? (__eglMustCastToProperFunctionPointerType) oulg_link_program : NULL;
+    }
+    if (xfade_installed && name && strcmp(name, "glUniform1f") == 0) {
+        if (!real_uniform1f) real_uniform1f = (Uniform1fFn) resolve_proc(name, (void *) oulg_uniform1f);
+        return real_uniform1f ? (__eglMustCastToProperFunctionPointerType) oulg_uniform1f : NULL;
+    }
+    if (xfade_installed && name && strcmp(name, "glUniform1fv") == 0) {
+        if (!real_uniform1fv) real_uniform1fv = (Uniform1fvFn) resolve_proc(name, (void *) oulg_uniform1fv);
+        return real_uniform1fv ? (__eglMustCastToProperFunctionPointerType) oulg_uniform1fv : NULL;
     }
     return real_get_proc ? real_get_proc(name) : NULL;
 }

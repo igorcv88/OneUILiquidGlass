@@ -274,6 +274,7 @@ public final class CompositorValuesTest {
         read.remove("qsstruct");
         read.remove("qsxfade");
         read.remove("dedupcompile");
+        read.remove("xfadediag"); // PR239 WP2 diagnostic, owned by the collector (installed at load, toggled live)
         assertEquals(32, CLEAR_GLASS.size());
         assertTrue(read.containsAll(CLEAR_GLASS));
         assertTrue(SfLive.WRITABLE.containsAll(CLEAR_GLASS));

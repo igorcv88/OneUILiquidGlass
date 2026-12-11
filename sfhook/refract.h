@@ -285,14 +285,17 @@
     "  mediump float body = %.3f * (1.0 - oulg_smootherstep(0.0, oulg_bv, oulg_dp));\n" \
     "  return c * (body * (1.0 - g.a)) + vec4(g.rgb * g.a, g.a) * c.a;\n" \
     "}\n"
-// Optics 30 (WP2): when qsxfade > 0, the interior of a tagged single-image FillRRect profile 3
-// emulates RenderEngine's r<10 crossfade mix(dst, blurred, k) via premultiplied src-over c * k,
-// while preserving the outer bevel refraction and rim light continuously.
+// Optics 30 (WP2): when qsxfade > 0, a tagged single-image FillRRect profile 3 draws what the
+// untouched two-image program draws for the same region: RenderEngine's r < 10 crossfade
+// vec4(mix(original, blurred, k).rgb, 1) * paint alpha. Here dst is the original at the draw and c
+// is blurred * paint alpha (premultiplied, the blurred backdrop opaque), so src-over of c * k gives
+// original * (1 - a k) + blurred * a k: the same result for every paint alpha a, without a split,
+// clamp, extra blur, tint or field/lift (none of which the approved two-image route shows). The
+// glow/bevel arguments are still formatted, unused, so both variants share one argument list.
 #define OULG_FS_EDGE_XFADE_FMT \
     "mediump vec4 oulg_edge(sampler2D s, highp vec2 uv, mediump vec4 c) {\n" \
-    "  mediump vec4 g = oulg_glow(s, uv, %.3f, %.3f, %.3f, %.3f);\n" \
-    "  mediump float body = max(%.3f * (1.0 - oulg_smootherstep(0.0, oulg_bv, oulg_dp)), %.4f);\n" \
-    "  return c * (body * (1.0 - g.a)) + vec4(g.rgb * g.a, g.a) * c.a;\n" \
+    "  // oulg_glow(%.3f, %.3f, %.3f, %.3f), body %.3f: not applied in the crossfade state.\n" \
+    "  return c * %.4f;\n" \
     "}\n"
 // Profile 1's material (core, sat, tone, flat, level, cool x3, tilt, rim, line, spec); profile 0
 // passes through untouched. Colour is handled unpremultiplied (the region is opaque; a = 1 in
@@ -1618,7 +1621,12 @@ static int oulg_lib_into(char *out, size_t cap, int external, int debug, const s
             if (!ok) return 0;
         }
     }
-    if (!oulg_field_text(tmp, OULG_TEXT_CAP, p)) return 0;
+    // WP2 crossfade state: profile 3 samples the backdrop where the untouched two-image program
+    // does, so its bevel shift is 0 (lens 0 formats the profile-3 branch with a zero amplitude).
+    struct oulg_profile fp[OULG_PROFILES];
+    memcpy(fp, p, sizeof fp);
+    if (cl->qsxfade > 0.0f) fp[3].lens = 0.0f;
+    if (!oulg_field_text(tmp, OULG_TEXT_CAP, fp)) return 0;
     if (oulg_shade_on(cl)) {
         // The shade field before oulg_shift, which then returns it for profile 2.
         char field[3072], amp[24], cap[24];
