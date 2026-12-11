@@ -101,6 +101,8 @@ public final class CaptureHub {
             new Stats("A"), new Stats("P"), new Stats("L")
     };
     private static final long[] lastServedAt = new long[3];
+    /** Classes that had shown clients on the previous tick: one that empties flushes its stats. */
+    private static final boolean[] classActive = new boolean[3];
     private static volatile java.util.function.BooleanSupplier qsAnimating = () -> false;
 
     /** WP4: hooks QS animation state so PREVIEW/LENS ticks defer out of active animation frames. */
@@ -202,8 +204,10 @@ public final class CaptureHub {
         boolean deferOn = CaptureScheduler.qsDeferEnabled();
         boolean animating = false;
         try { animating = qsAnimating.getAsBoolean(); } catch (RuntimeException ignored) { }
+        flushInactive(!acq.isEmpty(), !preview.isEmpty(), !lens.isEmpty());
         CaptureScheduler.CaptureClass chosen = CaptureScheduler.pickDue(
                 now, !acq.isEmpty(), previewHz, lastServedAt[1], lensHz, lastServedAt[2], deferOn, animating);
+        countDeferred(now, chosen, previewHz, lensHz, deferOn, animating);
         long delay = CaptureScheduler.nextTickDelayMs(
                 now, !acq.isEmpty(), previewHz, lastServedAt[1], lensHz, lastServedAt[2],
                 deferOn, animating, anyShown ? IDLE_POLL_MS : 500L);
@@ -284,12 +288,39 @@ public final class CaptureHub {
         if (exclude.length == 0) for (Client c : batch) unexcluded.add(new WeakReference<>(c.view()));
         long requestedAt = SystemClock.uptimeMillis();
         lastRequestedAt = requestedAt;
+        int hzChosen = chosen == CaptureScheduler.CaptureClass.PREVIEW ? previewHz
+                : chosen == CaptureScheduler.CaptureClass.LENS ? lensHz : 0;
+        classStats[chosen.ordinal()].late(CaptureScheduler.latenessMs(requestedAt, lastServedAt[chosen.ordinal()], hzChosen));
         lastServedAt[chosen.ordinal()] = requestedAt;
-        if (mergedPreview) lastServedAt[CaptureScheduler.CaptureClass.LENS.ordinal()] = requestedAt;
+        if (mergedPreview) {
+            classStats[2].late(CaptureScheduler.latenessMs(requestedAt, lastServedAt[2], lensHz));
+            lastServedAt[CaptureScheduler.CaptureClass.LENS.ordinal()] = requestedAt;
+        }
         final CaptureScheduler.CaptureClass targetClass = chosen;
         final List<Client> targetBatch = new ArrayList<>(batch);
         final long areaPx = (long) finalCrop.width() * finalCrop.height();
         worker.post(() -> capture(displayId, finalCrop, exclude, captureScale, requestedAt, targetClass, targetBatch, areaPx));
+    }
+
+    /** A class whose clients all left flushes its partial stats now, not at the next global idle. */
+    private static void flushInactive(boolean acq, boolean preview, boolean lens) {
+        boolean[] now = { acq, preview, lens };
+        for (int i = 0; i < 3; i++) {
+            if (classActive[i] && !now[i]) classStats[i].flush("classIdle");
+            classActive[i] = now[i];
+        }
+    }
+
+    /** A due PREVIEW or LENS held back by the QS animation this tick. */
+    private static void countDeferred(long now, CaptureScheduler.CaptureClass chosen, int previewHz, int lensHz,
+                                      boolean deferOn, boolean animating) {
+        if (chosen == CaptureScheduler.CaptureClass.ACQUISITION) return;
+        if (previewHz > 0 && chosen != CaptureScheduler.CaptureClass.PREVIEW
+                && CaptureScheduler.dueInMs(now, lastServedAt[1], previewHz) == 0L
+                && CaptureScheduler.shouldDeferPreview(deferOn, animating, now, lastServedAt[1])) classStats[1].deferred++;
+        if (lensHz > 0 && chosen != CaptureScheduler.CaptureClass.LENS
+                && CaptureScheduler.dueInMs(now, lastServedAt[2], lensHz) == 0L
+                && CaptureScheduler.shouldDeferLens(deferOn, animating, now, lastServedAt[2])) classStats[2].deferred++;
     }
 
     private static Rect unionRect(List<Client> list) {
@@ -468,6 +499,11 @@ public final class CaptureHub {
         float lastScale;
         String firstError;
         long firstAt, lastAt;
+        /** Ticks held back by the QS animation, and the worst lateness past the class deadline. */
+        int deferred;
+        long maxLateMs;
+
+        void late(long ms) { if (ms > maxLateMs) maxLateMs = ms; }
 
         Stats(String label) { this.label = label; }
 
@@ -485,7 +521,7 @@ public final class CaptureHub {
         }
 
         void flush(String why) {
-            if (ready.isEmpty() && failed == 0 && secure == 0) return;
+            if (ready.isEmpty() && failed == 0 && secure == 0 && deferred == 0) return;
             int total = ready.size() + failed + secure;
             long elapsed = Math.max(1L, lastAt - firstAt);
             long avgArea = ready.isEmpty() ? 0L : totalAreaPx / ready.size();
@@ -494,8 +530,10 @@ public final class CaptureHub {
                     + " observedHz=" + String.format(java.util.Locale.ROOT, "%.1f", (total - 1) * 1000.0 / elapsed)
                     + " readyP50=" + pct(50) + " readyP95=" + pct(95) + " readyMax=" + pct(100)
                     + " areaPx=" + avgArea + " scale=" + String.format(java.util.Locale.ROOT, "%.3f", lastScale)
+                    + " deferred=" + deferred + " maxLateMs=" + maxLateMs
                     + " firstError=" + firstError);
             ready.clear(); failed = 0; secure = 0; totalAreaPx = 0L; firstError = null; firstAt = 0; lastAt = 0;
+            deferred = 0; maxLateMs = 0L;
         }
 
         String pct(int p) {

@@ -28,6 +28,11 @@ public final class CaptureScheduler {
     public static final String QS_DEFER_PROP = "debug.oulg.previewqsdefer";
     /** Maximum bounded deferral for PREVIEW during QS animation (one 8 Hz period). */
     public static final long MAX_PREVIEW_DEFER_MS = 125L;
+    /**
+     * PR239 WP4 fairness: LENS is deferred during QS animation only while its last capture is
+     * younger than this, so a long animation cannot starve the local glass (about 10 Hz floor).
+     */
+    public static final long MAX_LENS_DEFER_MS = 100L;
     /** Minimum delay between ticks when waiting for the next class deadline. */
     public static final long MIN_TICK_MS = 8L;
 
@@ -62,6 +67,18 @@ public final class CaptureScheduler {
         return (now - lastPreviewServedAt) < MAX_PREVIEW_DEFER_MS;
     }
 
+    /** Whether LENS should wait one frame of the QS animation (bounded by {@link #MAX_LENS_DEFER_MS}). */
+    public static boolean shouldDeferLens(boolean deferEnabled, boolean qsAnimating, long now, long lastLensServedAt) {
+        if (!deferEnabled || !qsAnimating || lastLensServedAt <= 0L) return false;
+        return (now - lastLensServedAt) < MAX_LENS_DEFER_MS;
+    }
+
+    /** How late a class is served past its deadline (0 when on time or never served). */
+    public static long latenessMs(long now, long lastServedAt, int maxHz) {
+        if (maxHz <= 0 || lastServedAt <= 0L) return 0L;
+        return Math.max(0L, now - (lastServedAt + periodMs(maxHz)));
+    }
+
     /**
      * Whether a simultaneous due PREVIEW + LENS can share one full-display 0.5-scale capture:
      * only when the lens union already covers at least 50% of the display area.
@@ -83,7 +100,7 @@ public final class CaptureScheduler {
             }
         }
         if (lensHz > 0 && dueInMs(now, lastLensAt, lensHz) == 0L) {
-            if (!(deferEnabled && qsAnimating)) {
+            if (!shouldDeferLens(deferEnabled, qsAnimating, now, lastLensAt)) {
                 return CaptureClass.LENS;
             }
         }
@@ -106,7 +123,8 @@ public final class CaptureScheduler {
         }
         if (lensHz > 0) {
             long d = dueInMs(now, lastLensAt, lensHz);
-            if (d == 0L && deferEnabled && qsAnimating) d = 16L;
+            if (d == 0L && shouldDeferLens(deferEnabled, qsAnimating, now, lastLensAt))
+                d = Math.min(16L, Math.max(1L, MAX_LENS_DEFER_MS - (now - lastLensAt)));
             best = Math.min(best, d);
         }
         if (best == Long.MAX_VALUE) return idlePollMs;

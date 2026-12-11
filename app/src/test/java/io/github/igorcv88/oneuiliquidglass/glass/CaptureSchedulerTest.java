@@ -50,6 +50,38 @@ public class CaptureSchedulerTest {
                 CaptureScheduler.pickDue(1125L, false, 8, 1000L, 80, 1100L, true, false));
     }
 
+    /** PR239 WP4: a long QS animation defers LENS at most MAX_LENS_DEFER_MS (no starvation). */
+    @Test public void lensDeferralDuringQsAnimationIsBounded() {
+        long last = 1000L;
+        assertTrue(CaptureScheduler.shouldDeferLens(true, true, last + 50L, last));
+        assertFalse(CaptureScheduler.shouldDeferLens(true, true, last + CaptureScheduler.MAX_LENS_DEFER_MS, last));
+        assertEquals(CaptureScheduler.CaptureClass.LENS,
+                CaptureScheduler.pickDue(last + 100L, false, 0, 0L, 80, last, true, true));
+        // Never served yet: not deferred (first frame of the lens is not held back).
+        assertFalse(CaptureScheduler.shouldDeferLens(true, true, 5L, 0L));
+        // Kill-switch off: never deferred.
+        assertFalse(CaptureScheduler.shouldDeferLens(false, true, last + 20L, last));
+        // Fake clock over a 1 s animation at 80 Hz: served at least every 100 ms + one tick.
+        long t = last, served = last, worst = 0L;
+        while (t < last + 1000L) {
+            long d = CaptureScheduler.nextTickDelayMs(t, false, 0, 0L, 80, served, true, true, 500L);
+            t += d;
+            if (CaptureScheduler.pickDue(t, false, 0, 0L, 80, served, true, true) == CaptureScheduler.CaptureClass.LENS) {
+                worst = Math.max(worst, t - served);
+                served = t;
+            }
+        }
+        assertTrue("worst gap " + worst, worst <= CaptureScheduler.MAX_LENS_DEFER_MS + CaptureScheduler.MIN_TICK_MS);
+        assertTrue("served during the animation", served > last);
+    }
+
+    @Test public void latenessIsMeasuredFromTheClassDeadline() {
+        assertEquals(0L, CaptureScheduler.latenessMs(1100L, 1000L, 8));
+        assertEquals(25L, CaptureScheduler.latenessMs(1150L, 1000L, 8));
+        assertEquals(0L, CaptureScheduler.latenessMs(1150L, 0L, 8));
+        assertEquals(0L, CaptureScheduler.latenessMs(1150L, 1000L, 0));
+    }
+
     @Test public void mergeRequiresLensAreaAtLeastHalfDisplay() {
         long display = 1440L * 3120L;
         assertFalse(CaptureScheduler.shouldMergePreviewAndLens(display / 4, display));
