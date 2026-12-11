@@ -33,6 +33,40 @@ final class QsRimControl {
     private Method invalidate;
     private volatile Object clearBrush;
     private boolean ready;
+    /** WP1 coverage of one panel session, main thread (apply's thread): one summary line each. */
+    final Stats stats = new Stats();
+
+    /** Outcomes of {@link #apply}; {@link #summary} prints and resets them. */
+    static final class Stats {
+        int direct, unchanged, offThread, noNode, noBrush, noCache, failed, suppressed;
+        long session = -1;
+
+        boolean any() { return direct + unchanged + offThread + noNode + noBrush + noCache + failed > 0; }
+
+        String line() {
+            return "session=" + session + " draw=" + direct + " unchanged=" + unchanged + " suppressed=" + suppressed
+                    + " recompose(noNode=" + noNode + " noBrush=" + noBrush + " noCache=" + noCache
+                    + " offThread=" + offThread + " failed=" + failed + ")";
+        }
+
+        void reset(long next) {
+            direct = unchanged = offThread = noNode = noBrush = noCache = failed = suppressed = 0;
+            session = next;
+        }
+    }
+
+    /**
+     * The panel session of the draw being handled. A new one closes the previous: its summary
+     * (QS_RIM_SUMMARY) is returned once, null when nothing happened in it.
+     */
+    String summary(long session) {
+        synchronized (stats) {
+            if (session == stats.session) return null;
+            String line = stats.session >= 0 && stats.any() ? stats.line() : null;
+            stats.reset(session);
+            return line;
+        }
+    }
 
     /** Supplies the transparent brush used to suppress duplicate/transient outlines in the draw phase. */
     void setClearBrush(Object brush) { this.clearBrush = brush; }
@@ -146,7 +180,30 @@ final class QsRimControl {
     }
 
     boolean apply(QsOpticsCoverage.Token token, State state) {
-        if (!ready || token == null || Looper.myLooper() != Looper.getMainLooper()) return false;
+        if (!ready || token == null) return false;
+        if (Looper.myLooper() != Looper.getMainLooper()) { count(Outcome.OFF_THREAD, state); return false; }
+        Outcome o = applyOnMain(token, state);
+        count(o, state);
+        return o == Outcome.DIRECT || o == Outcome.UNCHANGED;
+    }
+
+    enum Outcome { DIRECT, UNCHANGED, OFF_THREAD, NO_NODE, NO_BRUSH, NO_CACHE, FAILED }
+
+    private void count(Outcome o, State state) {
+        synchronized (stats) {
+            switch (o) {
+                case DIRECT: stats.direct++; if (state == State.SUPPRESSED) stats.suppressed++; break;
+                case UNCHANGED: stats.unchanged++; break;
+                case OFF_THREAD: stats.offThread++; break;
+                case NO_NODE: stats.noNode++; break;
+                case NO_BRUSH: stats.noBrush++; break;
+                case NO_CACHE: stats.noCache++; break;
+                default: stats.failed++; break;
+            }
+        }
+    }
+
+    private Outcome applyOnMain(QsOpticsCoverage.Token token, State state) {
         Object box = token.box == null ? null : token.box.get();
         Object node = token.node == null ? null : token.node.get();
         Object full = token.fullBrush, lit = token.litBrush;
@@ -164,20 +221,24 @@ final class QsRimControl {
             }
         }
         Object brush = brushFor(state, full, lit, clearBrush);
-        if (node == null || brush == null) return false;
+        if (node == null) return Outcome.NO_NODE;
+        if (brush == null) return Outcome.NO_BRUSH;
         try {
             if (brush.equals(brushField.get(node))) {
                 token.rimAttenuated = (state == State.ATTENUATED);
-                return true;
+                return Outcome.UNCHANGED;
             }
-            brushField.set(node, brush);
+            // Without its draw cache the new brush would not be drawn until something else
+            // invalidates it: leave the node untouched and let the caller recompose.
             Object cache = cacheField.get(node);
-            if (cache != null) invalidate.invoke(cache);
+            if (cache == null) return Outcome.NO_CACHE;
+            brushField.set(node, brush);
+            invalidate.invoke(cache);
             token.rimAttenuated = (state == State.ATTENUATED);
-            return true;
+            return Outcome.DIRECT;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Probe.error("QS_RIM_CONTROL_FAILED", e);
-            return false;
+            return Outcome.FAILED;
         }
     }
 }

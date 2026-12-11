@@ -40,6 +40,28 @@ public class QsRimControlTest {
         assertNull(QsRimControl.brushFor(QsRimControl.State.SUPPRESSED, full, lit, null));
     }
 
+    /** WP1: one bounded summary per panel session, emitted when the next session starts. */
+    @Test public void sessionSummaryIsEmittedOnceWhenTheSessionChanges() {
+        QsRimControl c = new QsRimControl();
+        assertNull(c.summary(1));
+        assertNull("same session: nothing to close", c.summary(1));
+        c.stats.direct = 3; c.stats.noCache = 1; c.stats.suppressed = 1;
+        String line = c.summary(2);
+        assertNotNull(line);
+        assertTrue(line, line.startsWith("session=1 draw=3 unchanged=0 suppressed=1"));
+        assertTrue(line, line.contains("noCache=1"));
+        assertNull("reset: an empty session prints nothing", c.summary(3));
+        assertEquals(3, c.stats.session);
+    }
+
+    /** Not installed (no ABI): apply never claims the switch, the caller recomposes. */
+    @Test public void notReadyNeverClaimsTheSwitch() {
+        QsRimControl c = new QsRimControl();
+        assertFalse(c.ready());
+        assertFalse(c.apply(new QsOpticsCoverage.Token(1L, "tile"), QsRimControl.State.FULL));
+        assertFalse(c.stats.any());
+    }
+
     @Test public void noAttenuatedBrushMeansNoDirectSwitch() {
         // Optics unavailable at build: no lit brush, so apply() falls back to recomposition.
         assertNull(QsRimControl.brushFor(true, new Object(), null));

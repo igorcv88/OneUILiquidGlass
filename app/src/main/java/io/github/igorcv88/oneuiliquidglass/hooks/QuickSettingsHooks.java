@@ -847,6 +847,8 @@ public final class QuickSettingsHooks {
         java.lang.ref.WeakReference<Object> ref = token.box;
         Object box = ref == null ? null : ref.get();
         boolean transientGeometry = !drawn && QuickSettingsEdgeLight.INVALID_CORNER_RADIUS.equals(token.fallback);
+        String closed = rimControl.summary(session);
+        if (closed != null) Probe.log("QS_RIM_SUMMARY", closed);
         if (!litRims.report(box, drawn, session, transientGeometry)) return;
         boolean direct = rimControl.apply(token, drawn);
         if (Probe.trace) Probe.log("QS_RIM_OWNER", "session=" + session + " id=" + token.id + " role=" + token.role
