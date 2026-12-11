@@ -86,11 +86,13 @@ final class QsTileBoxHooks {
                     if(!ready||p.hasThrowable())return;
                     try {
                         Object tile=item.get(p.thisObject);
+                        if(tile==null)return;
                         // A tile between bindings may have no delegate, state, result or picker yet
                         // (QS_TILEBOX_ITEM_FAILED NPE): keep the native colour for that call.
-                        Object rawState=available.get(tile)!=null?null:delegate.get(p.thisObject);
+                        Object avail=available.get(tile);
+                        Object rawState=avail!=null?null:delegate.get(p.thisObject);
                         Object stateValue=rawState==null?null:getState.invoke(rawState);
-                        if(available.get(tile)==null&&stateValue==null)return;
+                        if(avail==null&&stateValue==null)return;
                         int state=stateValue==null?1:tileState.getInt(stateValue);
                         Object result=p.getResult(),colors=picker.get(p.thisObject);
                         if(result==null||colors==null)return;

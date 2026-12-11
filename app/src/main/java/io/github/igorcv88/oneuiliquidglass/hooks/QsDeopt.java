@@ -18,6 +18,9 @@ final class QsDeopt {
     static final String PROP = "debug.oulg.qsdeopt";
     private static volatile Boolean broad;
     private static final AtomicInteger HITS = new AtomicInteger();
+    private static final AtomicInteger TEXT_HITS = new AtomicInteger();
+    private static final AtomicInteger BORDER_HITS = new AtomicInteger();
+    private static final AtomicInteger BG_HITS = new AtomicInteger();
 
     /** True (default) keeps the historical broad deoptimizations. Read once per process. */
     static boolean broad() {
@@ -29,7 +32,7 @@ final class QsDeopt {
                 v = (String) props.getMethod("get", String.class, String.class).invoke(null, PROP, "");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { }
             broad = b = !"0".equals(v);
-            Probe.log("QS_DEOPT_MODE", "broad=" + b);
+            try { Probe.log("QS_DEOPT_MODE", "broad=" + b); } catch (RuntimeException ignored) { }
         }
         return b;
     }
@@ -37,6 +40,26 @@ final class QsDeopt {
     /** One deferred tile lambda reached its hook; logged at 1, 2, 4, 8 … hits. */
     static void hit() {
         int n = HITS.incrementAndGet();
-        if (Integer.bitCount(n) == 1) Probe.log("QS_TILE_DEFERRED_HITS", "hits=" + n + " broad=" + broad());
+        if (Integer.bitCount(n) == 1) {
+            try { Probe.log("QS_TILE_DEFERRED_HITS", "hits=" + n + " broad=" + broad()); }
+            catch (RuntimeException ignored) { }
+        }
+    }
+
+    /** Coverage counters for BasicText, BorderModifierNodeElement and BackgroundElement hooks. */
+    static void textHit() { logBucket("text", TEXT_HITS.incrementAndGet()); }
+    static void borderHit() { logBucket("border", BORDER_HITS.incrementAndGet()); }
+    static void backgroundHit() { logBucket("background", BG_HITS.incrementAndGet()); }
+
+    static int deferredHits() { return HITS.get(); }
+    static int textHits() { return TEXT_HITS.get(); }
+    static int borderHits() { return BORDER_HITS.get(); }
+    static int backgroundHits() { return BG_HITS.get(); }
+
+    private static void logBucket(String family, int n) {
+        if (Integer.bitCount(n) == 1) {
+            try { Probe.log("QS_DEOPT_HITS", "family=" + family + " hits=" + n + " broad=" + broad()); }
+            catch (RuntimeException ignored) { }
+        }
     }
 }

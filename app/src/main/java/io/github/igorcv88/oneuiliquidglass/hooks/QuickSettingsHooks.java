@@ -145,6 +145,7 @@ public final class QuickSettingsHooks {
         // Optics gone (shader or geometry failure): full-strength rims again, recomposed now.
         capsuleOptics.onFailure(() -> { litRims.clear(); clearRims(); invalidateAll("optics-failed"); });
         edge.onOptics(this::opticsResult);
+        edge.onRimSuppression(this::rimSuppressed);
         edge.onIsolationEnded(() -> invalidateAll("layer-isolation-ended"));
         // A box newly matched by debug.oulg.qslayers with the outline bit: rebuild its border.
         edge.onIsolatedBox(this::recompose);
@@ -208,6 +209,8 @@ public final class QuickSettingsHooks {
             circle.setAccessible(true);
             circleShape = circle.get(null);
             solidColor.setAccessible(true);
+            try { rimControl.setClearBrush(solidColor.newInstance(QuickSettingsGlass.color(0))); }
+            catch (ReflectiveOperationException | RuntimeException e) { Probe.error("QS_RIM_CLEAR_BRUSH_FAILED", e); }
             resolveScopes();
             XposedBridge.hookMethod(boxMethod, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -220,6 +223,7 @@ public final class QuickSettingsHooks {
             });
             XposedBridge.hookMethod(borderInit, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    QsDeopt.borderHit();
                     // Diagnostic only (QS_BORDER_ABI): at the first border built with the trace on, since
                     // Probe.trace is set by the tuning dispatch after install().
                     if (Probe.trace) QsBorderAbiProbe.log(loader);
@@ -274,6 +278,7 @@ public final class QuickSettingsHooks {
             rimControl.install(border, loader);
             XposedBridge.hookMethod(backgroundInit, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    QsDeopt.backgroundHit();
                     QsDetailProbe.Snapshot detail = edge.detailProbe.capture(p.args);
                     if (detail != null) p.setObjectExtra("qsDetailProbe", detail);
                     if (admitPopupDetail(p.args)) {
@@ -848,6 +853,26 @@ public final class QuickSettingsHooks {
                 + " rim=" + (drawn ? "attenuated" : "full") + " path=" + (direct ? "draw" : "recompose"));
         if (!direct) recompose(box);
     }
+
+    /** WP1: draw-phase suppression/restoration of duplicate popup or transient 0-radius outlines. */
+    private void rimSuppressed(QsOpticsCoverage.Token token, boolean suppressed, String reason) {
+        if (token == null || !rimControl.ready()) return;
+        QsRimControl.State target;
+        if (suppressed) {
+            target = QsRimControl.State.SUPPRESSED;
+        } else {
+            java.lang.ref.WeakReference<Object> ref = token.box;
+            Object box = ref == null ? null : ref.get();
+            target = (litRims.lit(box) && QsCapsuleOptics.available())
+                    ? QsRimControl.State.ATTENUATED : QsRimControl.State.FULL;
+        }
+        boolean applied = rimControl.apply(token, target);
+        if (Probe.trace) Probe.log("QS_RIM_SUPPRESS", "id=" + token.id + " role=" + token.role
+                + " state=" + target + " reason=" + reason + " applied=" + applied);
+    }
+
+    /** True while QS is actively animating (expansion in flight, popup open, or slider drag). */
+    boolean isAnimating() { return edge.isAnimating(); }
 
     /** Recomposes one box on the main thread (its border element is rebuilt). */
     private void recompose(Object box) {

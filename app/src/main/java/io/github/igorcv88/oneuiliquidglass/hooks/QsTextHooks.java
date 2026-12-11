@@ -161,6 +161,7 @@ final class QsTextHooks {
         QsNodeAbi abi=QsNodeAbi.resolve(element,node,scope);
         XposedBridge.hookAllConstructors(element,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p){
+                QsDeopt.textHit();
                 QsContentHooks.Frame f=content.get();
                 if(f!=null) {
                     elements.put(p.thisObject,f.header);
