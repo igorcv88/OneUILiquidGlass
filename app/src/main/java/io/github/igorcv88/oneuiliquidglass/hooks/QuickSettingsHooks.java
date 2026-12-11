@@ -188,7 +188,6 @@ public final class QuickSettingsHooks {
         try {
             Class<?> box = resolve(BOX);
             Class<?> border = resolve("androidx.compose.foundation.BorderModifierNodeElement");
-            if (Probe.trace) QsBorderAbiProbe.log(loader); // diagnostic only (QS_BORDER_ABI)
             Class<?> background = resolve("androidx.compose.foundation.BackgroundElement");
             Class<?> solid = resolve("androidx.compose.ui.graphics.SolidColor");
             Class<?> shapes = resolve("androidx.compose.foundation.shape.RoundedCornerShapeKt");
@@ -219,6 +218,9 @@ public final class QuickSettingsHooks {
             });
             XposedBridge.hookMethod(borderInit, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    // Diagnostic only (QS_BORDER_ABI): at the first border built with the trace on, since
+                    // Probe.trace is set by the tuning dispatch after install().
+                    if (Probe.trace) QsBorderAbiProbe.log(loader);
                     Pending q = pending.get();
                     if (q == null || q.rimDone) return;
                     q.rimDone = true; // The outer box's border is the first one BoxWithOutline builds.
