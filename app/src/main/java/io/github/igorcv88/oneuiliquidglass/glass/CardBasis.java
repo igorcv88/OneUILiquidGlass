@@ -37,6 +37,16 @@ public final class CardBasis {
      * The screen rows [out[0], out[1]) a card's background draws: from its top clip to its actual
      * height less its bottom clip, at least one row. actual <= 0 (unknown): the view's height.
      */
+    /**
+     * WP3a §4.2: the height a stack row adds to the shade's text region. The drawn height
+     * (mActualHeight) when known, never more than the layout height; a collapsed card laid out at
+     * 923-1074 px but drawn at 216 px adds 216. Rows not drawn (not VISIBLE, alpha <= 0.05) add none.
+     */
+    public static int stackRowHeight(boolean visible, float alpha, int viewH, int actual) {
+        if (!visible || alpha <= .05f || viewH <= 0) return 0;
+        return actual > 0 ? Math.min(actual, viewH) : viewH;
+    }
+
     public static void drawnRows(int y, int viewH, int actual, int clipTop, int clipBottom, int[] out) {
         int h = actual > 0 ? actual : viewH;
         int top = Math.max(0, clipTop);

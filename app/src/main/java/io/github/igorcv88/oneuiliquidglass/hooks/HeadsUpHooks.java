@@ -137,12 +137,16 @@ public final class HeadsUpHooks {
         for (int i = 0; i < stack.getChildCount(); i++) {
             View c = stack.getChildAt(i);
             if (c.getVisibility() == View.GONE || rowClass == null || !rowClass.isInstance(c) || c.getHeight() <= 0) continue;
+            Object actual = Reflect.read(c, "mActualHeight");
+            int drawn = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowHeight(
+                    c.getVisibility() == View.VISIBLE, c.getAlpha(), c.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
+            if (drawn <= 0) continue;
             if (MediaArtGlass.shadeArtAlpha(c) < .999f) {
                 if (leading) { top += c.getHeight(); media++; }
                 continue;
             }
             leading = false;
-            content += c.getHeight();
+            content += drawn;
             rows++;
         }
         bottom = (int) Math.min(bottom, top + content);

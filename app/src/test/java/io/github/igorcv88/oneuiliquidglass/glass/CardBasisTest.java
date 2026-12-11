@@ -73,4 +73,13 @@ public class CardBasisTest {
         assertTrue(MaterialBasis.contrast(new float[] {0.693f, 0.715f, 0.709f}, true) < 3.0);
         assertTrue(MaterialBasis.contrast(new float[] {0.693f, 0.715f, 0.709f}, false) > 4.5);
     }
+
+    @org.junit.Test public void stackRowsAddTheirDrawnHeightOnly() {
+        // WP3a 4.2: a collapsed card laid out at 1074 px but drawn at 216 adds 216.
+        org.junit.Assert.assertEquals(216, CardBasis.stackRowHeight(true, 1f, 1074, 216));
+        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(true, 1f, 500, 0));     // unknown: layout
+        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(true, 1f, 500, 900));   // never past layout
+        org.junit.Assert.assertEquals(0, CardBasis.stackRowHeight(false, 1f, 500, 216));    // INVISIBLE
+        org.junit.Assert.assertEquals(0, CardBasis.stackRowHeight(true, .05f, 500, 216));   // faded out
+    }
 }
