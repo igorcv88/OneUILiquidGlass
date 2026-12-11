@@ -42,6 +42,8 @@ log_identity() {
         echo "sf_pid=$(su -c 'pidof surfaceflinger' 2>/dev/null)"
         echo "sysui_pid=$(su -c 'pidof com.android.systemui' 2>/dev/null)"
         echo "sf_build=$(su -c 'cat /data/misc/surfaceflinger/oulg_build 2>/dev/null' || true)"
+        echo "sf_health=$(su -c 'cat /data/misc/surfaceflinger/oulg_health 2>/dev/null' || true)"
+        echo "sf_struct=$(su -c 'cat /data/misc/surfaceflinger/oulg_struct 2>/dev/null' || true)"
         echo "thermal=$(su -c 'dumpsys thermalservice | grep -E "Current Status|SKIN" | head -n 6' 2>/dev/null)"
     } > "$file"
 }

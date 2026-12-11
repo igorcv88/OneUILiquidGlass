@@ -142,7 +142,7 @@ static void patch_reloc(uint64_t r_offset, uint64_t r_info, void *arg) {
             __android_log_print(ANDROID_LOG_WARN, TAG, "GOT %s in %s: not writable (protection %d)", name, c->info->dlpi_name, page_prot((uintptr_t) slot));
             continue;
         }
-        if (was && !*hooks[h].real) *hooks[h].real = was;
+        if (was && was != hooks[h].ours && !*hooks[h].real) *hooks[h].real = was;
         hooks[h].patched++;
         if (c->is_main) main_patched++;
         __android_log_print(ANDROID_LOG_INFO, TAG, "GOT %s patched in %s (type %u, offset 0x%llx)", name,
@@ -257,6 +257,16 @@ __attribute__((constructor)) static void loaded(void) {
     ssize_t exe_len = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (exe_len > 0) { exe[exe_len] = 0; health_target = !strcmp(exe, "/system/bin/surfaceflinger"); }
     health_got = main_patched > 0 && !prot_failed && hooks[0].patched > 0 && hooks[1].patched > 0;
+    // Health contract: never let residual capabilities from a previous SurfaceFlinger PID authorise
+    // SystemUI to delegate optics to this PID before this PID compiles a fragment rewrite.
+    if (health_target) {
+        unlink(OULG_STRUCT_FILE);
+        int opt_rst = __system_property_set("debug.oulg.sf.optics", "0");
+        int clr_rst = __system_property_set("debug.oulg.sf.clear", "");
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "SF_HEALTH_RESET pid=%d opticsCleared=%d clearCleared=%d",
+            getpid(), opt_rst == 0, clr_rst == 0);
+    }
     publish_health(0);
     if (health_target) announce_build();
 }
@@ -376,6 +386,7 @@ static int compiles(GLuint shader, const char *text, uint64_t hash) {
 
 static void oulg_compile_shader(GLuint shader) {
     if (!real_compile) real_compile = (CompileFn) resolve("glCompileShader", (void *) oulg_compile_shader);
+    if (!real_compile || real_compile == oulg_compile_shader) return;
     uint64_t hash = 0;
     double verify_ms = 0.0;
     int precompiled = precomp_take(shader, &hash, &verify_ms);
@@ -387,7 +398,7 @@ static void oulg_compile_shader(GLuint shader) {
         return;
     }
     double t0 = lift_trace ? mono_ms_f() : 0.0;
-    if (real_compile) real_compile(shader);
+    real_compile(shader);
     if (lift_trace && hash != 0) {
         double dt = mono_ms_f() - t0;
         __android_log_print(ANDROID_LOG_INFO, TAG,
@@ -398,8 +409,9 @@ static void oulg_compile_shader(GLuint shader) {
 
 static void oulg_link_program(GLuint program) {
     if (!real_link_program) real_link_program = (LinkProgramFn) resolve("glLinkProgram", (void *) oulg_link_program);
+    if (!real_link_program || real_link_program == oulg_link_program) return;
     double t0 = lift_trace ? mono_ms_f() : 0.0;
-    if (real_link_program) real_link_program(program);
+    real_link_program(program);
     if (lift_trace) {
         double dt = mono_ms_f() - t0;
         if (dt >= 4.0)
@@ -699,17 +711,32 @@ static void announce_optics(void) {
     __android_log_print(ANDROID_LOG_INFO, TAG, "OPTICS version=%s announced=%d", OULG_OPTICS_VERSION, rc == 0);
 }
 
+// Bounded diagnostic: logs why shader rewriting was skipped at most once per reason bit (zero per-frame cost).
+static unsigned rewrite_skip_logged;
+static void log_rewrite_skipped(unsigned bit, const char *reason, int disabled, int has_compile, int has_getiv) {
+    if (rewrite_skip_logged & bit) return;
+    rewrite_skip_logged |= bit;
+    __android_log_print(ANDROID_LOG_WARN, TAG,
+        "REWRITE_SKIPPED reason=%s disabled=%d compile=%d getShaderiv=%d vertexBroken=%d",
+        reason, disabled, has_compile, has_getiv, vertex_broken);
+}
+
 void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, const GLint *lengths) {
     if (!real_shader_source) real_shader_source = (ShaderSourceFn) resolve("glShaderSource", (void *) glShaderSource);
-    if (!real_shader_source) return;
+    if (!real_shader_source || real_shader_source == glShaderSource) return;
     if (!strings || count <= 0) { real_shader_source(shader, count, strings, lengths); return; }
     log_source(shader, count, strings, lengths);
-    if (!real_compile) {
-        real_compile = (CompileFn) resolve("glCompileShader", NULL);
-        real_get_shaderiv = (GetShaderivFn) resolve("glGetShaderiv", NULL);
-    }
+    // Resolve real_compile and real_get_shaderiv independently: GOT patching or eglGetProcAddress
+    // may populate real_compile before the first glShaderSource call.
+    if (!real_compile) real_compile = (CompileFn) resolve("glCompileShader", (void *) oulg_compile_shader);
+    if (real_compile == oulg_compile_shader) real_compile = NULL;
+    if (!real_get_shaderiv) real_get_shaderiv = (GetShaderivFn) resolve("glGetShaderiv", NULL);
+    int disabled = rewrite_disabled();
+    if (disabled) log_rewrite_skipped(1u, "norewrite", disabled, real_compile != NULL, real_get_shaderiv != NULL);
+    else if (!real_compile) log_rewrite_skipped(2u, "no_compile", disabled, 0, real_get_shaderiv != NULL);
+    else if (!real_get_shaderiv) log_rewrite_skipped(4u, "no_get_shaderiv", disabled, 1, 0);
     char *joined = NULL;
-    if (!rewrite_disabled() && real_compile && real_get_shaderiv) {
+    if (!disabled && real_compile && real_get_shaderiv) {
         size_t total = 0;
         for (GLsizei i = 0; i < count; i++) total += lengths && lengths[i] >= 0 ? (size_t) lengths[i] : strlen(strings[i]);
         joined = malloc(total + 1);
@@ -720,6 +747,8 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, 
                 memcpy(joined + at, strings[i], n); at += n;
             }
             joined[at] = 0;
+        } else {
+            log_rewrite_skipped(8u, "oom", disabled, 1, 1);
         }
     }
     int used = 0;
@@ -868,7 +897,7 @@ static void xfade_note_shader(GLuint shader) {
     pthread_mutex_unlock(&lift_lock);
 }
 static void oulg_attach_shader(GLuint program, GLuint shader) {
-    if (real_attach) real_attach(program, shader);
+    if (real_attach && real_attach != oulg_attach_shader) real_attach(program, shader);
     pthread_mutex_lock(&lift_lock);
     for (int i = 0; i < lift_shaders; i++) {
         if (lift_shader[i] != shader) continue;
@@ -926,7 +955,7 @@ static void probe_progbin_once(void) {
     __android_log_print(ANDROID_LOG_INFO, TAG, "SF_PROGBIN formats=%d", (int) nfmt);
 }
 static void oulg_use_program(GLuint program) {
-    if (real_use_program) real_use_program(program);
+    if (real_use_program && real_use_program != oulg_use_program) real_use_program(program);
     if (lift_trace && !progbin_logged) probe_progbin_once();
     int do_xfade = 0;
     unsigned bits = 0;
@@ -960,27 +989,35 @@ static void oulg_use_program(GLuint program) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "SF_LIFT_BIND n=%u program=%u bits=%u t=%lld", binds_now, program, bits, now);
 }
 
+// Resolves a GL entry point via real_get_proc or dlsym, rejecting self-reference to prevent recursion.
+static void *resolve_proc(const char *name, void *ours) {
+    void *p = (real_get_proc && real_get_proc != eglGetProcAddress) ? (void *) real_get_proc(name) : NULL;
+    if (!p || p == ours) p = resolve(name, ours);
+    return p == ours ? NULL : p;
+}
+
 // The first names asked of eglGetProcAddress, logged: a renderer that never asks (Vulkan) or that
 // asks only for extensions (core GL taken by address) shows here.
 static int procs_logged;
 __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
     if (procs_logged < 24 && name) { procs_logged++; __android_log_print(ANDROID_LOG_INFO, TAG, "PROC %s", name); }
     if (!real_get_proc) real_get_proc = (GetProcFn) resolve("eglGetProcAddress", (void *) eglGetProcAddress);
+    if (real_get_proc == eglGetProcAddress) real_get_proc = NULL;
     if (name && strcmp(name, "glShaderSource") == 0) return (__eglMustCastToProperFunctionPointerType) glShaderSource;
     if (name && strcmp(name, "glCompileShader") == 0) {
-        if (!real_compile) real_compile = (CompileFn) (real_get_proc ? real_get_proc(name) : NULL);
+        if (!real_compile) real_compile = (CompileFn) resolve_proc(name, (void *) oulg_compile_shader);
         return real_compile ? (__eglMustCastToProperFunctionPointerType) oulg_compile_shader : NULL;
     }
     if (lift_trace && name && strcmp(name, "glAttachShader") == 0) {
-        if (!real_attach) real_attach = (AttachFn) (real_get_proc ? real_get_proc(name) : NULL);
+        if (!real_attach) real_attach = (AttachFn) resolve_proc(name, (void *) oulg_attach_shader);
         return real_attach ? (__eglMustCastToProperFunctionPointerType) oulg_attach_shader : NULL;
     }
     if (lift_trace && name && strcmp(name, "glUseProgram") == 0) {
-        if (!real_use_program) real_use_program = (UseProgramFn) (real_get_proc ? real_get_proc(name) : NULL);
+        if (!real_use_program) real_use_program = (UseProgramFn) resolve_proc(name, (void *) oulg_use_program);
         return real_use_program ? (__eglMustCastToProperFunctionPointerType) oulg_use_program : NULL;
     }
     if (lift_trace && name && strcmp(name, "glLinkProgram") == 0) {
-        if (!real_link_program) real_link_program = (LinkProgramFn) (real_get_proc ? real_get_proc(name) : NULL);
+        if (!real_link_program) real_link_program = (LinkProgramFn) resolve_proc(name, (void *) oulg_link_program);
         return real_link_program ? (__eglMustCastToProperFunctionPointerType) oulg_link_program : NULL;
     }
     return real_get_proc ? real_get_proc(name) : NULL;
