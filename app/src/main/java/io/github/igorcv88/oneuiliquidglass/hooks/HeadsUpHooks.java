@@ -133,18 +133,26 @@ public final class HeadsUpHooks {
         int bottom = xy[1] - Math.round(translation) + stack.getHeight() - stack.getPaddingBottom();
         long content = 0;
         int rows = 0, media = 0;
-        boolean leading = true;
+        boolean leading = true, anyVisible = false;
+        for (int i = 0; i < stack.getChildCount(); i++) {
+            View c = stack.getChildAt(i);
+            if (rowClass != null && rowClass.isInstance(c) && c.getVisibility() == View.VISIBLE && c.getHeight() > 0) { anyVisible = true; break; }
+        }
+        // PR239 C: the region starts at the first text row's place in the stack (its layout top plus
+        // the stack algorithm's translation, this session), not at the container's top (y=0).
+        int containerTop = top, stackOrigin = xy[1] - Math.round(translation);
         for (int i = 0; i < stack.getChildCount(); i++) {
             View c = stack.getChildAt(i);
             if (c.getVisibility() == View.GONE || rowClass == null || !rowClass.isInstance(c) || c.getHeight() <= 0) continue;
+            if (!io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowEligible(c.getVisibility() == View.VISIBLE, anyVisible)) continue;
             Object actual = Reflect.read(c, "mActualHeight");
             int drawn = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowHeight(
-                    c.getVisibility() == View.VISIBLE, c.getAlpha(), c.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
-            if (drawn <= 0) continue;
+                    c.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
             if (MediaArtGlass.shadeArtAlpha(c) < .999f) {
-                if (leading) { top += c.getHeight(); media++; }
+                if (leading) media++;
                 continue;
             }
+            if (leading) top = Math.max(containerTop, stackOrigin + c.getTop() + Math.round(c.getTranslationY()));
             leading = false;
             content += drawn;
             rows++;

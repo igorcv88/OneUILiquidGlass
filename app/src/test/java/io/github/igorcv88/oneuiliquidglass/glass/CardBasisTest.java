@@ -76,10 +76,17 @@ public class CardBasisTest {
 
     @org.junit.Test public void stackRowsAddTheirDrawnHeightOnly() {
         // WP3a 4.2: a collapsed card laid out at 1074 px but drawn at 216 adds 216.
-        org.junit.Assert.assertEquals(216, CardBasis.stackRowHeight(true, 1f, 1074, 216));
-        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(true, 1f, 500, 0));     // unknown: layout
-        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(true, 1f, 500, 900));   // never past layout
-        org.junit.Assert.assertEquals(0, CardBasis.stackRowHeight(false, 1f, 500, 216));    // INVISIBLE
-        org.junit.Assert.assertEquals(0, CardBasis.stackRowHeight(true, .05f, 500, 216));   // faded out
+        org.junit.Assert.assertEquals(216, CardBasis.stackRowHeight(1074, 216));
+        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(500, 0));     // unknown: layout
+        org.junit.Assert.assertEquals(500, CardBasis.stackRowHeight(500, 900));   // never past layout
+        org.junit.Assert.assertEquals(0, CardBasis.stackRowHeight(0, 216));
+    }
+
+    @org.junit.Test public void acquisitionBeforeTheFirstFrameUsesTheLaidOutRows() {
+        // PR239 C: no row VISIBLE yet at the acquisition: the session's laid-out rows decide.
+        org.junit.Assert.assertTrue(CardBasis.stackRowEligible(false, false));
+        // Once any row is VISIBLE, hidden ones (shelf, INVISIBLE) stay out.
+        org.junit.Assert.assertFalse(CardBasis.stackRowEligible(false, true));
+        org.junit.Assert.assertTrue(CardBasis.stackRowEligible(true, true));
     }
 }

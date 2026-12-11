@@ -40,11 +40,20 @@ public final class CardBasis {
     /**
      * WP3a §4.2: the height a stack row adds to the shade's text region. The drawn height
      * (mActualHeight) when known, never more than the layout height; a collapsed card laid out at
-     * 923-1074 px but drawn at 216 px adds 216. Rows not drawn (not VISIBLE, alpha <= 0.05) add none.
+     * 923-1074 px but drawn at 216 px adds 216. The row's alpha is not read: it is the opening's fade
+     * (PR239 C: at the acquisition every row was still transparent, rows=0, basis=whole).
      */
-    public static int stackRowHeight(boolean visible, float alpha, int viewH, int actual) {
-        if (!visible || alpha <= .05f || viewH <= 0) return 0;
+    public static int stackRowHeight(int viewH, int actual) {
+        if (viewH <= 0) return 0;
         return actual > 0 ? Math.min(actual, viewH) : viewH;
+    }
+
+    /**
+     * Which rows make the stack region: the VISIBLE ones; when none is VISIBLE yet (the acquisition
+     * before the first frame), every laid-out row of this session, with its drawn height.
+     */
+    public static boolean stackRowEligible(boolean visible, boolean anyVisible) {
+        return visible || !anyVisible;
     }
 
     public static void drawnRows(int y, int viewH, int actual, int clipTop, int clipBottom, int[] out) {
