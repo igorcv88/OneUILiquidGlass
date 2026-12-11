@@ -1675,6 +1675,9 @@ public final class HeadsUpHooks {
         View anchor = panelView == null ? null : panelView.get();
         if (anchor == null || !anchor.isAttachedToWindow()) return;
         if (!anchor.isShown()) { scheduleResample(RESAMPLE_MS); return; }
+        // WP4: the QS alone holds the screen, the shade under it is hidden; no capture for it. The
+        // tick keeps running, so leaving the QS for the shade captures on the next one (<= 250 ms).
+        if (QsBackdrop.qsOnly()) { scheduleResample(RESAMPLE_MS); return; }
         ToneGrid shared=ShadeTone.live();
         // A locked opening may hold the clock's wallpaper measurement (older than the opening):
         // only a capture taken during this opening may replace it, never one of the app before.
