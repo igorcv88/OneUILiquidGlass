@@ -57,6 +57,8 @@ public final class QuickSettingsHooks {
     private static final int MAX_LOGGED = 48;
 
     private final ClassLoader loader;
+    /** WP1: the outline switched in the draw phase (QsRimControl); recomposition is its fallback. */
+    private final QsRimControl rimControl = new QsRimControl();
     private final BooleanSupplier master;
     private final Consumer<android.content.Context> startConfig;
     /** BoxWithOutline's own recompose scopes, invalidated when the setting changes (live switch). */
@@ -238,7 +240,8 @@ public final class QuickSettingsHooks {
                         Object brush = q.rim;
                         if (lit) try { brush = rim(q.dark, true); }
                         catch (ReflectiveOperationException | RuntimeException e) { lit = false; Probe.error("QS_RIM_FAILED", e); }
-                        if (edge.isolation.rimOff(box, android.os.SystemClock.uptimeMillis())) try {
+                        boolean isolatedRim = edge.isolation.rimOff(box, android.os.SystemClock.uptimeMillis());
+                        if (isolatedRim) try {
                             // Diagnostic (debug.oulg.qslayers bit 4): this box only, transparent outline.
                             brush = solidColor.newInstance(QuickSettingsGlass.color(0));
                             if (edge.isolation.firstHit(QsLayerIsolation.COMPOSE_RIM))
@@ -249,10 +252,26 @@ public final class QuickSettingsHooks {
                         if (q.token != null) {
                             q.token.box = box == null ? null : new java.lang.ref.WeakReference<>(box);
                             q.token.rimAttenuated = lit;
+                            // WP1: both outlines for this box, so its optics switch them in the draw
+                            // phase; an isolation override keeps the one brush it chose.
+                            boolean isolated = isolatedRim;
+                            Object litBrush = null;
+                            if (!isolated && QsCapsuleOptics.available()) {
+                                try { litBrush = lit ? brush : rim(q.dark, true); }
+                                catch (ReflectiveOperationException | RuntimeException e) { litBrush = null; }
+                            }
+                            q.token.fullBrush = isolated ? brush : q.rim;
+                            q.token.litBrush = isolated ? brush : litBrush;
+                            p.setObjectExtra("oulgRimToken", q.token);
                         }
                     }
                 }
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Object t = p.getObjectExtra("oulgRimToken");
+                    if (t instanceof QsOpticsCoverage.Token) rimControl.bind(p.thisObject, (QsOpticsCoverage.Token) t);
+                }
             });
+            rimControl.install(border, loader);
             XposedBridge.hookMethod(backgroundInit, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     QsDetailProbe.Snapshot detail = edge.detailProbe.capture(p.args);
@@ -824,9 +843,10 @@ public final class QuickSettingsHooks {
         Object box = ref == null ? null : ref.get();
         boolean transientGeometry = !drawn && QuickSettingsEdgeLight.INVALID_CORNER_RADIUS.equals(token.fallback);
         if (!litRims.report(box, drawn, session, transientGeometry)) return;
+        boolean direct = rimControl.apply(token, drawn);
         if (Probe.trace) Probe.log("QS_RIM_OWNER", "session=" + session + " id=" + token.id + " role=" + token.role
-                + " rim=" + (drawn ? "attenuated" : "full"));
-        recompose(box);
+                + " rim=" + (drawn ? "attenuated" : "full") + " path=" + (direct ? "draw" : "recompose"));
+        if (!direct) recompose(box);
     }
 
     /** Recomposes one box on the main thread (its border element is rebuilt). */
