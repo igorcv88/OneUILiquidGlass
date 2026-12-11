@@ -203,6 +203,11 @@ final class QuickSettingsEdgeLight {
     private final class Edge {
         Spec spec;
         BackgroundBlurBridge bridge;
+        /** The grid's lower piece past half the display (QsGridRegionSplit); null while whole. */
+        BackgroundBlurBridge lower;
+        /** The seam the pieces were last shaped for; -1 while whole. */
+        int seam = -1;
+        final Rect lowerRegion = new Rect();
         int lastGeometryW = -1, lastGeometryH = -1, geometryReports;
         int lastWidth, lastHeight, clipRetries;
         String detailAdmitState;
@@ -225,9 +230,22 @@ final class QuickSettingsEdgeLight {
         Edge(Spec spec) { this.spec = spec; }
         void park() {
             if (bridge != null && bridge.drawable.getAlpha() != 0) bridge.drawable.setAlpha(0);
+            if (lower != null && lower.drawable.getAlpha() != 0) lower.drawable.setAlpha(0);
+        }
+
+        /** Both pieces carry one alpha. */
+        void setAlpha(int alpha) {
+            if (bridge != null && bridge.drawable.getAlpha() != alpha) bridge.drawable.setAlpha(alpha);
+            if (lower != null && lower.drawable.getAlpha() != alpha) lower.drawable.setAlpha(alpha);
+        }
+
+        void releaseLower() {
+            if (lower != null) lower.release();
+            lower = null; seam = -1;
         }
 
         void release() {
+            releaseLower();
             if (bridge != null) {
                 bridge.release();
                 if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.REGION_RELEASED))
@@ -661,6 +679,7 @@ final class QuickSettingsEdgeLight {
                 && (pooledRoot == null || pooledRoot == e.root)
                 && bridgePool.size() < MAX_POOLED_BRIDGES) {
             e.park();
+            e.releaseLower();
             bridgePool.add(e.bridge);
             pooledRoot = e.root;
             e.bridge = null;
@@ -847,10 +866,18 @@ final class QuickSettingsEdgeLight {
                 e.root = root;
                 e.tag = -1f;
             }
+            int seam = container(e)
+                    ? QsGridRegionSplit.seam(top, bottom, v.getResources().getDisplayMetrics().heightPixels) : -1;
+            // Read only when the split would engage (rare): debug.oulg.qssplit=0 keeps the region whole.
+            if (seam >= 0 && e.lower == null && !QsGridRegionSplit.enabled()) seam = -1;
+            if ((seam < 0) != (e.seam < 0)) e.tag = -1f; // the pieces' corners change with the split
+            if (seam < 0) e.releaseLower();
+            else if (e.lower == null) e.lower = BackgroundBlurBridge.create(v);
             if (tag != e.tag) {
                 java.util.Arrays.fill(e.regionRadii, tag);
                 // No region colour: the shader draws the light and the refracted bevel; past it, nothing.
-                e.bridge.update(blurPx, 0, e.regionRadii);
+                e.bridge.update(blurPx, 0, seam < 0 ? e.regionRadii : QsGridRegionSplit.upperRadii(tag));
+                if (seam >= 0) e.lower.update(blurPx, 0, QsGridRegionSplit.lowerRadii(tag));
                 e.tag = tag;
                 if (diagnostic.count(QuickSettingsEdgeDiagnostics.Event.REGION_UPDATED))
                     diagnostic.event(QuickSettingsEdgeDiagnostics.Event.REGION_UPDATED,
@@ -859,11 +886,16 @@ final class QuickSettingsEdgeLight {
             watch(v);
             // The same alpha is submitted on successive Compose draws. Rewriting it can
             // invalidate the OEM blur region even when the visual state did not change.
-            if (e.bridge.drawable.getAlpha() != nodeAlpha) e.bridge.drawable.setAlpha(nodeAlpha);
+            e.setAlpha(nodeAlpha);
             // The inner box grown back to the outer one: the RenderNode reports these bounds whatever
             // the inner clip, and the light band then sits on Samsung's outline.
-            e.region.set(left, top, right, bottom);
+            e.seam = seam;
+            e.region.set(left, top, right, seam < 0 ? bottom : seam);
             e.bridge.draw((android.graphics.Canvas) raw, e.region);
+            if (seam >= 0) {
+                e.lowerRegion.set(left, seam, right, bottom);
+                e.lower.draw((android.graphics.Canvas) raw, e.lowerRegion);
+            }
             if (gridDiagnostic != 0) logGridDraw(e, node, gridDiagnostic, left, top, right, bottom, tag, nodeAlpha);
             if ((Probe.trace || gridDiagnostic != 0) && container(e) && right - left >= 1000)
                 logGridViewport(e, node, v, left, top, right, bottom, tag, nodeAlpha);
@@ -1052,7 +1084,7 @@ final class QuickSettingsEdgeLight {
                     continue;
                 }
                 int current = edgeAlpha(f * traversal.alpha(entry.getKey()));
-                if (e.bridge.drawable.getAlpha() != current) e.bridge.drawable.setAlpha(current);
+                e.setAlpha(current);
                 if (hadPopupOwner && current > 0 && invalidateDraw != null) {
                     try { invalidateDraw.invoke(null, entry.getKey()); }
                     catch (ReflectiveOperationException | RuntimeException ex) { Probe.error("QS_EDGE_REDRAW_FAILED", ex); }
@@ -1076,7 +1108,7 @@ final class QuickSettingsEdgeLight {
                     Probe.error("QS_EDGE_REDRAW_FAILED", ex);
                 }
             } else if (submitted != surfaceAlpha) {
-                e.bridge.drawable.setAlpha(surfaceAlpha);
+                e.setAlpha(surfaceAlpha);
             }
         }
         observe(false);
@@ -1514,7 +1546,8 @@ final class QuickSettingsEdgeLight {
         try {
             for (Edge e : nodes.values()) if (e.bridge != null && e.tag >= 0f) {
                 float t=e.tag;
-                e.bridge.update(blurPx, 0, new float[]{t,t,t,t,t,t,t,t});
+                e.bridge.update(blurPx, 0, e.lower == null ? new float[]{t,t,t,t,t,t,t,t} : QsGridRegionSplit.upperRadii(t));
+                if (e.lower != null) e.lower.update(blurPx, 0, QsGridRegionSplit.lowerRadii(t));
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { fail(e); }
     }
