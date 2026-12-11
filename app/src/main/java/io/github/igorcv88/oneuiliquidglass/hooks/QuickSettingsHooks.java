@@ -188,6 +188,7 @@ public final class QuickSettingsHooks {
         try {
             Class<?> box = resolve(BOX);
             Class<?> border = resolve("androidx.compose.foundation.BorderModifierNodeElement");
+            if (Probe.trace) QsBorderAbiProbe.log(loader); // diagnostic only (QS_BORDER_ABI)
             Class<?> background = resolve("androidx.compose.foundation.BackgroundElement");
             Class<?> solid = resolve("androidx.compose.ui.graphics.SolidColor");
             Class<?> shapes = resolve("androidx.compose.foundation.shape.RoundedCornerShapeKt");
