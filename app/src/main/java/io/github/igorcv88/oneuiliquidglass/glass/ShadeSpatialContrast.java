@@ -112,6 +112,19 @@ public final class ShadeSpatialContrast {
         if (valid.isEmpty() || total < MIN_AREA) return null;
         Reading light = atRisk(valid, true, risk), dark = atRisk(valid, false, risk);
         ShadePerceptualPolicy.Legibility l = light.legibility(), d = dark.legibility();
+        if (risk < RISK) {
+            // R5j floor: the area R5i decided on must stay closable by its own plate (<= PLATE_MAX). Light
+            // ink: a black plate scales the body, L (1 - P) <= cap, so that area counts as L (1 - P); dark
+            // ink: a white plate raises it, L + P (1 - L) >= lift. The basis is the worse of the typical
+            // area and that bound; uniform backdrops are unaffected (the typical area is the worse one).
+            ShadePerceptualPolicy.Legibility rl = atRisk(valid, true, RISK).legibility(), rd = atRisk(valid, false, RISK).legibility();
+            float k = 1f - PLATE_MAX;
+            if (rl.lightLuma() * k > l.lightLuma()) l = new ShadePerceptualPolicy.Legibility(
+                    rl.lightR() * k, rl.lightG() * k, rl.lightB() * k, l.darkR(), l.darkG(), l.darkB());
+            if (1f - k * (1f - rd.darkLuma()) < d.darkLuma()) d = new ShadePerceptualPolicy.Legibility(
+                    d.lightR(), d.lightG(), d.lightB(),
+                    1f - k * (1f - rd.darkR()), 1f - k * (1f - rd.darkG()), 1f - k * (1f - rd.darkB()));
+        }
         return new ShadePerceptualPolicy.Legibility(l.lightR(), l.lightG(), l.lightB(), d.darkR(), d.darkG(), d.darkB());
     }
 

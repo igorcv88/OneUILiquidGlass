@@ -120,6 +120,28 @@ public final class ShadeR5jVeilShareTest {
                 whole(gen28).with(ShadeSpatialContrast.aggregate(cards(gen28), .75f))).material().swap);
     }
 
+    /**
+     * Review (Codex, PR 238): a bright patch between a fifth and half of the stack. 60 % grey 0.1 and 40 %
+     * white: on the typical area alone the common veil is 0 and the white part stays at 0.60 under its
+     * strongest plate (above shadecap 0.55). The basis keeps the R5i area closable by a plate of at most
+     * PLATE_MAX, so a common veil remains and the white card closes at the threshold.
+     */
+    @Test public void brightMinorityStaysClosableByItsPlate() {
+        List<ShadeSpatialContrast.Reading> cards = new ArrayList<>();
+        for (int i = 0; i < 6; i++) cards.add(ShadeR5iSpatialContrastTest.grey(10000, .1f, .1f, .1f));
+        for (int i = 0; i < 4; i++) cards.add(ShadeR5iSpatialContrastTest.grey(10000, 1f, 1f, 1f));
+        float mean = .6f * .1f + .4f;
+        ShadePerceptualPolicy.Sample whole = new ShadePerceptualPolicy.Sample(1000, mean, 1f, mean, mean, mean);
+        ShadePerceptualPolicy.Choice c = ShadeR5iSpatialContrastTest.acquire(
+                whole.with(ShadeSpatialContrast.aggregate(cards, ShadeSpatialContrast.TYPICAL)));
+        Material m = c.material();
+        boolean light = ShadeR5iSpatialContrastTest.lightInk(m);
+        for (ShadeSpatialContrast.Reading r : cards) {
+            ShadeR5iSpatialContrastTest.Card k = ShadeR5iSpatialContrastTest.card(whole, r, m, c.weight());
+            assertTrue(c.describe() + " " + r.describe() + " " + k, k.legibleAfter(light));
+        }
+    }
+
     /** shadeveilshare: default 0.50, clamped to 0.50-0.90; NaN/infinite keep the default. */
     @Test public void shareIsClamped() {
         assertEquals(.50f, Tuning.veilShare(.50f), 0f);
