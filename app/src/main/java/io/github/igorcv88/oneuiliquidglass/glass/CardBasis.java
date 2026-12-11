@@ -99,6 +99,21 @@ public final class CardBasis {
         return clippedBottom > textTop ? new int[]{textTop, clippedBottom} : null;
     }
 
+    /**
+     * PR239 WP3: each row's resting top (the same walk as {@link #restingStackBand}), written into
+     * {@code tops[0..count)}: the projected place of every card, media rows included, before the
+     * opening animation has moved them there. A row with no height keeps the cursor.
+     */
+    public static void restingRowTops(int stackOrigin, int topPadding, int gap, int[] drawnHeights, int count, int[] tops) {
+        int cursor = stackOrigin + Math.max(0, topPadding);
+        int g = Math.max(0, gap);
+        for (int i = 0; i < count; i++) {
+            tops[i] = cursor;
+            int h = Math.max(0, drawnHeights[i]);
+            if (h > 0) cursor += h + g;
+        }
+    }
+
     public static void drawnRows(int y, int viewH, int actual, int clipTop, int clipBottom, int[] out) {
         int h = actual > 0 ? actual : viewH;
         int top = Math.max(0, clipTop);

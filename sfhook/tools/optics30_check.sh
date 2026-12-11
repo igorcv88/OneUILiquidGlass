@@ -21,6 +21,14 @@ ALL="$BASE,srtonemap=1,qsstruct=1,qsxfade=0.6"
 grep -q "oulg_regional_tone" "$OUT/o30/mod_002.frag"
 grep -q "46.25" "$OUT/o30/mod_002.frag"
 grep -q "0.6000" "$OUT/o30/mod_002.frag"
+# PR239 WP3 fine transport (tm:2): +-0.5 octave decode in the vertex stage, never optics 30's [-2, 1.5].
+grep -q "exp2(-0.5 + 1.0 \* clamp((oulg_ftr - 0.25) / 0.625" "$OUT"/o30/mod_*.vert
+! grep -q "exp2(-2.0 + 3.5" "$OUT"/o30/mod_*.vert
+# The rim factor is taken from the body before the regional tone (rim never brightened by a darkening).
+if grep -q "oulg_rw" "$OUT/o30/mod_002.frag"; then
+  awk '/mediump float rk = /{rk=NR} /c = oulg_regional_tone\(c, oulg_rgain/{tone=NR} END{exit !(rk>0 && tone>rk)}' "$OUT/o30/mod_002.frag"
+fi
+echo "optics30: fine gain transport + rim order PASS"
 for f in "$OUT"/o30/mod_*.vert "$OUT"/o30/mod_*.frag "$OUT"/o30/min_*.vert; do
   [ -e "$f" ] || continue
   glslangValidator -S "${f##*.}" "$f"

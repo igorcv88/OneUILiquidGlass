@@ -650,7 +650,7 @@ static void announce_clear(const struct oulg_clear *c, const struct oulg_profile
     }
     if (oulg_tonemap_on(c)) {
         size_t used = strlen(state);
-        snprintf(state + used, sizeof state - used, ",tm:1");
+        snprintf(state + used, sizeof state - used, ",tm:%d", OULG_TONEMAP_PROTOCOL);
     }
     int rc = __system_property_set("debug.oulg.sf.clear", state);
     __android_log_print(ANDROID_LOG_INFO, TAG,

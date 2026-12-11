@@ -110,4 +110,39 @@ public class RegionalToneTest {
         assertFalse(Tuning.compiledShadeTonemap("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:0"));
         assertFalse(Tuning.compiledShadeTonemap(null));
     }
+
+    @Test public void fineTransportIsNegotiatedOnlyByTm2() {
+        assertTrue(Tuning.compiledShadeTonemapFine("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:2"));
+        assertTrue(Tuning.compiledShadeTonemap("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:2"));
+        // An optics-30 compositor (tm:1) decodes the coarse scale: it is never sent a fine gain.
+        assertFalse(Tuning.compiledShadeTonemapFine("hu:1,kg:1,o:30,sr:1,rf:0,rm:1,st:1,tm:1"));
+        assertFalse(Tuning.compiledShadeTonemapFine(null));
+    }
+
+    @Test public void fineTransportReservesIdentityAndRoundTripsWithinHalfASlot() {
+        for (float r : new float[]{43.25f, 46.0f, 63.0f, 96.0f, 127.0f}) {
+            // Identity: radius untouched, decodes to exactly 1 (no gain fraction at all).
+            assertEquals(r, RegionalTone.encodeGainRadiusFine(r, 1f), 0f);
+            assertEquals(r, RegionalTone.encodeGainRadiusFine(r, 1.03f), 0f);
+            for (float g : new float[]{.74f, .8f, .9f, 1.1f, 1.2f, 1.35f}) {
+                float enc = RegionalTone.encodeGainRadiusFine(r, g);
+                float frac = enc - (float) Math.floor(enc);
+                assertEquals("fp16-exact 1/16", Math.round(frac * 16f) / 16f, frac, 1e-6f);
+                assertTrue(frac >= .25f && frac <= .875f);
+                // Representable in FP16 at radii <= 128 (ulp 1/16): the GPU sees the same fraction.
+                assertTrue(enc < 128f);
+                float dec = RegionalTone.decodeGainRadiusFine(enc);
+                assertTrue("decoded " + dec + " vs " + g, Math.abs(Math.log(dec / g) / Math.log(2)) <= .05 + 1e-4);
+                assertEquals(RegionalTone.fineGain(RegionalTone.fineSlot(g)), dec, 1e-5f);
+            }
+        }
+        // The budget of ShadeInkPolicy fits inside the fine range.
+        assertTrue(RegionalTone.FINE_MIN <= ShadeInkPolicy.DARKEN_MIN);
+        assertTrue(RegionalTone.FINE_MAX >= ShadeInkPolicy.LIFT_MAX);
+        assertEquals(1f, RegionalTone.fineGain(5), 0f);
+        // Untagged / profile fractions decode to identity.
+        assertEquals(1f, RegionalTone.decodeGainRadiusFine(46.0625f), 0f);
+        assertEquals(1f, RegionalTone.decodeGainRadiusFine(46.125f), 0f);
+        assertEquals(1f, RegionalTone.decodeGainRadiusFine(30.5f), 0f);
+    }
 }

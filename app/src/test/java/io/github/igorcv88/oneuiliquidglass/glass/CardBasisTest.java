@@ -112,4 +112,14 @@ public class CardBasisTest {
         int[] bandWithMedia = CardBasis.restingStackBand(0, 386, 24, withMediaH, withMedia, 3, 3120);
         assertArrayEquals(new int[]{386 + 420 + 24, 386 + 420 + 24 + 216 + 24 + 216}, bandWithMedia);
     }
+
+    @Test public void restingRowTopsFollowTheBandWalk() {
+        // Device gen 42-45: topPadding 386, gap 24, rows of 216/216/231/216 drawn px: tops 386, 626, 866, 1121.
+        int[] h = {216, 216, 231, 216}, tops = new int[4];
+        CardBasis.restingRowTops(0, 386, 24, h, 4, tops);
+        org.junit.Assert.assertArrayEquals(new int[]{386, 626, 866, 1121}, tops);
+        int[] band = CardBasis.restingStackBand(0, 386, 24, h, new boolean[4], 4, 3000);
+        org.junit.Assert.assertEquals(tops[0], band[0]);
+        org.junit.Assert.assertEquals(tops[3] + h[3], band[1]);
+    }
 }

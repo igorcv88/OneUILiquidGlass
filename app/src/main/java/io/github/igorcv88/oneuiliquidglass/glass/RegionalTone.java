@@ -187,6 +187,45 @@ public final class RegionalTone {
         return (float) Math.pow(2.0, LOG2_MIN + LOG2_SPAN * u);
     }
 
+    // ---- PR239 WP3 fine transport (sf.clear tm:2): same TR band, log2 gain in [-0.5, +0.5] ----
+    // 0.1 octave (7.2 %) per slot instead of 0.35 (27 %); slot 5 is identity and is never encoded
+    // (the radius keeps no gain fraction at all). Native decode: refract.h OULG_RGAIN_LOG2_LO/SPAN.
+    public static final float FINE_LOG2_MIN = -0.5f;
+    public static final float FINE_LOG2_SPAN = 1.0f;
+    public static final float FINE_MIN = 0.7071068f, FINE_MAX = 1.4142135f;
+
+    /** The fine slot (0..10) of {@code gain}; 5 is identity. */
+    public static int fineSlot(float gain) {
+        if (!Float.isFinite(gain) || gain <= 0f) return GAIN_SLOTS / 2;
+        double log2 = Math.log(Math.max(FINE_MIN, Math.min(FINE_MAX, gain))) / Math.log(2.0);
+        double u = Math.max(0.0, Math.min(1.0, (log2 - FINE_LOG2_MIN) / FINE_LOG2_SPAN));
+        return (int) Math.round(u * GAIN_SLOTS);
+    }
+
+    /** The gain a fine slot decodes to (the compositor's exp2(lo + span * u)). */
+    public static float fineGain(int slot) {
+        int k = Math.max(0, Math.min(GAIN_SLOTS, slot));
+        return (float) Math.pow(2.0, FINE_LOG2_MIN + FINE_LOG2_SPAN * k / (double) GAIN_SLOTS);
+    }
+
+    /** Encodes {@code gain} on the fine scale into the TR radius (identity slot: {@code baseRadius} unchanged). */
+    public static float encodeGainRadiusFine(float baseRadius, float gain) {
+        int slot = fineSlot(gain);
+        if (baseRadius <= 42f || slot == GAIN_SLOTS / 2) return baseRadius;
+        float frac = GAIN_BAND_LO + slot * (GAIN_BAND_SPAN / GAIN_SLOTS);
+        float encoded = (float) Math.floor(baseRadius) + frac;
+        return encoded <= baseRadius + 0.75f ? encoded : encoded - 1f;
+    }
+
+    /** Decodes the fine gain from a TR radius; 1 outside the gain band (as the compositor). */
+    public static float decodeGainRadiusFine(float ry) {
+        if (ry <= 40f) return 1f;
+        float frac = ry - (float) Math.floor(ry);
+        if (frac < 0.22f || frac > 0.90f) return 1f;
+        float u = Math.max(0f, Math.min(1f, (frac - GAIN_BAND_LO) / GAIN_BAND_SPAN));
+        return (float) Math.pow(2.0, FINE_LOG2_MIN + FINE_LOG2_SPAN * u);
+    }
+
     /** Smooth temporal step between frames so quantized gain changes never jump abruptly. */
     public static float stepGain(float current, float target) {
         if (!Float.isFinite(target)) return current;

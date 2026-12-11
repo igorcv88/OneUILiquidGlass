@@ -100,14 +100,18 @@ public final class BackgroundBlurBridge implements Backdrop {
     private boolean wakeParked;
 
     /**
-     * WP3a (optics 30, sf.clear tm:1): sets the regional tonal gain for this refracting shade card.
+     * PR239 WP3 (sf.clear tm:2): sets the exceptional regional tonal gain for this refracting shade card.
      * Encoded into the TR corner radius's FP16-safe band [0.25..0.875] when compiled; no-op on optics 29.
      */
     public void setRegionalGain(float gain) throws ReflectiveOperationException {
-        float clamped = Float.isFinite(gain) ? Math.max(0.25f, Math.min(2.828f, gain)) : 1f;
-        if (Math.abs(clamped - regionalGain) < 0.01f) return;
+        // PR239 WP3: only the fine transport (sf.clear tm:2) carries a gain; it is exactly 1 otherwise.
+        float clamped = Float.isFinite(gain) ? Math.max(RegionalTone.FINE_MIN, Math.min(RegionalTone.FINE_MAX, gain)) : 1f;
+        if (clamped == regionalGain || RegionalTone.fineSlot(clamped) == RegionalTone.fineSlot(regionalGain)) {
+            regionalGain = clamped;
+            return;
+        }
         regionalGain = clamped;
-        if (built && shadeRefracting() && Tuning.get().sfShadeTonemap) {
+        if (built && shadeRefracting() && Tuning.get().sfShadeTonemapFine) {
             update(lastPx, lastTint, lastRadii);
         }
     }
@@ -296,8 +300,8 @@ public final class BackgroundBlurBridge implements Backdrop {
             }
             tl = SemBlurBridge.cornerTag(tl, profile); tr = SemBlurBridge.cornerTag(tr, profile);
             bl = SemBlurBridge.cornerTag(bl, profile); br = SemBlurBridge.cornerTag(br, profile);
-            if (refract && t.sfShadeTonemap && !pill && !nowBar && Math.abs(regionalGain - 1f) >= 0.04f) {
-                tr = RegionalTone.encodeGainRadius(tl, regionalGain);
+            if (refract && t.sfShadeTonemapFine && !pill && !nowBar) {
+                tr = RegionalTone.encodeGainRadiusFine(tl, regionalGain);
             }
             boolean profileEncoded = false;
             if (nowBar && profile == 1 && t.sfOptics >= 15

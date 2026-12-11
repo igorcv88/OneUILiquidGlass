@@ -754,6 +754,14 @@ static int oulg_is_rrect_vertex(const char *src) {
 
 // full: computes the tag; otherwise the outputs are declared and zeroed, which keeps a rewritten
 // fragment shader linkable if the full version ever fails to compile on the driver.
+// PR239 WP3 fine transport (sf.clear tm:2): the TR fraction's 11 slots in [0.25, 0.875] carry
+// log2 gain in [-0.5, +0.5] (0.1 octave per slot, 7.2 %), not optics 30's [-2, +1.5] (0.35 octave,
+// 27 %). The exceptional correction is small and bounded (ShadeInkPolicy budget 0.74-1.35); the module
+// encodes it only after reading tm:2, so an older module (tm:1 only) never sends a coarse value that
+// this decode would misread, and an older compositor (tm:1) never receives a fine one.
+#define OULG_RGAIN_LOG2_LO "-0.5"
+#define OULG_RGAIN_LOG2_SPAN "1.0"
+#define OULG_TONEMAP_PROTOCOL 2
 // tonemap: optics 30 WP3 regional gain varying (voulg_rgain); 0 emits exact optics-29 vertex GLSL.
 static char *oulg_rewrite_vertex_ex(const char *src, int full, int tonemap) {
     if (!oulg_is_rrect_vertex(src)) return NULL;
@@ -808,7 +816,7 @@ static char *oulg_rewrite_vertex_ex(const char *src, int full, int tonemap) {
                 " && abs(floor(oulg_r_tl) - floor(oulg_r_tr)) <= 1.0"
                 " && oulg_ftl >= 0.04 && oulg_ftl <= 0.21 && oulg_ftr >= 0.22 && oulg_ftr <= 0.90;\n"
                 "if (oulg_gok) { voulg_tag = vec4(" OULG_DECODE("oulg_ftl", "0.54", "0.71", "0.55", "0.29", "0.46", "0.30", "0.04", "0.21", "0.05", "0.79", "0.96", "0.80") ", oulg_r_tl, oulg_hs); }\n"
-                "voulg_rgain = oulg_gok ? exp2(-2.0 + 3.5 * clamp((oulg_ftr - 0.25) / 0.625, 0.0, 1.0)) : 1.0;\n");
+                "voulg_rgain = oulg_gok ? exp2(" OULG_RGAIN_LOG2_LO " + " OULG_RGAIN_LOG2_SPAN " * clamp((oulg_ftr - 0.25) / 0.625, 0.0, 1.0)) : 1.0;\n");
         }
     } else {
         s = oulg_insert_before(s, 1, OULG_VS_POS_AT,
@@ -1243,9 +1251,9 @@ static inline int oulg_tonemap_on(const struct oulg_clear *c) { return c && c->s
     "mediump vec4 oulg_shade(sampler2D s, highp vec2 uv) {\n" \
     "  mediump vec4 c = textureLod(s, uv, 0.0);\n" \
     "  c.rgb = clamp(c.rgb * (oulg_sk >= 0.3 ? %.4f : 1.0), 0.0, 1.0);\n" \
-    "  c = oulg_regional_tone(c, oulg_rgain, oulg_bw);\n" \
     "  mediump float rl = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));\n" \
     "  mediump float rk = 1.0 + %.4f * oulg_rw * max(c.a - rl, 0.0);\n" \
+    "  c = oulg_regional_tone(c, oulg_rgain, oulg_bw);\n" \
     "  c.rgb *= max(min(rk, c.a / max(max(c.r, max(c.g, c.b)), 1e-3)), 1.0);\n" \
     "%s" \
     "  return vec4(clamp(c.rgb, 0.0, 1.0), c.a);\n" \
