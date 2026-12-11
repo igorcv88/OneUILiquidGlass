@@ -166,7 +166,48 @@ public final class HeadsUpHooks {
         if (rows == 0 || bottom <= top) { stackSource = "empty rows=" + rows; return null; }
         int left = xy[0] + Math.round(stack.getWidth() * .12f), right = xy[0] + Math.round(stack.getWidth() * .88f);
         stackSource = "stack rows=" + rows + " media=" + media + " region=" + left + "," + top + "," + right + "," + bottom;
+        if (Probe.trace) logStackGeometry(stack, xy, translation, anyVisible);
         return new int[] {left, top, right, bottom};
+    }
+
+    private long stackGeometryLoggedAt;
+    /**
+     * Diagnostic (debug.oulg.trace=1, at most every 250 ms): SHADE_STACK_GEOMETRY, the stack's own
+     * placement state and every text row's layout top, translation, drawn height, top clip, target
+     * state and on-screen y, so the region's origin at the acquisition is compared with the settled
+     * rows (PR239 focal 14:21: region 4..1330 while the cards' text sat at y 980-2053).
+     */
+    private void logStackGeometry(ViewGroup stack, int[] xy, float translation, boolean anyVisible) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - stackGeometryLoggedAt < 250) return;
+        stackGeometryLoggedAt = now;
+        Object ambient = Reflect.read(stack, "mAmbientState");
+        StringBuilder sb = new StringBuilder();
+        sb.append("stackY=").append(xy[1]).append(" ancestorTy=").append(Math.round(translation))
+                .append(" pad=").append(stack.getPaddingTop())
+                .append(" topPadding=").append(Reflect.read(stack, "mTopPadding"))
+                .append(" gap=").append(Reflect.read(stack, "mPaddingBetweenElements"))
+                .append(" amb.stackY=").append(ambient == null ? null : Reflect.read(ambient, "mStackY"))
+                .append(" amb.topPadding=").append(ambient == null ? null : Reflect.read(ambient, "mTopPadding"))
+                .append(" amb.stackTopMargin=").append(ambient == null ? null : Reflect.read(ambient, "mStackTopMargin"))
+                .append(" anyVisible=").append(anyVisible).append(" rows=[");
+        int[] at = new int[2];
+        for (int i = 0; i < stack.getChildCount(); i++) {
+            View c = stack.getChildAt(i);
+            if (rowClass == null || !rowClass.isInstance(c) || c.getVisibility() == View.GONE) continue;
+            Object state = null;
+            try { state = Reflect.call(c, "getViewState"); } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            Object target = state == null ? null : Reflect.read(state, "mYTranslation");
+            if (target == null && state != null) target = Reflect.read(state, "yTranslation");
+            c.getLocationOnScreen(at);
+            sb.append(i).append(':').append(c.getVisibility() == View.VISIBLE ? 'v' : 'i')
+                    .append(" top=").append(c.getTop()).append(" ty=").append(Math.round(c.getTranslationY()))
+                    .append(" h=").append(c.getHeight()).append(" actual=").append(Reflect.read(c, "mActualHeight"))
+                    .append(" clipTop=").append(Reflect.read(c, "mClipTopAmount"))
+                    .append(" target=").append(target).append(" screenY=").append(at[1])
+                    .append(" media=").append(MediaArtGlass.shadeArtAlpha(c) < .999f).append("; ");
+        }
+        Probe.log("SHADE_STACK_GEOMETRY", sb.append(']').toString());
     }
 
     /** R5i: SHADE_SPATIAL, the basis a decision was made on (once per decision). */
