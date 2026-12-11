@@ -170,6 +170,15 @@ GESTO (idêntico nos dois braços; mesmo fundo estático, app e brilho da coleta
 TXT
 }
 
+snapshot(){ # $1 arm, $2 index: lossless frame + the shade layer's real blur regions, same instant
+  local d="$S/arm_$1/snap$2"
+  r "mkdir -p '$d'"
+  mark "SNAP_$1_$2"
+  r "screencap -p '$d/screen.png'; dumpsys SurfaceFlinger > '$d/sf.txt' 2>&1
+     grep -A40 'blurRegions {' '$d/sf.txt' | grep 'radius=' > '$d/blur-regions.txt'
+     logcat -d -v threadtime -v usec -t 400 -s OULG:V OULG_SF:V > '$d/logcat-tail.txt' 2>&1"
+  say "  snapshot $2: $(r "grep -c 'radius=' '$d/blur-regions.txt'") regiões"
+}
 run_arm(){ # $1 = T or P
   ARM=arm_$1; r "mkdir -p '$S/$ARM'"
   local trace="$PT/oulg_wp2d_$1.pftrace" v; v=$(rd variant)
@@ -194,7 +203,13 @@ run_arm(){ # $1 = T or P
     echo 'bugreport_overlay=0' | su -c "cat >> '$S/$ARM/mode.txt'"
   else echo 'bugreport_overlay=1' | su -c "cat >> '$S/$ARM/mode.txt'"; fi
   mark "VIDEO_START_$1"
-  ask $'\nCaptura ATIVA. Faça o gesto agora. Depois de fechar o QS, volte aqui e pressione Enter.'
+  say 'Captura ATIVA: snapshots automáticos a cada ~1,5 s (frame sem perdas + regiões de blur reais do SF).'
+  say 'Faça o gesto e SEGURE cada estado (meio do arrasto, solto, expandido, rolado) por ~3 s.'
+  ( n=0; while [ ! -e "$TMPDIR/snap.stop" ]; do n=$((n+1)); snapshot "$1" "$n" >/dev/null 2>&1; sleep 1.5; done ) &
+  local snapper=$!
+  ask $'\nDepois de fechar o QS, volte aqui e pressione Enter.'
+  touch "$TMPDIR/snap.stop"; wait "$snapper" 2>/dev/null; rm -f "$TMPDIR/snap.stop"
+  say "  snapshots: $(r "ls -d '$S/arm_$1'/snap* 2>/dev/null | wc -l")"
   mark "END_ARM_$1"
   arm_stop
   cat "$TMPDIR/arm.log" | su -c "cat > '$S/$ARM/arm.log'"
