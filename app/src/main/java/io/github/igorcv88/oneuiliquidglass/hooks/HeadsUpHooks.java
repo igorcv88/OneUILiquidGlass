@@ -1142,6 +1142,7 @@ public final class HeadsUpHooks {
         new HeaderGapHooks(loader, rowClass, () -> enabled).install();
         // QS is an independent opt-in surface: no notification-state or drawing hooks are shared.
         quickSettings = new QuickSettingsHooks(loader, () -> enabled, this::resolveConfig);
+        io.github.igorcv88.oneuiliquidglass.glass.CaptureHub.setQsAnimating(quickSettings::isAnimating);
         quickSettings.install();
         // Live update chip/card, Now Bar (AOD plugin) and toasts: own opt-ins, own failure budget.
         try {
