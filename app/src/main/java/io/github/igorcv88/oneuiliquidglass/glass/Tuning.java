@@ -461,6 +461,10 @@ public final class Tuning {
      * tag the shade panel's own blur for it (HeadsUpHooks / PanelStructTag).
      */
     public final boolean sfShadeStruct;
+    /** Optics 30: whether the compositor compiles QS structural suppression (sf.clear qsst:1). */
+    public final boolean sfQsStruct;
+    /** Live switch for QS structural suppression equivalence (debug.oulg.qsstructpanel, default on). */
+    public final boolean qsStructPanel;
     /**
      * PR 235 R5 (debug.oulg.shadestructpanel, default on, live): with sf.clear st:1, the panel's blur in
      * the unlocked notification shade (Quick Settings collapsed) carries the operator's tag too, so the
@@ -675,6 +679,8 @@ public final class Tuning {
         sfShadeRim = compiledShadeRim(prop("sf.clear", ""));
         sfShadeTonemap = compiledShadeTonemap(prop("sf.clear", ""));
         sfShadeStruct = compiledShadeStruct(prop("sf.clear", ""));
+        sfQsStruct = compiledQsStruct(prop("sf.clear", ""));
+        qsStructPanel = number("qsstructpanel", 1f) >= 1f;
         shadeStructPanel = number("shadestructpanel", 1f) >= 1f;
         headerGap = clamp(number("headergap", 7f), 0f, 8f);
         energyMode = Math.round(clamp(number("energymode", 0f), 0f, 1f));
@@ -894,6 +900,13 @@ public final class Tuning {
     static boolean compiledShadeStruct(String state) {
         if (state == null) return false;
         for (String raw : state.split(",")) if (raw.trim().equals("st:1")) return true;
+        return false;
+    }
+
+    /** sf.clear's qsst:1 (optics 30); absent: QS structural tag not compiled. */
+    static boolean compiledQsStruct(String state) {
+        if (state == null) return false;
+        for (String raw : state.split(",")) if (raw.trim().equals("qsst:1")) return true;
         return false;
     }
 

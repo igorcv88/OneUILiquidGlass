@@ -1933,21 +1933,22 @@ public final class HeadsUpHooks {
     private String lastPanelStruct;
     private WeakReference<Object> shadeController;
     private void panelStruct(Object info, Tuning tuning) {
-        PanelStructTag tag = tuning.sfShadeStruct ? resolvePanelStruct(info) : panelStructTag;
+        PanelStructTag tag = (tuning.sfShadeStruct || tuning.sfQsStruct) ? resolvePanelStruct(info) : panelStructTag;
         float ambient = ambientQs();
         PanelStructTag.Qs qs = PanelStructTag.qs(qsSurface());
-        String gate = panelStructReason(tuning, qs, ambient);
+        PanelStructTag.Owner owner = panelStructOwner(tuning, qs, ambient);
+        String gate = owner == PanelStructTag.Owner.NONE ? panelStructReason(tuning, qs, ambient) : null;
         String now = "";
         boolean changed = false;
         if (tag != null) {
             try {
-                changed = tag.apply(info, gate == null);
+                changed = tag.apply(info, owner);
                 // Read back only when the info changed: this runs on every blur info of every frame.
                 if (changed) now = " now=" + java.util.Arrays.toString(tag.read(info));
             } catch (IllegalAccessException | RuntimeException e) { Probe.error("PANEL_STRUCT_FAILED", e); }
         }
         panelStructHold.reset();
-        logPanelStruct(tuning, tag, gate, qs, ambient, " via=info changed=" + changed + now);
+        logPanelStruct(tuning, tag, gate, qs, ambient, " via=info owner=" + owner + " changed=" + changed + now);
         schedulePanelStructPoll(tag);
     }
     /**
@@ -1997,15 +1998,26 @@ public final class HeadsUpHooks {
         Tuning t = Tuning.get();
         float ambient = ambientQs();
         PanelStructTag.Qs qs = PanelStructTag.qs(qsSurface());
-        String gate = panelStructReason(t, qs, ambient);
-        if (panelStructHold.refresh(gate, tag.tagged(), qs)) {
-            logPanelStruct(t, tag, gate, qs, ambient, " via=poll");
+        PanelStructTag.Owner owner = panelStructOwner(t, qs, ambient);
+        String gate = owner == PanelStructTag.Owner.NONE ? panelStructReason(t, qs, ambient) : null;
+        boolean ownerSwitched = owner != PanelStructTag.Owner.NONE && tag.owner() != PanelStructTag.Owner.NONE
+                && owner != tag.owner();
+        if (ownerSwitched || panelStructHold.refresh(gate, tag.tagged(), qs)) {
+            logPanelStruct(t, tag, gate, qs, ambient, " via=poll owner=" + owner);
             refreshPanelStruct();
         }
         schedulePanelStructPoll(tag);
     };
     private boolean panelStructWanted(Tuning t) {
-        return panelStructReason(t, PanelStructTag.qs(qsSurface()), ambientQs()) == null;
+        return panelStructOwner(t, PanelStructTag.qs(qsSurface()), ambientQs()) != PanelStructTag.Owner.NONE;
+    }
+    private PanelStructTag.Owner panelStructOwner(Tuning t, PanelStructTag.Qs qs, float ambient) {
+        boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
+        boolean qsEnabled = enabled && io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
+                io.github.igorcv88.oneuiliquidglass.config.ProductFlags.QUICK_SETTINGS);
+        return PanelStructTag.resolveOwner(t.sfShadeStruct, t.shadeStructPanel,
+                t.shadeRefract && t.sfShadeRefract && shadeConfigEnabled(),
+                t.sfQsStruct, t.qsStructPanel, qsEnabled, unlockedOpen, qs, ambient);
     }
     private String panelStructReason(Tuning t, PanelStructTag.Qs qs, float ambient) {
         boolean unlockedOpen = barState != null && barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded);
