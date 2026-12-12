@@ -15,13 +15,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * PR239 WP3: where a shade card's text really is and what it is drawn with, for
- * {@link ShadeInkPolicy}. Main thread, bounded walk, no pixel readback: the backdrop comes from the
- * shared capture's cells ({@link ToneGrid#cellMeans}) under the text's on-screen line extents.
+ * Where a shade card's text really is and what the theme draws it with, for {@link ShadeInkPolicy}.
+ * Main thread, bounded walk, no pixel readback: the backdrop comes from the shared capture's cells
+ * (their mean colour, {@link ToneGrid#cellColors}) under the text's on-screen line extents.
  *
  * <p>Only the theme's own greys count (Foreground.themeTone): an app's accent colour, its icon and
- * artwork are its own and are neither judged nor recoloured. Colours are read in their native
- * form (a swapped view's colour is mirrored back), with the opacity of the view chain.</p>
+ * artwork are its own and are neither judged nor recoloured.</p>
+ *
+ * <p>Shade contrast after #239: the colours are the NATIVE ones as SystemUI set them
+ * ({@link Foreground#nativeTextColor}: what our swap saved), never the colour on screen mirrored
+ * back (that carried our own secondary floor into the next decision). The opacity is typographic:
+ * the colour's alpha times the TextView's own alpha, never the row's or the panel's opening fade.</p>
  */
 final class ShadeInkEvidence {
     private ShadeInkEvidence() { }
@@ -40,15 +44,15 @@ final class ShadeInkEvidence {
         boolean empty() { return primary.isEmpty() && secondary.isEmpty(); }
     }
 
-    /** The identity-composed body for a backdrop code. */
-    interface Compose { float body(float code); }
+    /** The identity-composed body (relative luminance as an sRGB code) for a backdrop colour. */
+    interface Compose { float body(float r, float g, float b); }
 
     static float luma(int c) {
         return (0.2126f * Color.red(c) + 0.7152f * Color.green(c) + 0.0722f * Color.blue(c)) / 255f;
     }
 
     /** The visible theme-tone text of {@code row}, clipped to what the row shows. */
-    static Text measure(View row, boolean swapped, boolean nativeLightText) {
+    static Text measure(View row, boolean nativeLightText) {
         Text t = new Text();
         Rect clip = new Rect();
         if (row == null || !row.isShown() || !row.getGlobalVisibleRect(clip)) return t;
@@ -64,15 +68,16 @@ final class ShadeInkEvidence {
         int[] at = new int[2];
         while (!queue.isEmpty() && walked++ < MAX_VIEWS) {
             View v = queue.poll();
-            if (v.getVisibility() != View.VISIBLE || v.getAlpha() <= .01f) continue;
+            // A child hidden by its own alpha is not drawn (a cross-faded alternative layout); the
+            // row's own alpha is the opening's fade and never hides its text from the judgement.
+            if (v.getVisibility() != View.VISIBLE || (v != row && v.getAlpha() <= .01f)) continue;
             if (v instanceof TextView) {
                 TextView tv = (TextView) v;
                 CharSequence text = tv.getText();
                 if (text == null || text.length() == 0 || tv.getWidth() <= 0 || tv.getHeight() <= 0) continue;
-                int shown = tv.getCurrentTextColor();
-                int nat = swapped ? Foreground.mirror(shown) : shown;
+                int nat = Foreground.nativeTextColor(tv);
                 if (!Foreground.themeTone(nat, nativeLightText)) continue;
-                float alpha = Color.alpha(nat) / 255f * chainAlpha(v, row);
+                float alpha = typographicAlpha(nat, tv.getAlpha());
                 if (alpha <= .05f) continue;
                 tv.getLocationOnScreen(at);
                 int left = at[0] + tv.getTotalPaddingLeft(), top = at[1] + tv.getTotalPaddingTop();
@@ -89,10 +94,9 @@ final class ShadeInkEvidence {
                 if (r[2] <= r[0] || r[3] <= r[1]) continue;
                 float code = luma(nat), distance = Math.abs(code - extreme);
                 t.area += (float) (r[2] - r[0]) * (r[3] - r[1]);
-                if (distance <= PRIMARY_DISTANCE && alpha >= PRIMARY_ALPHA) t.primary.add(r);
+                if (primary(distance, alpha)) t.primary.add(r);
                 else {
                     t.secondary.add(r);
-                    // Weakest: the least ink (opacity times closeness to the extreme).
                     float strength = alpha * (1f - distance);
                     if (strength < weakest) { weakest = strength; t.secondaryCode = code; t.secondaryAlpha = alpha; }
                 }
@@ -104,24 +108,41 @@ final class ShadeInkEvidence {
         return t;
     }
 
-    private static float chainAlpha(View v, View root) {
-        float a = 1f;
-        for (View p = v; p != null; ) {
-            a *= p.getAlpha();
-            if (p == root || !(p.getParent() instanceof View)) break;
-            p = (View) p.getParent();
-        }
-        return Math.max(0f, Math.min(1f, a));
+    /**
+     * The text's own opacity: its colour's alpha times its view's static alpha. The row's and the
+     * panel's opening fade (ancestors) are the window's transition, not the typography, and are never
+     * used as a contrast target.
+     */
+    static float typographicAlpha(int nativeColor, float viewAlpha) {
+        float a = Color.alpha(nativeColor) / 255f;
+        float v = Float.isFinite(viewAlpha) ? Math.max(0f, Math.min(1f, viewAlpha)) : 1f;
+        return a * v;
     }
 
-    /** The identity body under {@code rects} as a policy region (cell means, area-weighted). */
+    /** Primary: a grey close to its side's extreme, (nearly) opaque. */
+    static boolean primary(float distance, float alpha) {
+        return distance <= PRIMARY_DISTANCE && alpha >= PRIMARY_ALPHA;
+    }
+
+    /** The identity body under {@code rects} as a policy region (cell colours, area-weighted). */
     static ShadeInkPolicy.Region region(ToneGrid grid, List<int[]> rects, Compose compose) {
-        float[] codes = new float[MAX_SAMPLES], weights = new float[MAX_SAMPLES];
+        float[] rgb = new float[3 * MAX_SAMPLES], weights = new float[MAX_SAMPLES];
         int n = 0;
-        for (int[] r : rects) n = grid.cellMeans(r, codes, weights, n);
+        for (int[] r : rects) n = grid.cellColors(r, rgb, weights, n);
         float[] c = new float[n], w = new float[n];
-        for (int i = 0; i < n; i++) { c[i] = compose.body(codes[i]); w[i] = weights[i]; }
+        for (int i = 0; i < n; i++) { c[i] = compose.body(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]); w[i] = weights[i]; }
         return new ShadeInkPolicy.Region(c, w);
+    }
+
+    /**
+     * A policy card from text rects. {@code known} false when the card has text but none of it is on
+     * the capture (a sampling gap, not a legible card).
+     */
+    static ShadeInkPolicy.Card card(long key, ToneGrid grid, List<int[]> primary, List<int[]> secondary,
+                                    Compose compose, boolean measured) {
+        ShadeInkPolicy.Region p = region(grid, primary, compose), s = region(grid, secondary, compose);
+        boolean known = !(p.empty() && s.empty());
+        return new ShadeInkPolicy.Card(key, p, s, 1f, measured, known);
     }
 
     /**
@@ -137,18 +158,18 @@ final class ShadeInkEvidence {
     }
 
     /**
-     * The two inks: the native one as measured (defaults when nothing was), the other its mirror
-     * (Foreground mirrors each grey, opacity kept). Index 0 light, 1 dark.
+     * The two inks: the native one as measured (theme defaults when nothing was), the other its
+     * mirror (Foreground mirrors each grey, opacity kept). Index 0 light, 1 dark. The native ink's cap
+     * is its own opacity (the theme's design is never boosted); only the mirrored translucent grey may
+     * be raised (Foreground.textAlphaFloor) up to {@link ShadeInkPolicy#SECONDARY_ALPHA_CAP}.
      */
     static ShadeInkPolicy.Ink[] inks(boolean nativeLightText, float secondaryCode, float secondaryAlpha) {
         float primary = nativeLightText ? 1f : 0x1d / 255f;
         float sc = Float.isFinite(secondaryCode) ? secondaryCode : primary;
         float sa = Float.isFinite(secondaryAlpha) ? secondaryAlpha : nativeLightText ? .78f : 1f;
-        // Only a swapped (mirrored) translucent grey can be raised (Foreground.textAlphaFloor); the
-        // native ink keeps the theme's own colours, so its cap is its own opacity.
         ShadeInkPolicy.Ink nat = new ShadeInkPolicy.Ink(nativeLightText, primary, 1f, sc, sa, sa);
         ShadeInkPolicy.Ink mirrored = new ShadeInkPolicy.Ink(!nativeLightText, 1f - primary, 1f, 1f - sc, sa,
-                sa < .999f ? ShadeInkPolicy.SECONDARY_ALPHA_CAP : sa);
+                sa < .999f ? Math.max(sa, ShadeInkPolicy.SECONDARY_ALPHA_CAP) : sa);
         return nativeLightText ? new ShadeInkPolicy.Ink[]{nat, mirrored} : new ShadeInkPolicy.Ink[]{mirrored, nat};
     }
 }

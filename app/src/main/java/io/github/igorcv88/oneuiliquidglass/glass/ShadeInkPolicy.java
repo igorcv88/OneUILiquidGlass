@@ -5,58 +5,83 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * PR239 WP3 (foreground-first, HANDOFF §3 and ADDENDUM "mixed backdrop"): the one Shade decision of
- * text polarity, secondary-text opacity and the exceptional per-card tonal correction, made jointly
- * for every card of an opening. Pure: no Android, no clocks (callers pass capture timestamps).
+ * Shade contrast after #239: the photometric judgement of one Shade opening's text polarity, its
+ * secondary-text opacity and the exceptional per-card tonal correction. Pure: no Android, no clocks.
  *
- * <p>Contract:
+ * <p>Contract (foreground first, native first):</p>
  * <ol>
- *   <li>Every card is judged on the backdrop under its own text regions (primary and secondary), as
- *       the identity material composes it (sRGB-space blending, as the GPU blends SDR layers), never on
- *       a whole-screen mean and never on one p5/p95 extreme of a wide rectangle: a region's score is
- *       the contrast reached by {@link #COVERAGE} of its (area-weighted) samples.</li>
- *   <li>Both polarities are evaluated with identity material. One that makes every card legible is
- *       used; when both do, the current (stable) one is kept.</li>
- *   <li>Foreground first: the secondary text may become more opaque (never above
- *       {@link #SECONDARY_ALPHA_CAP}, so the hierarchy holds) before anything optical is considered.</li>
- *   <li>Only when both polarities still fail, each polarity's smallest per-card correction within the
- *       explicit budget ({@link #LIFT_MAX}/{@link #DARKEN_MIN}) is computed for the deficient cards
- *       only; legible cards keep exactly 1. Polarities are ranked lexicographically: severe residual
- *       cards, residual deficit (with a tolerance), optical cost, number of modified cards, stability.
- *       No weight lets a marginal numeric gain buy a large visual change.</li>
- *   <li>A correction that the budget cannot complete stops at the budget; the residual deficit is
- *       reported, never hidden behind a heavier veil.</li>
+ *   <li>Both inks are judged on the SAME identity material and the SAME population, without any
+ *       correction: the first evaluation never contains an optical intervention.</li>
+ *   <li>A card is judged on the backdrop under its own text regions; a region's score is the contrast
+ *       {@link #COVERAGE} of its area-weighted samples reach (robust to a few outliers, not the extreme).
+ *       Cards weigh equally (one notification, one unit; normalised), never by raw pixel area, so a
+ *       projected row and a measured text extent are comparable.</li>
+ *   <li>The theme's native ink is kept unless it fails SEVERELY on a large share of the stack's main
+ *       text AND the alternative removes most of that failure AND raises the typical contrast clearly
+ *       ({@link #departs}). WCAG 4.5:1 is a reference reported in the logs, never a trigger: a native
+ *       ink that is only below 4.5 (but above {@link #SEVERE}) stays.</li>
+ *   <li>Secondary opacity is raised (mirrored ink only, within its cap) to {@link #SECONDARY_MIN}, the
+ *       secondary text's own role, not to the primary target.</li>
+ *   <li>The exceptional correction is computed only AFTER the polarity is fixed, only for that
+ *       polarity, only for a measured card whose main text is severely deficient
+ *       ({@link #CORRECTION_ELIGIBLE}), and only when the budget really makes it readable
+ *       ({@link #CORRECTION_ACCEPT}); otherwise 1 and the residual is reported. Darkening a light-ink
+ *       card's body (the R2 penumbra) is not offered unless the caller explicitly allows it.</li>
+ *   <li>Missing evidence is not legibility: a card whose text regions fall outside the capture is
+ *       unknown, excluded from the shares and reported in {@link Candidate#coverage}.</li>
  * </ol>
- * Exceptional corrections are only offered when the caller says the evidence is reliable and the
- * transport can carry them ({@code allowCorrection}); otherwise every gain is exactly 1.</p>
  */
 public final class ShadeInkPolicy {
     private ShadeInkPolicy() { }
 
-    /** Reference contrast for normal text (WCAG 2.x); a target, not a mandate to ruin the glass. */
+    /** Reference contrast for normal text (WCAG 2.x): reported, never a trigger of an intervention. */
     public static final float TARGET = 4.5f;
-    /** Below this a card is severely deficient (residual reported as severe). */
+    /** Below this a card's main text is severely deficient (WCAG's large-text / non-text floor). */
     public static final float SEVERE = 3.0f;
-    /** Secondary text is legible at this contrast once its opacity has been raised within the cap. */
+    /** Secondary text is legible at this contrast (its role: metadata, not the body). */
     public static final float SECONDARY_MIN = 3.0f;
     /** Share of a region's samples that must reach the contrast (its score is that quantile). */
     public static final float COVERAGE = 0.90f;
-    /** Highest opacity secondary text is raised to: primary stays visibly stronger. */
+    /** Highest opacity mirrored secondary text is raised to: primary stays visibly stronger. */
     public static final float SECONDARY_ALPHA_CAP = 0.90f;
     /**
-     * Provisional engineering budget of the exceptional correction (linear-light gain on the card's
-     * body): at most +0.43 / -0.43 octave. Lifting a dark card for dark ink, darkening a light card
-     * for light ink. Final perceptual acceptance is physical (Igor), not this number.
+     * Budget of the exceptional correction (linear-light gain on the card's body): lifting a dark card
+     * for dark ink, darkening a light card for light ink (the latter only when allowed).
      */
     public static final float LIFT_MAX = 1.35f, DARKEN_MIN = 0.74f;
     /** A needed correction closer to identity than this (|ln g|) is not applied: identity holds. */
     public static final float IDENTITY_DEADBAND = 0.03f;
-    /** Two residual deficits (sum of ln ratios) closer than this rank as equal. */
-    static final float RESIDUAL_TOLERANCE = 0.05f;
+
+    /**
+     * Departure from the native ink (or, in a session revision, from the applied one). All three:
+     * <ul>
+     *   <li>the kept ink leaves at least {@code DEPART_SEVERE_SHARE} of the known cards severely
+     *       deficient (a majority rule: below it, a switch only trades one minority deficit for
+     *       another, and the theme's own design is kept);</li>
+     *   <li>the alternative strictly less than {@code 1/DEPART_RELIEF} of that share (it removes most of it);</li>
+     *   <li>the alternative's typical (median card) main contrast is at least {@code DEPART_TYPICAL}
+     *       times the kept one's (+0.4 in ln: a visible gain, not a count flipping at 2.99/3.01).</li>
+     * </ul>
+     */
+    public static final float DEPART_SEVERE_SHARE = 0.5f, DEPART_RELIEF = 2f, DEPART_TYPICAL = 1.5f;
+    /** Below this share of known cards the evidence is insufficient: native identity, no correction. */
+    public static final float MIN_COVERAGE = 0.5f;
+    /**
+     * A card is a correction candidate only when its main text is SEVERELY deficient: a marginal
+     * deficit (3.x, even 4.49 against the 4.5 reference) never earns an optical change.
+     */
+    public static final float CORRECTION_ELIGIBLE = SEVERE;
+    /**
+     * A correction is accepted only if the budget brings the main text to at least this (an acceptable
+     * reading); one that would only reduce the deficit is discarded and the residual reported. With
+     * the lift budget (x1.35 linear) a dark-ink card is therefore correctable only from about 2.2:1;
+     * a darker card keeps its deficit (no heavier veil to hide it).
+     */
+    public static final float CORRECTION_ACCEPT = SEVERE;
 
     /**
      * An ink: the sRGB code (grey) and opacity of its primary text, and of its secondary text (the
-     * weakest measured secondary colour: a grey and/or a translucent tone of the same side).
+     * weakest measured secondary colour); {@code secondaryCap} the opacity the foreground can reach.
      */
     public record Ink(boolean light, float code, float primaryAlpha, float secondaryCode, float secondaryAlpha,
                       float secondaryCap) {
@@ -65,7 +90,6 @@ public final class ShadeInkPolicy {
             secondaryCode = Float.isFinite(secondaryCode) ? clamp(secondaryCode) : code;
             primaryAlpha = alphaOr(primaryAlpha, 1f);
             secondaryAlpha = alphaOr(secondaryAlpha, primaryAlpha);
-            // The cap is what the foreground can really reach for this ink (its own alpha: no boost).
             secondaryCap = Float.isFinite(secondaryCap) ? Math.max(secondaryAlpha, Math.min(1f, secondaryCap)) : secondaryAlpha;
         }
         public Ink(boolean light, float code, float primaryAlpha, float secondaryCode, float secondaryAlpha) {
@@ -77,52 +101,88 @@ public final class ShadeInkPolicy {
     }
 
     /**
-     * Backdrop under a text region as the identity material composes it: sRGB code values (0-1)
-     * with their weights (area). Empty: the region is not on the capture.
+     * Backdrop under a text region as the identity material composes it: luminance as sRGB codes (0-1)
+     * with their weights. Sorted once at construction (no allocation when scored).
      */
-    public record Region(float[] code, float[] weight) {
-        public Region {
-            code = code == null ? new float[0] : code.clone();
-            weight = weight == null ? new float[0] : weight.clone();
-            if (weight.length != code.length) {
-                float[] w = new float[code.length];
-                Arrays.fill(w, 1f);
-                weight = w;
+    public static final class Region {
+        final float[] code, weight;
+        final float total;
+        public Region(float[] code, float[] weight) {
+            int n = code == null ? 0 : code.length;
+            float[] c = new float[n], w = new float[n];
+            for (int i = 0; i < n; i++) {
+                c[i] = clamp(code[i]);
+                w[i] = weight != null && weight.length == n ? Math.max(0f, finiteOr(weight[i], 0f)) : 1f;
             }
+            // Sort by code (insertion: regions hold at most ~100 samples), weights along.
+            for (int i = 1; i < n; i++) {
+                float kc = c[i], kw = w[i];
+                int j = i - 1;
+                while (j >= 0 && c[j] > kc) { c[j + 1] = c[j]; w[j + 1] = w[j]; j--; }
+                c[j + 1] = kc; w[j + 1] = kw;
+            }
+            float t = 0f;
+            for (float x : w) t += x;
+            this.code = c; this.weight = w; this.total = t;
         }
         public static Region uniform(float code) { return new Region(new float[]{code}, new float[]{1f}); }
-        public boolean empty() {
-            for (float w : weight) if (w > 0f) return false;
-            return true;
+        public boolean empty() { return !(total > 0f); }
+        public int size() { return code.length; }
+        public float[] codes() { return code.clone(); }
+        /** The weighted {@code q} quantile of the codes (lower: the darker side). */
+        public float quantile(float q) {
+            if (empty()) return Float.NaN;
+            float rank = Math.max(0f, Math.min(1f, q)) * total, seen = 0f;
+            for (int i = 0; i < code.length; i++) {
+                seen += weight[i];
+                if (seen >= rank && weight[i] > 0f) return code[i];
+            }
+            return code[code.length - 1];
         }
     }
 
     /**
-     * One card: {@code key} identifies its row for the caller; {@code relevance} is its text area
-     * share (or 1); {@code measured} whether the regions come from the card's real text views (true)
-     * or from the projected resting layout (false: never enough for an optical correction).
+     * One card. {@code key}: its row for the caller. {@code relevance}: its weight (normalised by the
+     * policy). {@code measured}: regions from the card's real text views (true) or the projected
+     * resting layout (false: never enough for an optical correction). {@code known}: its regions were
+     * on the capture (false: unknown, excluded and reported).
      */
-    public record Card(long key, Region primary, Region secondary, float relevance, boolean measured) {
+    public record Card(long key, Region primary, Region secondary, float relevance, boolean measured, boolean known) {
         public Card {
             relevance = Float.isFinite(relevance) && relevance > 0f ? relevance : 1f;
+            if (primary == null) primary = new Region(null, null);
+            if (secondary == null) secondary = new Region(null, null);
+            known = known && !(primary.empty() && secondary.empty());
+        }
+        public Card(long key, Region primary, Region secondary, float relevance, boolean measured) {
+            this(key, primary, secondary, relevance, measured, true);
         }
     }
 
     /** One card under one polarity. {@code gain}: the correction (1: identity). */
     public record CardResult(long key, float primaryContrast, float secondaryContrast, float secondaryAlpha,
-                             boolean legible, float gain, float residual, boolean severe) {
+                             boolean legible, float gain, float residual, boolean severe, boolean known) {
         public boolean corrected() { return gain != 1f; }
+        /** The contrast of the card's main text: its primary, or its secondary when it has no primary. */
+        public float main() { return Float.isFinite(primaryContrast) ? primaryContrast : secondaryContrast; }
     }
 
-    /** One polarity for the whole set. */
+    /** One polarity for the whole set, at identity. */
     public record Candidate(boolean lightInk, boolean legible, float secondaryAlpha, List<CardResult> cards,
-                            float residual, int severe, float cost, int modified, float worstPrimary) { }
+                            float residual, int severe, float severeShare, float typical, float worstPrimary,
+                            float coverage) {
+        /** Kept for log compatibility: identity candidates carry no correction. */
+        public int modified() {
+            int n = 0;
+            for (CardResult c : cards) if (c.corrected()) n++;
+            return n;
+        }
+    }
 
     /** The decision. {@code reason}: why this polarity; {@code light}/{@code dark}: both candidates. */
     public record Decision(boolean lightInk, float secondaryAlpha, List<CardResult> cards, String reason,
                            Candidate light, Candidate dark) {
         public Candidate chosen() { return lightInk ? light : dark; }
-        /** The correction of {@code key} (1 when the card is unknown or legible). */
         public float gain(long key) {
             for (CardResult c : cards) if (c.key == key) return c.gain;
             return 1f;
@@ -135,13 +195,13 @@ public final class ShadeInkPolicy {
         public String describe() {
             Candidate c = chosen();
             return String.format(java.util.Locale.ROOT,
-                    "ink=%s reason=%s cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d"
-                            + " light[ok=%s worst=%.2f res=%.4f sev=%d cost=%.4f mod=%d]"
-                            + " dark[ok=%s worst=%.2f res=%.4f sev=%d cost=%.4f mod=%d]",
+                    "ink=%s reason=%s cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d coverage=%.2f"
+                            + " light[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d]"
+                            + " dark[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d]",
                     lightInk ? "light" : "dark", reason, cards.size(), correctedCards(), secondaryAlpha,
-                    c.residual, c.severe,
-                    light.legible, light.worstPrimary, light.residual, light.severe, light.cost, light.modified,
-                    dark.legible, dark.worstPrimary, dark.residual, dark.severe, dark.cost, dark.modified);
+                    c.residual, c.severe, c.coverage,
+                    light.legible, light.worstPrimary, light.typical, light.severeShare, light.residual, light.severe,
+                    dark.legible, dark.worstPrimary, dark.typical, dark.severeShare, dark.residual, dark.severe);
         }
     }
 
@@ -163,142 +223,187 @@ public final class ShadeInkPolicy {
         return RegionalTone.linearToSrgb(Math.min(1f, Math.max(0f, y)));
     }
 
-    /** The contrast {@link #COVERAGE} of the region's weighted samples reach (+inf for an empty region). */
+    /**
+     * The contrast {@link #COVERAGE} of the region's weighted samples reach (NaN for an empty region:
+     * no text of that kind, never "legible by default"). Exact and allocation-free: over the codes
+     * (sorted once in {@link Region}) the contrast is unimodal, 1 where the gained backdrop equals the
+     * ink's blended colour and rising monotonically on each side, so the contrasts in ascending order
+     * are the merge of the two sides walked outwards from that pivot.
+     */
     public static float score(Region r, float ink, float alpha, float gain) {
+        if (r.empty()) return Float.NaN;
         int n = r.code.length;
-        float[] c = new float[n];
-        float total = 0f;
-        Integer[] order = new Integer[n];
-        for (int i = 0; i < n; i++) {
-            c[i] = contrast(ink, alpha, gained(r.code[i], gain));
-            order[i] = i;
-            total += Math.max(0f, r.weight[i]);
+        float target = clamp(ink);
+        int pivot = 0;
+        while (pivot < n && gained(r.code[pivot], gain) < target) pivot++;
+        int lo = pivot - 1, hi = pivot;
+        float rank = (1f - COVERAGE) * r.total, seen = 0f, last = Float.NaN;
+        while (lo >= 0 || hi < n) {
+            float cl = lo >= 0 ? contrast(ink, alpha, gained(r.code[lo], gain)) : Float.POSITIVE_INFINITY;
+            float ch = hi < n ? contrast(ink, alpha, gained(r.code[hi], gain)) : Float.POSITIVE_INFINITY;
+            int i;
+            if (cl <= ch) { i = lo--; last = cl; } else { i = hi++; last = ch; }
+            seen += r.weight[i];
+            if (seen > rank) return last;
         }
-        if (!(total > 0f)) return Float.POSITIVE_INFINITY;
-        Arrays.sort(order, (a, b) -> Float.compare(c[a], c[b]));
-        float rank = (1f - COVERAGE) * total, seen = 0f;
-        for (Integer i : order) {
-            seen += Math.max(0f, r.weight[i]);
-            if (seen > rank) return c[i];
-        }
-        return c[order[n - 1]];
+        return last;
     }
 
     // ---- per card ----
 
-    /** Smallest secondary opacity in [base, cap] reaching {@link #TARGET} (cap when it cannot). */
-    static float secondaryAlpha(Region r, Ink ink, float gain) {
+    /** Smallest secondary opacity in [base, cap] reaching {@link #SECONDARY_MIN} (cap when it cannot). */
+    static float secondaryAlpha(Region r, Ink ink) {
         float base = ink.secondaryAlpha;
-        if (r.empty() || score(r, ink.secondaryCode, base, gain) >= TARGET) return base;
+        if (r.empty() || ink.secondaryCap <= base) return base;
+        if (score(r, ink.secondaryCode, base, 1f) >= SECONDARY_MIN) return base;
         float cap = ink.secondaryCap;
-        if (score(r, ink.secondaryCode, cap, gain) < TARGET) return cap;
+        if (score(r, ink.secondaryCode, cap, 1f) < SECONDARY_MIN) return cap;
         float lo = base, hi = cap;
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 12; i++) {
             float mid = (lo + hi) * .5f;
-            if (score(r, ink.secondaryCode, mid, gain) >= TARGET) hi = mid; else lo = mid;
+            if (score(r, ink.secondaryCode, mid, 1f) >= SECONDARY_MIN) hi = mid; else lo = mid;
         }
         return hi;
     }
 
-    private static boolean legible(float primary, float secondary) {
-        return primary >= TARGET && secondary >= SECONDARY_MIN;
-    }
-
-    /** ln-ratio shortfall of a card (0: legible). */
-    private static float residual(float primary, float secondary) {
-        float d = 0f;
-        if (primary < TARGET) d += (float) Math.log(TARGET / Math.max(1f, primary));
-        if (secondary < SECONDARY_MIN) d += (float) Math.log(SECONDARY_MIN / Math.max(1f, secondary));
-        return d;
+    private static float shortfall(float have, float want) {
+        return Float.isFinite(have) && have < want ? (float) Math.log(want / Math.max(1f, have)) : 0f;
     }
 
     /** A card at gain {@code g} with the secondary opacity {@code alpha}. */
-    private static CardResult at(Card card, Ink ink, float alpha, float g) {
-        float p = card.primary.empty() ? Float.POSITIVE_INFINITY : score(card.primary, ink.code, ink.primaryAlpha, g);
-        float s = card.secondary.empty() ? Float.POSITIVE_INFINITY : score(card.secondary, ink.secondaryCode, alpha, g);
-        float res = residual(p, s);
-        return new CardResult(card.key, p, s, alpha, legible(p, s), g, res, p < SEVERE);
+    static CardResult at(Card card, Ink ink, float alpha, float g) {
+        if (!card.known) return new CardResult(card.key, Float.NaN, Float.NaN, alpha, false, 1f, 0f, false, false);
+        float p = score(card.primary, ink.code, ink.primaryAlpha, g);
+        float s = score(card.secondary, ink.secondaryCode, alpha, g);
+        float main = Float.isFinite(p) ? p : s;
+        boolean legible = (!Float.isFinite(p) || p >= TARGET) && (!Float.isFinite(s) || s >= SECONDARY_MIN);
+        float res = shortfall(p, TARGET) + shortfall(s, SECONDARY_MIN);
+        return new CardResult(card.key, p, s, alpha, legible, g, res, Float.isFinite(main) && main < SEVERE, true);
     }
 
     /**
-     * The smallest correction (|ln g|) within the budget that makes {@code card} legible under
-     * {@code ink}; the budget's bound when none does and the bound improves it; 1 when nothing helps.
+     * The exceptional correction of {@code card} under the decided {@code ink}: 1 unless the card is
+     * measured, known, its main text below {@link #CORRECTION_ELIGIBLE}, the direction is allowed
+     * (lift for dark ink; darken for light ink only with {@code allowDarken}), and the budget brings the
+     * main text to {@link #CORRECTION_ACCEPT}; then the smallest such gain (never the bound "because it
+     * reduces the residual").
      */
-    static float correction(Card card, Ink ink, float alpha) {
-        float bound = ink.light ? DARKEN_MIN : LIFT_MAX;
-        CardResult worst = at(card, ink, alpha, bound);
+    public static float correction(Card card, Ink ink, float alpha, boolean allowDarken) {
+        if (!card.measured || !card.known) return 1f;
+        if (ink.light && !allowDarken) return 1f;
         CardResult none = at(card, ink, alpha, 1f);
-        if (none.legible) return 1f;
-        if (!worst.legible) return worst.residual < none.residual - 1e-4f ? bound : 1f;
-        // Bisect on ln g between identity and the bound: legibility is monotone in the gain's direction.
+        float main = none.main();
+        if (!Float.isFinite(main) || main >= CORRECTION_ELIGIBLE) return 1f;
+        float bound = ink.light ? DARKEN_MIN : LIFT_MAX;
+        if (!(at(card, ink, alpha, bound).main() >= CORRECTION_ACCEPT)) return 1f;
         double lo = 0, hi = Math.log(bound);
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 16; i++) {
             double mid = (lo + hi) * .5;
-            if (at(card, ink, alpha, (float) Math.exp(mid)).legible) hi = mid; else lo = mid;
+            if (at(card, ink, alpha, (float) Math.exp(mid)).main() >= CORRECTION_ACCEPT) hi = mid; else lo = mid;
         }
-        return (float) Math.exp(hi);
+        return Math.abs(hi) < IDENTITY_DEADBAND ? 1f : (float) Math.exp(hi);
     }
 
-    /** Evaluates one polarity for every card. */
-    public static Candidate evaluate(List<Card> cards, Ink ink, boolean allowCorrection) {
-        // One secondary opacity for the whole panel (one hierarchy): the highest any card needs.
+    /** Evaluates one polarity for every card at identity (no correction). */
+    public static Candidate evaluate(List<Card> cards, Ink ink) {
+        // One secondary opacity for the whole panel (one hierarchy): the highest any known card needs.
         float alpha = ink.secondaryAlpha;
-        for (Card c : cards) if (!c.secondary.empty()) alpha = Math.max(alpha, secondaryAlpha(c.secondary, ink, 1f));
+        for (Card c : cards) if (c.known && !c.secondary.empty()) alpha = Math.max(alpha, secondaryAlpha(c.secondary, ink));
         List<CardResult> out = new ArrayList<>(cards.size());
-        float residual = 0f, cost = 0f, worst = Float.POSITIVE_INFINITY;
-        int severe = 0, modified = 0;
+        float weight = 0f, severeWeight = 0f, residual = 0f, worst = Float.POSITIVE_INFINITY;
+        int severe = 0, known = 0;
         boolean all = true;
+        float[] mains = new float[cards.size()], mainW = new float[cards.size()];
+        int m = 0;
         for (Card c : cards) {
             CardResult r = at(c, ink, alpha, 1f);
-            if (!r.legible && allowCorrection && c.measured) {
-                float g = correction(c, ink, alpha);
-                if (Math.abs(Math.log(g)) >= IDENTITY_DEADBAND) r = at(c, ink, alpha, g);
-            }
             out.add(r);
+            if (!r.known) continue;
+            known++;
+            weight += c.relevance;
             all &= r.legible;
             residual += r.residual * c.relevance;
-            if (r.severe) severe++;
-            if (r.corrected()) { modified++; cost += (float) Math.abs(Math.log(r.gain)) * c.relevance; }
-            worst = Math.min(worst, r.primaryContrast);
+            if (r.severe) { severe++; severeWeight += c.relevance; }
+            float main = r.main();
+            if (Float.isFinite(main)) { worst = Math.min(worst, main); mains[m] = main; mainW[m++] = c.relevance; }
         }
-        boolean identityLegible = all && modified == 0;
-        return new Candidate(ink.light, identityLegible, alpha, java.util.Collections.unmodifiableList(out),
-                residual, severe, cost, modified, worst);
+        float share = weight > 0f ? severeWeight / weight : 0f;
+        float typical = weightedMedian(mains, mainW, m);
+        float coverage = cards.isEmpty() ? 0f : known / (float) cards.size();
+        return new Candidate(ink.light, all && known > 0, alpha, java.util.Collections.unmodifiableList(out),
+                weight > 0f ? residual / weight : 0f, severe, share, typical, worst, coverage);
+    }
+
+    private static float weightedMedian(float[] v, float[] w, int n) {
+        if (n == 0) return Float.NaN;
+        float[] c = Arrays.copyOf(v, n), ww = Arrays.copyOf(w, n);
+        for (int i = 1; i < n; i++) {
+            float kc = c[i], kw = ww[i];
+            int j = i - 1;
+            while (j >= 0 && c[j] > kc) { c[j + 1] = c[j]; ww[j + 1] = ww[j]; j--; }
+            c[j + 1] = kc; ww[j + 1] = kw;
+        }
+        float total = 0f;
+        for (int i = 0; i < n; i++) total += ww[i];
+        float seen = 0f;
+        for (int i = 0; i < n; i++) { seen += ww[i]; if (seen >= total * .5f) return c[i]; }
+        return c[n - 1];
+    }
+
+    /** Whether {@code alt} justifies leaving {@code kept} (see {@link #DEPART_SEVERE_SHARE}). */
+    public static boolean departs(Candidate kept, Candidate alt) {
+        if (!(kept.severeShare >= DEPART_SEVERE_SHARE)) return false;
+        if (!(alt.severeShare * DEPART_RELIEF < kept.severeShare)) return false;
+        if (!Float.isFinite(alt.typical)) return false;
+        float k = Float.isFinite(kept.typical) ? kept.typical : 1f;
+        return alt.typical >= k * DEPART_TYPICAL;
     }
 
     /**
-     * The joint decision. {@code current}: the polarity in use (null at an opening: no stability
-     * preference); {@code nativeLight}: the theme's own polarity (the last tie-break).
+     * The polarity decision of an opening (identity material, no correction): the {@code kept} ink
+     * (native at an opening, the applied one in a session revision) unless it {@link #departs}.
      */
-    public static Decision decide(List<Card> cards, Ink light, Ink dark, Boolean current, boolean nativeLight,
-                                  boolean allowCorrection) {
+    public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
         if (cards == null) cards = List.of();
-        Candidate l = evaluate(cards, light, allowCorrection), d = evaluate(cards, dark, allowCorrection);
-        Boolean pick;
+        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
+        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
+        boolean pick;
         String reason;
-        if (cards.isEmpty()) { pick = current != null ? current : nativeLight; reason = "noEvidence"; }
-        else if (l.legible && d.legible) {
-            pick = current != null ? current : l.worstPrimary >= d.worstPrimary ? Boolean.TRUE : Boolean.FALSE;
-            reason = current != null ? "bothLegible:stable" : "bothLegible:margin";
-        } else if (l.legible) { pick = true; reason = "lightLegible"; }
-        else if (d.legible) { pick = false; reason = "darkLegible"; }
-        else {
-            int cmp = rank(l, d);
-            if (cmp == 0) { pick = current != null ? current : nativeLight; reason = "neither:tie"; }
-            else { pick = cmp < 0; reason = "neither:" + (cmp < 0 ? "light" : "dark") + "Better"; }
-        }
+        if (cards.isEmpty()) { pick = keptLight; reason = "noEvidence"; }
+        else if (kept.coverage < MIN_COVERAGE) { pick = keptLight; reason = "insufficient"; }
+        else if (kept.legible) { pick = keptLight; reason = "kept:legible"; }
+        else if (kept.severe == 0) { pick = keptLight; reason = "kept:tolerable"; }
+        else if (departs(kept, alt)) { pick = !keptLight; reason = "depart:keptSevere"; }
+        else { pick = keptLight; reason = "kept:alternativeNotBetter"; }
         Candidate c = pick ? l : d;
         return new Decision(pick, c.secondaryAlpha, c.cards, reason, l, d);
     }
 
-    /** &lt; 0: {@code a} is the better polarity; &gt; 0: {@code b}; 0: equal within tolerance. */
-    static int rank(Candidate a, Candidate b) {
-        if (a.severe != b.severe) return Integer.compare(a.severe, b.severe);
-        if (Math.abs(a.residual - b.residual) > RESIDUAL_TOLERANCE) return Float.compare(a.residual, b.residual);
-        if (Math.abs(a.cost - b.cost) > RESIDUAL_TOLERANCE) return Float.compare(a.cost, b.cost);
-        return Integer.compare(a.modified, b.modified);
+    /** The applied polarity {@code ink} at identity, as a decision (for its corrections). */
+    public static Decision applied(List<Card> cards, Ink ink) {
+        Candidate c = evaluate(cards == null ? List.of() : cards, ink);
+        return new Decision(ink.light, c.secondaryAlpha, c.cards, "applied", c, c);
+    }
+
+    /**
+     * The exceptional corrections of an already decided polarity: one gain per card (1 for most),
+     * computed only for that polarity. Returns a decision with the corrected results; the polarity,
+     * the reason and the candidates are unchanged.
+     */
+    public static Decision withCorrections(Decision d, List<Card> cards, Ink ink, boolean allowDarken) {
+        if (d == null || cards == null || ink.light != d.lightInk()) return d;
+        List<CardResult> out = new ArrayList<>(d.cards().size());
+        for (int i = 0; i < cards.size() && i < d.cards().size(); i++) {
+            Card c = cards.get(i);
+            CardResult r = d.cards().get(i);
+            float g = correction(c, ink, d.secondaryAlpha(), allowDarken);
+            out.add(g == 1f ? r : at(c, ink, d.secondaryAlpha(), g));
+        }
+        return new Decision(d.lightInk(), d.secondaryAlpha(), java.util.Collections.unmodifiableList(out), d.reason(),
+                d.light(), d.dark());
     }
 
     static float clamp(float v) { return Float.isFinite(v) ? Math.max(0f, Math.min(1f, v)) : 0f; }
+    private static float finiteOr(float v, float f) { return Float.isFinite(v) ? v : f; }
     private static float alphaOr(float a, float fallback) { return Float.isFinite(a) && a > 0f ? Math.min(1f, a) : fallback; }
 }

@@ -85,13 +85,43 @@ public final class HeadsUpHooks {
             new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkState();
     /** The stack's rows from the last {@link #stackRegion}: {key, left, top, right, bottom} (resting place). */
     private final List<int[]> stackRows = new ArrayList<>();
+    /** The stack children of {@link #stackRows}, same order (union of measured and projected evidence). */
+    private final List<View> stackRowViews = new ArrayList<>();
     private long inkLoggedAt;
+    /** The ink-relevant configuration the current plan was acquired with (a change re-plans, once). */
+    private String inkPlanKey = "";
+    /** Media rows by structure, cached per opening (a row's media role does not change while open). */
+    private final java.util.Map<View, Boolean> mediaRows = new java.util.WeakHashMap<>();
+    private int mediaRowsGeneration = -1;
+    /** Last evidence population (SHADE_INK_EVIDENCE): measured, projected, merged, unknown. */
+    private String inkPopulation = "none";
     /** Whether the unlocked shade runs the ink-only policy (debug.oulg.shadeinkonly). */
     private static boolean inkRoute() { return Tuning.get().shadeInkOnly; }
     /** Whether an exceptional correction may be offered at all: policy flag and the fine transport. */
     private static boolean inkCorrectionAllowed() {
         Tuning t = Tuning.get();
         return t.shadeExceptional && t.sfShadeTonemapFine;
+    }
+    /**
+     * Darkening a light-ink card's body (the R2 penumbra "semi-veil" in the middle of the cards) is not
+     * offered: the body multiply keeps the rim and reads as a dark layer even at moderate gains. Only
+     * the lift of a dark-ink card remains as the exceptional correction.
+     */
+    static final boolean INK_ALLOW_DARKEN = false;
+    /** The inputs a plan depends on beyond the backdrop: changing one is an explicit re-plan. */
+    private static String inkConfigKey() {
+        Tuning t = Tuning.get();
+        return t.shadeInkOnly + "/" + t.shadeExceptional + "/" + t.sfShadeTonemapFine + "/" + ShadeTone.lightText();
+    }
+    /** Whether {@code row} hosts the media player (structure, cached for the opening). */
+    private boolean mediaRow(View row) {
+        if (row == null) return false;
+        if (mediaRowsGeneration != shadeOpens) { mediaRows.clear(); mediaRowsGeneration = shadeOpens; }
+        Boolean known = mediaRows.get(row);
+        if (known != null) return known || MediaArtGlass.shadeArtAlpha(row) < .999f;
+        boolean m = MediaArtGlass.shadeMediaRow(row);
+        mediaRows.put(row, m);
+        return m || MediaArtGlass.shadeArtAlpha(row) < .999f;
     }
 
     private static ShadePerceptualPolicy.Sample shadeSample(ToneGrid grid) {
@@ -172,7 +202,7 @@ public final class HeadsUpHooks {
             Object clipTopObj = Reflect.read(c, "mClipTopAmount");
             int clipTop = clipTopObj instanceof Integer ? Math.max(0, (Integer) clipTopObj) : 0;
             if (drawn - clipTop <= 0) continue;
-            boolean isMedia = MediaArtGlass.shadeArtAlpha(c) < .999f;
+            boolean isMedia = mediaRow(c);
             int rowTop = stackOrigin + c.getTop() + Math.round(c.getTranslationY());
             rowTops[eligible] = rowTop;
             rowHeights[eligible] = drawn;
@@ -228,6 +258,7 @@ public final class HeadsUpHooks {
     private void recordStackRows(ViewGroup stack, int[] xy, int stackOrigin, int[] rowTops, int[] rowHeights,
                                  boolean[] rowMedia, int eligible, boolean resting) {
         stackRows.clear();
+        stackRowViews.clear();
         int[] tops = rowTops;
         if (resting) {
             Object ambient = Reflect.read(stack, "mAmbientState");
@@ -249,71 +280,121 @@ public final class HeadsUpHooks {
             int drawn = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowHeight(
                     c.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
             if (drawn != rowHeights[k]) continue;
-            if (!rowMedia[k]) stackRows.add(new int[]{System.identityHashCode(c), xy[0], tops[k], xy[0] + stack.getWidth(), tops[k] + drawn});
+            if (!rowMedia[k]) {
+                stackRows.add(new int[]{System.identityHashCode(c), xy[0], tops[k], xy[0] + stack.getWidth(), tops[k] + drawn});
+                stackRowViews.add(c);
+            }
             k++;
         }
     }
 
-    /** The identity body for the ink policy's evidence (native tint, fill and Body brightness). */
+    /**
+     * The identity body for the ink policy's evidence (native tint, fill and Body brightness), per
+     * channel over the cell's colour, as relative luminance: the same material for both inks.
+     */
     private ShadeInkEvidence.Compose inkCompose() {
         ShadePerceptualPolicy.Model model = shadeModel();
         float w = shadePolicy.bodyWeight();
         float weight = Float.isFinite(w) ? w : 0f;
-        return code -> ShadePerceptualPolicy.identityBody(code, model, weight);
+        return (r, g, b) -> ShadePerceptualPolicy.identityBodyLuminance(r, g, b, model, weight);
     }
 
     /**
-     * PR239 WP3: the ink policy's cards. Measured: the visible shade cards' real text (this opening's,
-     * not media-art owned). Otherwise projected: the stack's resting rows. Otherwise the whole capture
-     * as one projected card. {@code nativeInk[0..1]}: the weakest secondary measured (code, alpha).
+     * Shade contrast after #239: the ink policy's population, one entry per semantic surface.
+     * Measured: the visible shade cards' real text (this opening's; media rows excluded by structure).
+     * Projected: every resting stack row (media reserved, not scored) that no measured row covers
+     * (the row itself or one of its children, e.g. a group's child rows): a partly measured stack is
+     * merged by identity, never thrown away. Otherwise the whole capture as one projected card.
+     * {@code nativeInk[0..1]}: the weakest native secondary measured (code, alpha).
      */
     private List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> inkEvidence(ToneGrid grid, float[] nativeInk) {
         List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards = new ArrayList<>();
         nativeInk[0] = Float.NaN; nativeInk[1] = Float.NaN;
+        inkPopulation = "none";
         if (grid == null) return cards;
         ShadeInkEvidence.Compose compose = inkCompose();
         boolean nativeLight = ShadeTone.lightText();
         float weakest = Float.POSITIVE_INFINITY;
+        int measured = 0, projected = 0, unknown = 0, covered = 0;
         if (grid.spatial()) {
+            List<View> measuredRows = new ArrayList<>();
+            java.util.Set<View> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             for (State st : stateSnapshot()) {
                 View r = st.row.get();
                 if (st.pill || r == null || !SURFACE_SHADE.equals(st.toneSurface) || st.toneOpen != shadeOpens
-                        || MediaArtGlass.shadeArtAlpha(r) < .999f) continue;
-                ShadeInkEvidence.Text text = ShadeInkEvidence.measure(r, st.swapped, nativeLight);
+                        || mediaRow(r) || !seen.add(r)) continue;
+                ShadeInkEvidence.Text text = ShadeInkEvidence.measure(r, nativeLight);
                 if (text.empty()) continue;
-                cards.add(new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card(System.identityHashCode(r),
-                        ShadeInkEvidence.region(grid, text.primary, compose), ShadeInkEvidence.region(grid, text.secondary, compose),
-                        Math.max(1f, text.area), true));
+                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
+                        ShadeInkEvidence.card(System.identityHashCode(r), grid, text.primary, text.secondary, compose, true);
+                cards.add(card);
+                measuredRows.add(r);
+                measured++;
+                if (!card.known()) unknown++;
                 if (Float.isFinite(text.secondaryAlpha)) {
                     float strength = text.secondaryAlpha * (1f - Math.abs(text.secondaryCode - (nativeLight ? 1f : 0x1d / 255f)));
                     if (strength < weakest) { weakest = strength; nativeInk[0] = text.secondaryCode; nativeInk[1] = text.secondaryAlpha; }
                 }
             }
-            if (cards.isEmpty()) {
-                if (stackRows.isEmpty()) stackRegion(grid);
-                for (int[] row : stackRows) {
-                    List<int[]> primary = new ArrayList<>(1), secondary = new ArrayList<>(1);
-                    ShadeInkEvidence.projected(row[1], row[2], row[3], row[4], primary, secondary);
-                    if (primary.isEmpty()) continue;
-                    cards.add(new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card(row[0],
-                            ShadeInkEvidence.region(grid, primary, compose), ShadeInkEvidence.region(grid, secondary, compose),
-                            (float) (row[3] - row[1]) * (row[4] - row[2]), false));
-                }
+            stackRegion(grid);
+            for (int i = 0; i < stackRows.size() && i < stackRowViews.size(); i++) {
+                View c = stackRowViews.get(i);
+                if (coveredByMeasured(c, measuredRows)) { covered++; continue; }
+                int[] row = stackRows.get(i);
+                List<int[]> primary = new ArrayList<>(1), secondary = new ArrayList<>(1);
+                ShadeInkEvidence.projected(row[1], row[2], row[3], row[4], primary, secondary);
+                if (primary.isEmpty()) continue;
+                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
+                        ShadeInkEvidence.card(row[0], grid, primary, secondary, compose, false);
+                cards.add(card);
+                projected++;
+                if (!card.known()) unknown++;
             }
         }
         if (cards.isEmpty()) {
-            float whole = grid.whole();
+            float y = grid.meanLuminance(new int[]{0, grid.top, Math.max(1, grid.right()), grid.bottom()});
+            float whole = Float.isFinite(y) ? io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.linearToSrgb(y) : grid.whole();
             if (Float.isFinite(whole) && whole >= 0f) {
                 io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Region all =
-                        io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Region.uniform(compose.body(whole));
+                        io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Region.uniform(compose.body(whole, whole, whole));
                 cards.add(new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card(0, all, all, 1f, false));
+                inkPopulation = "whole";
+                return cards;
             }
         }
+        inkPopulation = "measured=" + measured + " projected=" + projected + " coveredRows=" + covered
+                + " unknown=" + unknown + " merged=" + (measured > 0 && projected > 0) + " stackRows=" + stackRows.size();
         return cards;
+    }
+
+    /** Whether a measured row is {@code stackChild} or inside it (group children). */
+    private static boolean coveredByMeasured(View stackChild, List<View> measuredRows) {
+        for (View r : measuredRows) {
+            for (View v = r; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+                if (v == stackChild) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The baseline lattice's rectangle: the stack's region at the acquisition, else the capture. */
+    private int[] inkBaselineRect(ToneGrid grid) {
+        int[] region = stackRegion(grid);
+        if (region != null) return region;
+        return new int[]{0, grid.top, Math.max(1, grid.right()), grid.bottom()};
     }
 
     /** SHADE_INK_DECISION / SHADE_INK_SAMPLE: bounded (decisions always, samples at most every 250 ms). */
     private void logInk(String what, ToneGrid grid, boolean force) {
+        logInk(what, grid, force, null);
+    }
+    /**
+     * Compact, no text: decision/sample with the plan's reason, baseline id, the comparable backdrop
+     * delta, the evidence population and its clock domain ({@code captured}: capture uptime; {@code t}
+     * of the Probe line is the log clock). Per card: main/secondary contrast at identity, requested gain
+     * and committed target.
+     */
+    private void logInk(String what, ToneGrid grid, boolean force, String cause) {
         io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Decision d = inkState.last();
         long now = android.os.SystemClock.uptimeMillis();
         if (d == null || (!force && now - inkLoggedAt < 250)) return;
@@ -327,7 +408,13 @@ public final class HeadsUpHooks {
         }
         Probe.log(what, "generation=" + shadeOpens + " captured=" + grid.takenAt + " age=" + (now - grid.takenAt)
                 + " note=" + inkState.note() + " applied=" + (inkState.lightInk() == null ? "none" : inkState.lightInk() ? "light" : "dark")
-                + " floor=" + Foreground.textAlphaFloor + " allow=" + inkCorrectionAllowed()
+                + " floor=" + Foreground.textAlphaFloor + " allow=" + inkCorrectionAllowed() + " darken=" + INK_ALLOW_DARKEN
+                + " plan=" + inkState.planReason() + " revisions=" + inkState.revisions() + " exceptions=" + inkState.exceptions()
+                + " baseline=" + (inkState.baseline() == null ? "none" : inkState.baseline().id())
+                + " delta=[" + (inkState.lastDelta() == null ? "none" : inkState.lastDelta().describe()) + "]"
+                + " evidence=[" + inkPopulation + "] cause=" + (cause == null ? "-" : cause)
+                + " tFromOpen=" + (shadeOpenAt == 0 ? -1 : now - shadeOpenAt) + " earlyDraws=" + shadeEarlyDraws
+                + " material=identity tint=" + Integer.toHexString(spec.shadeDarkFill) + "/sem" + Tuning.get().semAlpha
                 + " " + d.describe() + " cards=[" + gains + "]");
     }
 
@@ -375,7 +462,7 @@ public final class HeadsUpHooks {
                     .append(" h=").append(c.getHeight()).append(" actual=").append(Reflect.read(c, "mActualHeight"))
                     .append(" clipTop=").append(Reflect.read(c, "mClipTopAmount"))
                     .append(" target=").append(target).append(" screenY=").append(at[1])
-                    .append(" media=").append(MediaArtGlass.shadeArtAlpha(c) < .999f).append("; ");
+                    .append(" media=").append(mediaRow(c)).append("; ");
         }
         Probe.log("SHADE_STACK_GEOMETRY", sb.append(']').toString());
     }
@@ -1748,15 +1835,27 @@ public final class HeadsUpHooks {
                 ShadePerceptualPolicy.Sample sample = shadeSample(grid, stackRegion(grid));
                 shadePolicy.panelDim(false, 1f);
                 shadePolicy.start(sample, Material.ink(false, !ShadeTone.lightText()), shadeModel());
-                float[] nativeInk = new float[2];
-                List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards = inkEvidence(grid, nativeInk);
-                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Ink[] inks =
-                        ShadeInkEvidence.inks(ShadeTone.lightText(), nativeInk[0], nativeInk[1]);
-                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Decision d =
-                        inkState.acquire(shadeOpens, cards, inks[0], inks[1], ShadeTone.lightText(), grid.takenAt);
-                accepted = Material.ink(d.lightInk() != ShadeTone.lightText(), !d.lightInk());
+                // Shade contrast after #239: ONE plan per opening. A repeated adoption of the same
+                // generation (tuning publication, config callback, a later palette commit) keeps it;
+                // only a change of the ink-relevant configuration (inkConfigKey) re-plans, once, logged.
+                String key = inkConfigKey();
+                boolean replan = !inkState.planned(shadeOpens) || !key.equals(inkPlanKey);
+                if (replan) {
+                    String cause = inkState.planned(shadeOpens) ? "config:" + state : "opening:" + state;
+                    float[] nativeInk = new float[2];
+                    List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards = inkEvidence(grid, nativeInk);
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Ink[] inks =
+                            ShadeInkEvidence.inks(ShadeTone.lightText(), nativeInk[0], nativeInk[1]);
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline baseline =
+                            io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkBaselineRect(grid));
+                    inkState.acquire(shadeOpens, cards, inks[0], inks[1], ShadeTone.lightText(), grid.takenAt, baseline);
+                    inkPlanKey = key;
+                    logInk("SHADE_INK_DECISION", grid, true, cause);
+                } else if (Probe.trace) Probe.log("SHADE_INK_PLAN_KEPT", "generation=" + shadeOpens + " state=" + state
+                        + " plan=" + inkState.planReason() + " revisions=" + inkState.revisions());
+                boolean light = inkState.lightInk();
+                accepted = Material.ink(light != ShadeTone.lightText(), !light);
                 applyInkFloor();
-                logInk("SHADE_INK_DECISION", grid, true);
                 logSpatial("opening", sample, accepted);
             } else if (accepted == null) {
                 configureShadePolicy();
@@ -2567,26 +2666,33 @@ public final class HeadsUpHooks {
      */
     private void offerInk(ToneGrid grid, String source) {
         ShadePerceptualPolicy.Sample sample = shadeSample(grid, stackRegion(grid));
+        // Body brightness keeps its own optical tracking; it is never evidence of a backdrop change.
         shadePolicy.observe(sample);
         long now = android.os.SystemClock.uptimeMillis();
         float[] nativeInk = new float[2];
         List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards = inkEvidence(grid, nativeInk);
         io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Ink[] inks =
                 ShadeInkEvidence.inks(ShadeTone.lightText(), nativeInk[0], nativeInk[1]);
-        // Reliable: fresh (R5g freshness) and not the fallback whole-capture card.
-        boolean reliable = now - grid.takenAt <= io.github.igorcv88.oneuiliquidglass.glass.CardBasis.FRESH_MS && !(cards.size() == 1 && cards.get(0).key() == 0);
-        boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], ShadeTone.lightText(), grid.takenAt,
-                reliable, inkCorrectionAllowed());
-        applyInkFloor();
+        io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline base = inkState.baseline();
+        io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline lattice = base == null ? null
+                : io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, base.rect());
+        // Reliable: fresh (R5g freshness), two-dimensional, of this opening, not the whole-capture fallback.
+        boolean reliable = now - grid.takenAt <= io.github.igorcv88.oneuiliquidglass.glass.CardBasis.FRESH_MS
+                && grid.spatial() && grid.generation == shadeOpens
+                && !(cards.size() == 1 && cards.get(0).key() == 0);
+        boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], grid.takenAt, lattice,
+                reliable, inkCorrectionAllowed(), INK_ALLOW_DARKEN);
         if (changed) {
-            logInk("SHADE_INK_DECISION", grid, true);
+            // Atomic: foreground polarity, its secondary floor and (identity) material in one commit.
+            applyInkFloor();
+            logInk("SHADE_INK_DECISION", grid, true, source);
             boolean light = inkState.lightInk();
             Material m = Material.ink(light != ShadeTone.lightText(), !light);
             logSpatial("legibility", sample, m);
             adoptGrid(grid, "legibility", m.light, m);
             return;
         }
-        if (Probe.trace || inkState.switchPending()) logInk("SHADE_INK_SAMPLE", grid, false);
+        if (Probe.trace || inkState.switchPending()) logInk("SHADE_INK_SAMPLE", grid, false, source);
         if (shadePolicy.opticalRevision() != appliedOpticalRevision) applyShadeOptics(grid);
         else for (State st : stateSnapshot()) st.inkPass();
     }
@@ -3125,7 +3231,7 @@ public final class HeadsUpHooks {
             shadeExpanded = next; Probe.log("SHADE", "expanded=" + next);
             if (next) stopP3PopupWatch();
             // PR239 WP3: nothing of the opening's ink decision outlives it (secondary floor included).
-            if (!next) { inkState.reset(); Foreground.textAlphaFloor = 0; stackRows.clear(); }
+            if (!next) { inkState.reset(); inkPlanKey = ""; Foreground.textAlphaFloor = 0; stackRows.clear(); stackRowViews.clear(); }
             // A shade can reuse existing card drawables; switch their edge path before their
             // next draw. The compositor query is once per transition, never on the draw path.
             View colorAnchor = panelView == null ? null : panelView.get();
@@ -3826,7 +3932,7 @@ public final class HeadsUpHooks {
             View r = row.get(), b = background.get();
             boolean eligible = inkRoute() && !pill && r != null && b != null && SURFACE_SHADE.equals(toneSurface)
                     && toneOpen == shadeOpens && inkState.generation() == shadeOpens && !lockedShadeOpening()
-                    && MediaArtGlass.shadeArtAlpha(r) >= .999f;
+                    && !mediaRow(r);
             long key = r == null ? 0 : System.identityHashCode(r);
             float g = eligible ? inkState.gain(key, android.os.SystemClock.uptimeMillis()) : 1f;
             if (refloor && swapped && pendingSwap == null) setForeground(true);
@@ -4165,6 +4271,13 @@ public final class HeadsUpHooks {
             int veil = m.swap || !shade ? m.veil : ShadeTone.overNative(m.veil, nativeTint);
             if (darkNativeExtra != 0) veil = darkNativeExtra;
             boolean swapLight = m.swap && m.light && !identity;
+            if (identity && shade) {
+                // Shade contrast after #239: the material is the same for both inks (identity), so a
+                // change of ink is a pure foreground commit: at once, never held for a legacy veil
+                // ramp's midpoint (pendingSwap) nor replayed from a superseded one.
+                pendingSwap = null; pendingLightStyle = null;
+                setForeground(m.swap); setLightStyle(swapLight);
+            }
             int da = Math.abs((veil >>> 24) - (measuredVeil >>> 24));
             boolean sameColour = veil == 0 || measuredVeil == 0 || (veil & 0x00ffffff) == (measuredVeil & 0x00ffffff);
             if (veil == measuredVeil || (!transition && sameColour && da < 4 && m.swap == swapped)) {
@@ -4336,7 +4449,10 @@ public final class HeadsUpHooks {
             if (liveCardGlass != null || r == null || nativeMedia || !SURFACE_SHADE.equals(toneSurface)
                     || barState == null || barState != Eligibility.BAR_SHADE || lockedShadeOpening()) return scene;
             float alpha = MediaArtGlass.shadeArtAlpha(r);
-            if (alpha >= .999f) return scene;
+            // Shade contrast after #239: the player owns its foreground. While its art's alpha is not
+            // (yet) translucent, the stack's polarity never reaches its title and controls.
+            if (alpha >= .999f) return inkRoute() && mediaRow(r)
+                    ? io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.Decision.NATIVE : scene;
             mediaArtAlpha = alpha;
             mediaArtLuma = MediaArtGlass.shadeArtLumaNow(r);
             float glass = bodyMeasured ? io.github.igorcv88.oneuiliquidglass.glass.SurfaceInk.luma(bodyBackdrop[0], bodyBackdrop[1], bodyBackdrop[2]) : Float.NaN;

@@ -5,123 +5,254 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.Test;
 
-/** PR239 WP3: hysteresis, time smoothing and generation hygiene of the ink state. */
+/**
+ * Shade contrast after #239: one plan per opening. Replays of the R2 behaviour (generations 76-86)
+ * with representative fixtures: the R2 logs carry aggregated scores only, so the assertions are on
+ * states, times and populations, not on reconstructed pixels.
+ */
 public class ShadeInkStateTest {
     static final ShadeInkPolicy.Ink L = ShadeInkPolicyTest.LIGHT, D = ShadeInkPolicyTest.DARK;
+    static final int[] RECT = {0, 400, 1440, 2400};
 
-    static List<ShadeInkPolicy.Card> govBr(boolean measured) {
-        return List.of(ShadeInkPolicyTest.card(1, .65f, measured), ShadeInkPolicyTest.card(2, .72f, measured),
-                ShadeInkPolicyTest.card(3, .12f, measured));
+    /** A uniform backdrop lattice at relative luminance {@code y}. */
+    static ShadeBackdropBaseline lattice(float y, long captured) {
+        float[] v = new float[ShadeBackdropBaseline.COLS * ShadeBackdropBaseline.ROWS];
+        Arrays.fill(v, y);
+        return ShadeBackdropBaseline.of(RECT, v, captured);
     }
 
-    @Test public void acquisitionNeverCorrects() {
+    static ShadeInkState opened(List<ShadeInkPolicy.Card> cards, float backdrop, long t) {
         ShadeInkState s = new ShadeInkState();
-        s.acquire(7, govBr(true), L, D, true, 1000);
-        assertFalse(s.lightInk());
-        assertEquals(1f, s.target(3), 0f);
-        assertEquals(1f, s.gain(3, 1000), 0f);
+        s.acquire(7, cards, L, D, true, t, lattice(backdrop, t));
+        return s;
     }
 
-    @Test public void correctionEntersAfterSustainedReliableDemandAndEasesByTime() {
-        ShadeInkState s = new ShadeInkState();
-        s.acquire(7, govBr(true), L, D, true, 1000);
-        s.offer(7, govBr(true), L, D, true, 1100, true, true);
-        assertEquals("not before ENTER_MS", 1f, s.target(3), 0f);
-        s.offer(7, govBr(true), L, D, true, 1100 + ShadeInkState.ENTER_MS, true, true);
-        float target = s.target(3);
-        assertTrue(target > 1f);
-        assertEquals(1f, s.target(1), 0f);
-        // Easing: starts at the next frame, moves monotonically, reaches the target.
-        float g0 = s.gain(3, 5000);
-        assertEquals(1f, g0, 0f);
-        float g1 = s.gain(3, 5016), g2 = s.gain(3, 5100), g3 = s.gain(3, 7000);
-        assertTrue(g1 > 1f && g1 < g2 && g2 <= g3);
-        assertEquals(target, g3, 0f);
-        assertFalse(s.easing(3));
-        // Same elapsed time, any number of callbacks: same result.
-        ShadeInkState a = new ShadeInkState(), b = new ShadeInkState();
-        for (ShadeInkState x : new ShadeInkState[]{a, b}) {
-            x.acquire(1, govBr(true), L, D, true, 0);
-            x.offer(1, govBr(true), L, D, true, 10, true, true);
-            x.offer(1, govBr(true), L, D, true, 10 + ShadeInkState.ENTER_MS, true, true);
-            x.gain(3, 100);
+    static boolean offer(ShadeInkState s, List<ShadeInkPolicy.Card> cards, long t, float backdrop) {
+        return s.offer(7, cards, L, D, t, lattice(backdrop, t), true, true, false);
+    }
+
+    // ---- HOME 76-80: native white from the first decision, no revision, no correction ----
+
+    @Test public void homeRepeatedOpeningsAreWhiteFromTheStartAndStable() {
+        for (int gen = 76; gen <= 80; gen++) {
+            ShadeInkState s = new ShadeInkState();
+            s.acquire(gen, ShadeInkPolicyTest.home(false), L, D, true, 1000, lattice(.14f, 1000));
+            assertTrue("gen " + gen, s.lightInk());
+            // ~3 s of 8 Hz samples, measured population with different keys (no backdrop change).
+            for (long t = 1100; t < 4000; t += 125) {
+                assertFalse(s.offer(gen, ShadeInkPolicyTest.home(true), L, D, t, lattice(.14f, t), true, true, false));
+                assertTrue(s.lightInk());
+            }
+            assertEquals(0, s.revisions());
+            assertEquals(0, s.exceptions());
         }
-        for (int t = 101; t <= 200; t++) a.gain(3, t);
-        assertEquals(a.gain(3, 200), b.gain(3, 200), 1e-4f);
     }
 
-    @Test public void unreliableEvidenceReleasesAndNeverCreates() {
-        ShadeInkState s = new ShadeInkState();
-        s.acquire(7, govBr(true), L, D, true, 0);
-        s.offer(7, govBr(true), L, D, true, 100, true, true);
-        s.offer(7, govBr(true), L, D, true, 500, true, true);
-        assertTrue(s.target(3) > 1f);
-        s.offer(7, govBr(true), L, D, true, 600, false, true);
-        assertEquals(1f, s.target(3), 0f);
-        ShadeInkState p = new ShadeInkState();
-        p.acquire(7, govBr(false), L, D, true, 0);
-        p.offer(7, govBr(false), L, D, true, 100, true, true);
-        p.offer(7, govBr(false), L, D, true, 900, true, true);
-        assertEquals("projected evidence never corrects", 1f, p.target(3), 0f);
-    }
+    // ---- SOUND 81-83: no light->dark->light dance, no penumbra ----
 
-    @Test public void correctionReleasesAfterExitWhenForegroundSufficesAgain() {
-        ShadeInkState s = new ShadeInkState();
-        s.acquire(7, govBr(true), L, D, true, 0);
-        s.offer(7, govBr(true), L, D, true, 100, true, true);
-        s.offer(7, govBr(true), L, D, true, 500, true, true);
-        assertTrue(s.target(3) > 1f);
-        List<ShadeInkPolicy.Card> fixed = List.of(ShadeInkPolicyTest.card(1, .65f, true),
-                ShadeInkPolicyTest.card(2, .72f, true), ShadeInkPolicyTest.card(3, .5f, true));
-        s.offer(7, fixed, L, D, true, 600, true, true);
-        assertTrue("held during EXIT_MS", s.target(3) > 1f);
-        s.offer(7, fixed, L, D, true, 600 + ShadeInkState.EXIT_MS, true, true);
-        assertEquals(1f, s.target(3), 0f);
-    }
-
-    @Test public void polaritySwitchNeedsSustainedConsistentSamples() {
-        List<ShadeInkPolicy.Card> dark = List.of(ShadeInkPolicyTest.card(1, .02f, true));
-        List<ShadeInkPolicy.Card> light = List.of(ShadeInkPolicyTest.card(1, .8f, true));
-        ShadeInkState s = new ShadeInkState();
-        s.acquire(3, dark, L, D, true, 0);
+    @Test public void soundOpeningsNeverReviseAndNeverDarkenTheCards() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.soundSplitX(false), .25f, 0);
         assertTrue(s.lightInk());
-        assertFalse(s.offer(3, light, L, D, true, 100, true, true));
-        assertTrue(s.switchPending());
-        // A contrary sample cancels.
-        assertFalse(s.offer(3, dark, L, D, true, 300, true, true));
-        assertFalse(s.switchPending());
-        assertFalse(s.offer(3, light, L, D, true, 400, true, true));
-        assertFalse(s.offer(3, light, L, D, true, 400 + ShadeInkState.SWITCH_MS - 1, true, true));
-        assertTrue(s.offer(3, light, L, D, true, 400 + ShadeInkState.SWITCH_MS, true, true));
-        assertFalse(s.lightInk());
+        // Samples that, before, wanted the other polarity after ~260 ms and started gains after ~770 ms.
+        for (long t = 125; t < 7000; t += 125) {
+            assertFalse(offer(s, ShadeInkPolicyTest.soundSplitX(true), t, .25f));
+            assertFalse(s.switchPending());
+        }
+        assertTrue(s.lightInk());
+        assertEquals(0, s.revisions());
+        for (long k = 1; k <= 5; k++) assertEquals(1f, s.target(k), 0f);
     }
 
-    @Test public void generationAndMissingRowsLeakNothing() {
+    // ---- GOV 84-86: dark at once, corrections only where reachable ----
+
+    @Test public void govDarkFromTheOpeningAndTheUnreachableCardStaysIdentity() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .25f), .7f, 0);
+        assertFalse(s.lightInk());
+        for (long t = 125; t < 3000; t += 125) offer(s, ShadeInkPolicyTest.govSplitY(true, .25f), t, .7f);
+        assertFalse(s.lightInk());
+        assertEquals(0, s.exceptions());
+        assertEquals(1f, s.target(6), 0f);
+    }
+
+    @Test public void reachableDarkCardIsDecidedOnceOnTwoAgreeingCapturesAndNeverRetargeted() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        assertFalse(s.lightInk());
+        assertEquals("acquisition never corrects", 1f, s.target(6), 0f);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 125, .7f);
+        assertEquals("one capture is not enough", 1f, s.target(6), 0f);
+        assertFalse(s.decided(6));
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 250, .7f);
+        assertTrue(s.decided(6));
+        float g = s.target(6);
+        assertTrue(g > 1f && g <= ShadeInkPolicy.LIFT_MAX);
+        for (long k = 1; k <= 5; k++) { assertEquals(1f, s.target(k), 0f); assertTrue(s.decided(k)); }
+        // Later evidence (scroll: the card now over a darker part) never retargets it.
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .25f), 375, .7f);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .46f), 500, .7f);
+        assertEquals(g, s.target(6), 0f);
+        assertEquals(1, s.exceptions());
+    }
+
+    @Test public void disagreeingSecondCaptureCommitsIdentity() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 125, .7f);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .46f), 250, .7f); // no longer severe: no demand
+        assertTrue(s.decided(6));
+        assertEquals(1f, s.target(6), 0f);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 375, .7f);
+        assertEquals("decided once", 1f, s.target(6), 0f);
+    }
+
+    @Test public void noCorrectionWithoutTransportOrOnUnreliableEvidence() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        for (long t = 125; t < 1000; t += 125)
+            s.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), true, false, false);
+        assertEquals(1f, s.target(6), 0f);
+        ShadeInkState u = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        for (long t = 125; t < 1000; t += 125)
+            u.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), false, true, false);
+        assertEquals(1f, u.target(6), 0f);
+        assertEquals("hold:unreliable", u.note());
+    }
+
+    // ---- the exceptional revision gate ----
+
+    @Test public void scoreOrPopulationChangesWithoutBackdropDeltaNeverRevise() {
+        // Opening on HOME (white kept), then evidence that by itself prefers dark (GOV-like cards), with
+        // the backdrop lattice unchanged: population, geometry and rank changed, the backdrop did not.
+        ShadeInkState s = opened(ShadeInkPolicyTest.home(false), .14f, 0);
+        for (long t = 125; t < 5000; t += 125) assertFalse(offer(s, ShadeInkPolicyTest.govSplitY(true, .30f), t, .14f));
+        assertTrue(s.lightInk());
+        assertEquals(0, s.revisions());
+        assertEquals("steady:noBackdropChange", s.note());
+    }
+
+    @Test public void smallPersistentDifferenceNeverRevises() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.home(false), .14f, 0);
+        // The backdrop brightens by ~15 L* and stays: below the extreme gate.
+        for (long t = 125; t < 10000; t += 125) assertFalse(offer(s, ShadeInkPolicyTest.govSplitY(true, .30f), t, .24f));
+        assertTrue(s.lightInk());
+        assertEquals(0, s.revisions());
+    }
+
+    @Test public void extremeRealChangeRevisesOnceAfterConfirmationAndBack() {
+        ShadeInkState s = opened(List.of(ShadeInkPolicyTest.card(1, .03f, false), ShadeInkPolicyTest.card(2, .02f, false)), .03f, 0);
+        assertTrue(s.lightInk());
+        List<ShadeInkPolicy.Card> white = List.of(ShadeInkPolicyTest.card(1, .85f, true), ShadeInkPolicyTest.card(2, .9f, true));
+        int changes = 0;
+        long t = 125;
+        for (; t < 3000; t += 125) if (offer(s, white, t, .85f)) changes++;
+        assertEquals(1, changes);
+        assertFalse(s.lightInk());
+        assertEquals(1, s.revisions());
+        // The baseline followed the accepted decision: the white page itself no longer counts as change.
+        for (; t < 5000; t += 125) assertFalse(offer(s, white, t, .85f));
+        // And back to a dark app: one more revision, not stuck for ever.
+        List<ShadeInkPolicy.Card> dark = List.of(ShadeInkPolicyTest.card(1, .03f, true), ShadeInkPolicyTest.card(2, .02f, true));
+        changes = 0;
+        for (; t < 8000; t += 125) if (offer(s, dark, t, .03f)) changes++;
+        assertEquals(1, changes);
+        assertTrue(s.lightInk());
+        assertEquals(2, s.revisions());
+    }
+
+    @Test public void revisionNeedsDistinctConsistentCapturesSpanningTheWindow() {
+        ShadeInkState s = opened(List.of(ShadeInkPolicyTest.card(1, .03f, false)), .03f, 0);
+        List<ShadeInkPolicy.Card> white = List.of(ShadeInkPolicyTest.card(1, .85f, true));
+        assertFalse(offer(s, white, 100, .85f));
+        assertTrue(s.switchPending());
+        // Duplicate and out-of-order captures do not count.
+        assertFalse(offer(s, white, 100, .85f));
+        assertEquals("hold:duplicate", s.note());
+        assertFalse(offer(s, white, 50, .85f));
+        assertEquals("hold:stale", s.note());
+        assertFalse(offer(s, white, 200, .85f));
+        assertFalse("three captures but only 200 ms", offer(s, white, 300, .85f));
+        // A contrary sample (backdrop back) cancels it.
+        assertFalse(offer(s, List.of(ShadeInkPolicyTest.card(1, .03f, true)), 400, .03f));
+        assertFalse(s.switchPending());
+        assertEquals("revision:cancelled", s.note());
+        assertTrue(s.lightInk());
+    }
+
+    @Test public void noGainIsStartedWhileARevisionIsPending() {
+        // Dark ink plan; the backdrop goes black (extreme) and a measured card would be lift-eligible.
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .9f), .8f, 0);
+        assertFalse(s.lightInk());
+        List<ShadeInkPolicy.Card> black = List.of(ShadeInkPolicyTest.codeCard(1, .40f, true), ShadeInkPolicyTest.codeCard(2, .05f, true),
+                ShadeInkPolicyTest.codeCard(3, .05f, true));
+        offer(s, black, 125, .01f);
+        assertTrue(s.switchPending());
+        assertEquals(1f, s.target(1), 0f);
+        assertFalse(s.decided(1));
+    }
+
+    @Test public void lateAcquisitionOnlyOnceAndOnlyWhenTheOpeningHadNoEvidence() {
         ShadeInkState s = new ShadeInkState();
-        s.acquire(7, govBr(true), L, D, true, 0);
-        s.offer(7, govBr(true), L, D, true, 100, true, true);
-        s.offer(7, govBr(true), L, D, true, 500, true, true);
-        assertNotEquals(1f, s.target(3), 0f);
-        // Card 3 recycled / gone: forgotten.
-        s.offer(7, List.of(ShadeInkPolicyTest.card(1, .65f, true)), L, D, true, 600, true, true);
-        assertEquals(1f, s.target(3), 0f);
-        // Offers for another generation are ignored; a new acquisition clears everything.
-        assertFalse(s.offer(8, govBr(true), L, D, true, 700, true, true));
-        s.acquire(8, govBr(true), L, D, true, 800);
-        assertEquals(1f, s.target(3), 0f);
-        s.forget(3);
+        s.acquire(7, List.of(), L, D, true, 0, lattice(.85f, 0));
+        assertEquals("noEvidence", s.planReason());
+        List<ShadeInkPolicy.Card> white = List.of(ShadeInkPolicyTest.card(1, .85f, true), ShadeInkPolicyTest.card(2, .9f, true));
+        assertTrue(offer(s, white, 125, .85f));
+        assertFalse(s.lightInk());
+        assertTrue(s.planReason().startsWith("late:"));
+        // Never a second time without the gate.
+        List<ShadeInkPolicy.Card> dark = List.of(ShadeInkPolicyTest.card(1, .03f, true), ShadeInkPolicyTest.card(2, .02f, true));
+        assertFalse(offer(s, dark, 250, .85f));
+        // With evidence at the opening there is no late acquisition at all.
+        ShadeInkState e = opened(ShadeInkPolicyTest.home(false), .14f, 0);
+        assertFalse(offer(e, white, 125, .14f));
+    }
+
+    // ---- hygiene ----
+
+    @Test public void generationCloseReopenAndRecycledRowsLeakNothing() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 125, .7f);
+        offer(s, ShadeInkPolicyTest.govSplitY(true, .37f), 250, .7f);
+        assertNotEquals(1f, s.target(6), 0f);
+        s.forget(6);
+        assertEquals(1f, s.target(6), 0f);
+        assertEquals(1f, s.gain(6, 10_000), 0f);
+        // An offer for another generation does nothing.
+        assertFalse(s.offer(8, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, 400, lattice(.7f, 400), true, true, false));
+        assertEquals("hold:notStarted", s.note());
+        // Reopen: a fresh plan.
+        s.acquire(8, ShadeInkPolicyTest.home(false), L, D, true, 500, lattice(.14f, 500));
+        assertTrue(s.planned(8));
+        assertFalse(s.planned(7));
+        assertEquals(0, s.exceptions());
         s.reset();
+        assertFalse(s.planned(8));
         assertEquals(null, s.lightInk());
     }
 
-    @Test public void staleSamplesAreIgnored() {
-        ShadeInkState s = new ShadeInkState();
-        s.acquire(1, govBr(true), L, D, true, 1000);
-        assertFalse(s.offer(1, govBr(true), L, D, true, 900, true, true));
-        assertEquals("hold:stale", s.note());
+    @Test public void easingIsByElapsedTimeNotCallbacks() {
+        ShadeInkState a = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0), b = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
+        for (ShadeInkState x : new ShadeInkState[]{a, b}) {
+            offer(x, ShadeInkPolicyTest.govSplitY(true, .37f), 125, .7f);
+            offer(x, ShadeInkPolicyTest.govSplitY(true, .37f), 250, .7f);
+            assertEquals(1f, x.gain(6, 100), 0f);
+        }
+        for (int t = 101; t <= 200; t++) a.gain(6, t);
+        assertEquals(a.gain(6, 200), b.gain(6, 200), 1e-4f);
+        float target = a.target(6);
+        assertEquals(target, a.gain(6, 5000), 0f);
+        assertFalse(a.easing(6));
+    }
+
+    @Test public void secondaryOpacityIsFixedByThePlanNotPerSample() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .9f), .8f, 0);
+        float a = s.secondaryAlpha();
+        List<ShadeInkPolicy.Card> varied = new ArrayList<>(ShadeInkPolicyTest.govSplitY(true, .5f));
+        for (long t = 125; t < 3000; t += 125) {
+            offer(s, t % 250 == 0 ? varied : ShadeInkPolicyTest.govSplitY(true, .95f), t, .8f);
+            assertEquals(a, s.secondaryAlpha(), 0f);
+        }
     }
 }

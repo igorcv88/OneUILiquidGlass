@@ -1,51 +1,70 @@
 package io.github.igorcv88.oneuiliquidglass.glass;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 /**
- * PR239 WP3: the temporal state of {@link ShadeInkPolicy} for one Shade opening (one generation).
- * Pure; every time is passed in (capture timestamps for decisions, frame uptime for smoothing).
+ * Shade contrast after #239: the plan of ONE Shade opening (one generation) and its application.
+ * Pure; every time is passed in (capture timestamps for decisions, frame uptime for easing).
  *
- * <ul>
- *   <li>The opening's polarity is decided at once ({@link #acquire}), never with a correction:
- *       admission evidence is projected, not measured.</li>
- *   <li>A change of polarity inside the session must be wanted by consistent samples for
- *       {@link #SWITCH_MS} of capture time; a contrary sample restarts it.</li>
- *   <li>A per-card correction enters only after {@link #ENTER_MS} of consistent, reliable demand and is
- *       released after {@link #EXIT_MS} without it; unreliable (missing, stale, secure) evidence
- *       releases it and never creates one.</li>
- *   <li>The applied gain moves towards its target by elapsed real time (time constant
- *       {@link #TAU_MS}, in log space), never by callback count.</li>
- *   <li>Nothing survives the generation: {@link #acquire} and {@link #reset} clear every card; a
- *       card missing from an offer is forgotten (no leak into a recycled row).</li>
- * </ul>
+ * <p>Three separate things:</p>
+ * <ol>
+ *   <li><b>Evidence</b> (the caller's): cards, inks, a backdrop lattice ({@link ShadeBackdropBaseline}),
+ *       reliability. Samples observe; they never publish a decision by default.</li>
+ *   <li><b>The plan</b>, fixed by {@link #acquire} before the first draw: polarity, secondary opacity
+ *       and the backdrop baseline. It changes only through
+ *       <ul>
+ *         <li>an <b>exceptional revision</b>: the raw backdrop changed extremely against the baseline
+ *             ({@link ShadeBackdropBaseline.Delta#extreme}), the applied ink is severely deficient on it
+ *             and the alternative is substantially better ({@link ShadeInkPolicy#departs}), on
+ *             {@link #REVISION_CONFIRM} distinct, fresh, reliable captures spanning
+ *             {@link #REVISION_SPAN_MS}, all wanting the same ink; any other sample cancels it. A
+ *             changed score, population, geometry, alpha or sample rank without a backdrop delta can
+ *             never revise. The baseline then becomes the revising capture;</li>
+ *         <li>one <b>late acquisition</b>, only when the opening had no usable evidence
+ *             ({@code noEvidence}/{@code insufficient}) and the first reliable sample shows the native
+ *             ink severely deficient with a substantially better alternative.</li>
+ *       </ul></li>
+ *   <li><b>Application</b>: per-card exceptional gains. A card's correction is decided ONCE per plan:
+ *       identity at its first reliable measured evaluation unless the policy asks for one, and then
+ *       only if the next distinct capture asks for the same within {@link #AGREE} (else identity). It
+ *       is never retargeted afterwards (no monitoring loop), never started while a revision is pending,
+ *       released when the card is forgotten, and cleared with the plan.</li>
+ * </ol>
  */
 public final class ShadeInkState {
-    public static final long SWITCH_MS = 600, ENTER_MS = 300, EXIT_MS = 250, TAU_MS = 160;
+    /** Exceptional revision: distinct confirming captures and the capture-time span they must cover. */
+    public static final int REVISION_CONFIRM = 3;
+    public static final long REVISION_SPAN_MS = 500;
+    /** Easing time constant of an entering/leaving correction (log space, elapsed time). */
+    public static final long TAU_MS = 160;
+    /** Two demands of one card agree when their gains differ by at most this in |ln g|. */
+    public static final float AGREE = .10f;
     /** |ln g| below which the applied gain snaps onto its target. */
     static final float SNAP = .004f;
-    /** Secondary opacity changes smaller than this are not applied (no churn). */
-    static final float ALPHA_DEADBAND = .02f;
 
     private static final class Corr {
-        float target = 1f;      // the active target (after enter/exit hysteresis)
-        float wanted = 1f;      // the last decision's gain
-        long wantedSince = -1;  // capture time demand began
-        long idleSince = -1;    // capture time demand stopped
-        float applied = 1f;     // smoothed
-        long appliedAt = -1;    // uptime of the last smoothing step
+        boolean committed;
+        float wanted = 1f;
+        float target = 1f;
+        float applied = 1f;
+        long appliedAt = -1;
     }
 
     private int generation = -1;
     private Boolean ink;
     private float secondaryAlpha = Float.NaN;
+    private ShadeBackdropBaseline baseline;
+    private String planReason = "none";
+    private boolean lateAvailable;
+    private int revisions;
     private long pendingSince = -1;
+    private int pendingCount;
     private boolean pendingLight;
     private long lastCaptured = -1;
     private ShadeInkPolicy.Decision last;
+    private ShadeBackdropBaseline.Delta lastDelta;
     private String note = "none";
     private final Map<Long, Corr> cards = new HashMap<>();
 
@@ -53,23 +72,35 @@ public final class ShadeInkState {
     public Boolean lightInk() { return ink; }
     public float secondaryAlpha() { return secondaryAlpha; }
     public ShadeInkPolicy.Decision last() { return last; }
-    /** One word on the last step (trace). */
+    public ShadeBackdropBaseline baseline() { return baseline; }
+    public ShadeBackdropBaseline.Delta lastDelta() { return lastDelta; }
+    public String planReason() { return planReason; }
+    public int revisions() { return revisions; }
     public String note() { return note; }
     public boolean switchPending() { return pendingSince >= 0; }
+    /** Whether the plan of {@code gen} exists (an opening acquires once; callers never re-acquire it). */
+    public boolean planned(int gen) { return generation == gen && ink != null; }
 
     public void reset() {
-        generation = -1; ink = null; secondaryAlpha = Float.NaN; pendingSince = -1; lastCaptured = -1;
-        last = null; note = "reset"; cards.clear();
+        generation = -1; ink = null; secondaryAlpha = Float.NaN; baseline = null; planReason = "none";
+        lateAvailable = false; revisions = 0; lastCaptured = -1; last = null; lastDelta = null;
+        clearPending(); note = "reset"; cards.clear();
     }
 
-    /** The opening's decision: polarity and secondary opacity at once, identity material only. */
+    private void clearPending() { pendingSince = -1; pendingCount = 0; }
+
+    /** The opening's plan: polarity and secondary opacity at once, identity material, no correction. */
     public ShadeInkPolicy.Decision acquire(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light,
-                                           ShadeInkPolicy.Ink dark, boolean nativeLight, long captured) {
+                                           ShadeInkPolicy.Ink dark, boolean nativeLight, long captured,
+                                           ShadeBackdropBaseline baseline) {
         reset();
         generation = gen;
-        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, null, nativeLight, false);
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, nativeLight);
         ink = d.lightInk();
         secondaryAlpha = d.secondaryAlpha();
+        this.baseline = baseline;
+        planReason = d.reason();
+        lateAvailable = "noEvidence".equals(planReason) || "insufficient".equals(planReason);
         lastCaptured = captured;
         last = d;
         note = "acquire:" + d.reason();
@@ -77,89 +108,108 @@ public final class ShadeInkState {
     }
 
     /**
-     * A later sample of the same opening. {@code reliable}: fresh, non-secure evidence for this
-     * geometry; {@code allowCorrection}: the transport can carry an exceptional gain. Returns true
-     * when the polarity changed (the caller re-applies the material); corrections and the secondary
-     * opacity are read through {@link #gain} and {@link #secondaryAlpha}.
+     * A later capture of the same opening. {@code sample}: the same lattice as the baseline on this
+     * capture. {@code reliable}: fresh, non-secure, spatial evidence. {@code allowCorrection}: the
+     * policy flag and a transport that can carry a gain. Returns true only when the polarity changed
+     * (the caller re-applies the foreground; the material stays identity).
      */
     public boolean offer(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light, ShadeInkPolicy.Ink dark,
-                         boolean nativeLight, long captured, boolean reliable, boolean allowCorrection) {
+                         long captured, ShadeBackdropBaseline sample, boolean reliable, boolean allowCorrection,
+                         boolean allowDarken) {
         if (gen != generation || ink == null) { note = "hold:notStarted"; return false; }
-        if (captured < lastCaptured) { note = "hold:stale"; return false; }
+        if (captured <= lastCaptured) { note = captured == lastCaptured ? "hold:duplicate" : "hold:stale"; return false; }
         lastCaptured = captured;
         if (!reliable || evidence == null || evidence.isEmpty()) {
-            pendingSince = -1;
-            for (Corr c : cards.values()) release(c, captured, true);
+            clearPending();
             note = "hold:unreliable";
             return false;
         }
-        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, ink, nativeLight, allowCorrection);
+        ShadeBackdropBaseline.Delta delta = baseline == null ? null : baseline.delta(sample);
+        lastDelta = delta;
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, ink);
         last = d;
-        boolean changed = false;
-        if (d.lightInk() != ink) {
+        if (lateAvailable) {
+            lateAvailable = false;
+            if (d.lightInk() != ink) {
+                ink = d.lightInk(); secondaryAlpha = d.secondaryAlpha(); baseline = sample; planReason = "late:" + d.reason();
+                revisions++; cards.clear(); clearPending();
+                note = "late:" + d.reason();
+                return true;
+            }
+        }
+        boolean wantsOther = d.lightInk() != ink;
+        if (wantsOther && delta != null && delta.extreme()) {
             if (pendingSince < 0 || pendingLight != d.lightInk()) {
-                pendingSince = captured; pendingLight = d.lightInk();
-                note = "switch:pending";
-            } else if (captured - pendingSince >= SWITCH_MS) {
-                ink = d.lightInk();
-                pendingSince = -1;
-                cards.clear();
-                changed = true;
-                note = "switch:" + d.reason();
-            } else note = "switch:waiting";
-        } else {
-            if (pendingSince >= 0) note = "switch:cancelled"; else note = "steady:" + d.reason();
-            pendingSince = -1;
+                pendingSince = captured; pendingCount = 1; pendingLight = d.lightInk();
+                note = "revision:pending";
+            } else if (++pendingCount >= REVISION_CONFIRM && captured - pendingSince >= REVISION_SPAN_MS) {
+                ink = d.lightInk(); secondaryAlpha = d.secondaryAlpha(); baseline = sample;
+                planReason = "revision:" + d.reason();
+                revisions++; cards.clear(); clearPending();
+                note = planReason;
+                return true;
+            } else note = "revision:confirming";
+            return false; // no correction is planned while a revision is pending
         }
-        // The polarity in use (until a switch is confirmed) owns corrections and the secondary opacity.
-        ShadeInkPolicy.Candidate own = ink ? d.light() : d.dark();
-        if (!Float.isFinite(secondaryAlpha) || Math.abs(own.secondaryAlpha() - secondaryAlpha) >= ALPHA_DEADBAND)
-            secondaryAlpha = own.secondaryAlpha();
-        java.util.Set<Long> seen = new java.util.HashSet<>();
-        for (ShadeInkPolicy.CardResult r : own.cards()) {
-            seen.add(r.key());
-            Corr c = cards.get(r.key());
-            if (c == null) { c = new Corr(); cards.put(r.key(), c); }
-            if (r.corrected() && !changed) want(c, r.gain(), captured);
-            else release(c, captured, false);
+        note = pendingSince >= 0 ? "revision:cancelled"
+                : wantsOther ? "steady:noBackdropChange" : delta != null && delta.extreme() ? "steady:extremeKept" : "steady";
+        clearPending();
+        if (allowCorrection) planCorrections(evidence, ink ? light : dark, allowDarken);
+        return false;
+    }
+
+    /** One decision per card per plan; see the class comment. */
+    private void planCorrections(List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink applied, boolean allowDarken) {
+        ShadeInkPolicy.Decision a = ShadeInkPolicy.applied(evidence, applied);
+        a = ShadeInkPolicy.withCorrections(a, evidence, applied, allowDarken);
+        for (int i = 0; i < evidence.size() && i < a.cards().size(); i++) {
+            ShadeInkPolicy.Card card = evidence.get(i);
+            if (!card.measured() || !card.known()) continue;
+            ShadeInkPolicy.CardResult r = a.cards().get(i);
+            Corr c = cards.get(card.key());
+            if (c != null && c.committed) continue;
+            float g = r.gain();
+            if (c == null) {
+                c = new Corr();
+                cards.put(card.key(), c);
+                if (g == 1f) c.committed = true; else c.wanted = g;
+                continue;
+            }
+            // Second distinct capture: commit the agreeing, more conservative gain, or identity.
+            boolean agree = g != 1f && (g - 1f) * (c.wanted - 1f) > 0f && Math.abs(Math.log(g / c.wanted)) <= AGREE;
+            c.committed = true;
+            if (agree) retarget(c, Math.abs(Math.log(g)) < Math.abs(Math.log(c.wanted)) ? g : c.wanted);
         }
-        for (Iterator<Map.Entry<Long, Corr>> it = cards.entrySet().iterator(); it.hasNext(); )
-            if (!seen.contains(it.next().getKey())) it.remove();
-        return changed;
     }
 
-    private static void want(Corr c, float gain, long captured) {
-        c.idleSince = -1;
-        // A demand in the other direction restarts the wait (never a lift right after a darkening).
-        if (c.wantedSince < 0 || (c.wanted - 1f) * (gain - 1f) <= 0f) c.wantedSince = captured;
-        c.wanted = gain;
-        if (captured - c.wantedSince >= ENTER_MS) retarget(c, gain);
-        else if (c.target != 1f && (c.target - 1f) * (gain - 1f) > 0f) retarget(c, gain);
-    }
-
-    private static void release(Corr c, long captured, boolean now) {
-        c.wantedSince = -1; c.wanted = 1f;
-        if (c.target == 1f) { c.idleSince = -1; return; }
-        if (c.idleSince < 0) c.idleSince = captured;
-        if (now || captured - c.idleSince >= EXIT_MS) { retarget(c, 1f); c.idleSince = -1; }
-    }
-
-    /** A new target: the easing starts at the next frame, from what is drawn now. */
     private static void retarget(Corr c, float target) {
         if (c.target == target) return;
         c.target = target;
         c.appliedAt = -1;
     }
 
-    /** The active target of {@code key} (1: identity). */
+    /** The committed target of {@code key} (1: identity or undecided). */
     public float target(long key) {
         Corr c = cards.get(key);
         return c == null ? 1f : c.target;
     }
 
+    /** Whether {@code key}'s correction is decided for this plan. */
+    public boolean decided(long key) {
+        Corr c = cards.get(key);
+        return c != null && c.committed;
+    }
+
+    /** Number of cards with a committed correction other than identity (exceptions of the plan). */
+    public int exceptions() {
+        int n = 0;
+        for (Corr c : cards.values()) if (c.committed && c.target != 1f) n++;
+        return n;
+    }
+
     /**
-     * The gain to draw {@code key} with at frame time {@code uptime}: eased towards the target
-     * by elapsed time. Exactly 1 for an unknown card or once released.
+     * The gain to draw {@code key} with at frame time {@code uptime}: eased towards the target by
+     * elapsed time. Exactly 1 for an unknown or identity card.
      */
     public float gain(long key, long uptime) {
         Corr c = cards.get(key);
@@ -181,6 +231,6 @@ public final class ShadeInkState {
         return c != null && c.applied != c.target;
     }
 
-    /** A row detached, recycled or left the shade: nothing of it survives. */
+    /** A row detached, recycled, changed owner or left the shade: nothing of it survives. */
     public void forget(long key) { cards.remove(key); }
 }
