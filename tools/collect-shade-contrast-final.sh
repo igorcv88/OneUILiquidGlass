@@ -106,7 +106,8 @@ summary() {
     # $1 stage: per generation, compact facts from the stage's own lines (no notification text):
     # the opening marker it belongs to, the APPLIED ink of each decision (candidate= is what the
     # policy would pick from that sample, not what is drawn), plan reason, evidence population, the
-    # projection error per row once the stack was still, and the correction reasons seen.
+    # projection error per row once the stack was still, the cross-opening memory (match reason at
+    # the decision, ink endorsed by resting evidence, ink stored at close) and the correction reasons.
     f="$OUT/$1/oulg.txt"
     {
         echo "== $1"
@@ -117,7 +118,9 @@ summary() {
             /event=SHADE_OPEN_BEGIN/ { g = gen(); if (!(g in gens)) order[++ng] = g; gens[g] = 1; at[g] = opening }
             /event=SHADE_INK_DECISION/ {
                 g = gen(); dec[g]++
-                if (match($0, /evidence=\[.*\] cause=/)) ev[g] = substr($0, RSTART + 10, RLENGTH - 18)
+                if (match($0, /evidence=\[.*\] memory=/)) ev[g] = substr($0, RSTART + 10, RLENGTH - 19)
+                if (match($0, /memory=\[.*\] endorsed=/)) mem[g] = substr($0, RSTART + 8, RLENGTH - 19)
+                if (!(g in first)) first[g] = val("applied")
                 seq[g] = seq[g] " " val("applied") "@" val("tFromOpen") "ms(" val("cause") ",plan=" val("plan") ",early=" val("earlyDraws") ")"
                 if (val("cause") !~ /^opening/) rev[g]++
             }
@@ -128,15 +131,26 @@ summary() {
                 n = split($0, parts, /\//)
                 for (i = 1; i <= n; i++) if (parts[i] ~ /^(unreachable|legible|gain|noDarken|noSample|notMeasured|disagree|waitingSecond|transport|revisionPending|unreliable|imperceptible|committed:[a-zA-Z]+)/) { sub(/[];].*$/, "", parts[i]); why[g, parts[i]]++; whys[g] = 1 }
             }
+            /event=SHADE_INK_SAMPLE/ { endo[gen()] = val("endorsed") }
+            /event=SHADE_INK_MEMORY/ { g = gen(); stored[g] = val("stored") "/units=" val("units") "/" val("lattice") }
             /event=SHADE_STACK_PROJECTION/ { g = gen(); proj[g] = val("worstDy") }
             /event=SHADE_INK_CORRECTION/ && !/ to=1\.000/ { corr[gen()]++ }
             END {
+                p = ""; flips = 0; prev = ""
+                for (j = 1; j <= ng; j++) {
+                    f1 = (order[j] in first) ? first[order[j]] : "-"
+                    p = p " " f1
+                    if (prev != "" && f1 != "-" && f1 != prev) flips++
+                    if (f1 != "-") prev = f1
+                }
+                printf "first-decision ink per opening:%s  (changes between successive openings: %d)\n", p, flips
                 for (j = 1; j <= ng; j++) {
                     g = order[j]
                     r = ""
                     for (k in why) { split(k, kk, SUBSEP); if (kk[1] == g) r = r " " kk[2] "=" why[k] }
-                    printf "gen=%s opening=%s decisions=%d revisions=%d samples=%d pendingSamples=%d correctionsEntered=%d projWorstDy=%s\n  seq=%s\n  evidence=%s\n  last: %s\n  reasons:%s\n",
-                        g, at[g] == "" ? "?" : at[g], dec[g], rev[g], smp[g], pend[g], corr[g], (g in proj) ? proj[g] : "-", seq[g], ev[g], last[g], r
+                    printf "gen=%s opening=%s decisions=%d revisions=%d samples=%d pendingSamples=%d correctionsEntered=%d projWorstDy=%s\n  seq=%s\n  evidence=%s\n  memory=%s endorsed=%s stored=%s\n  last: %s\n  reasons:%s\n",
+                        g, at[g] == "" ? "?" : at[g], dec[g], rev[g], smp[g], pend[g], corr[g], (g in proj) ? proj[g] : "-", seq[g], ev[g],
+                        (g in mem) ? mem[g] : "-", (g in endo) ? endo[g] : "-", (g in stored) ? stored[g] : "-", last[g], r
                 }
             }' "$f"
         echo "panelDim!=0: $(grep -c 'panelDim=0\.[0-9]*[1-9]' "$f")"
@@ -210,11 +224,14 @@ colour). Expected (references, not rules per app):
           On the last opening expand a group.
   GOV   : black text from the first appearance (no flip), light cards untouched; a dark area may stay
           below 3:1 where no subtle lift reaches (logged as "unreachable"). Scroll the stack once.
+  REPEAT: the same paused mid-tone scene (e.g. a paused video frame) opened six times without
+          touching the app: the same ink on every opening ("changes between successive openings: 0").
 EOF
 
 stage HOME "Launcher (home screen with the reference wallpaper)."
 stage SOUND "SoundCloud in front with the player (last opening: expand a group)."
 stage GOV "gov.br in front (last opening: scroll the notification stack)."
+stage REPEAT "A paused mid-tone scene in front (pause a video on a mid-grey frame). Open the shade SIX times; do not touch the app in between."
 
 HTML="$BASE/oulg_extreme.html"
 cat > "$HTML" <<'EOF'

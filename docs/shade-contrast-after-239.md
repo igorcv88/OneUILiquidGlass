@@ -54,10 +54,47 @@ the deep cases and costs the material; no curve, shader or ABI was added. Those 
 stable foreground choice for that card, which is a design alternative to validate with the owner before
 any implementation, not a default.
 
+## PR240 addendum 2 — polarity between successive openings
+
+Report: the same paused video scene opened twice with the build before this change gave white ink
+on one opening and black on the next (white is the reference). No log of those openings was
+collected, so the generations that made each choice cannot be named. This section describes what in
+the code can produce such a flip and what now prevents it.
+
+| Source of the flip | Change | Tests |
+|---|---|---|
+| Acquisition noise (geometry 40 px off, duplicate/hidden votes) | Removed by addendum 1 (above); it reduces the variance between openings but does not, alone, move a decision away from its threshold | as above |
+| Threshold sensitivity: over a mid-tone scene where white sits at ~2.9-3.1:1 card to card, the count rule's "severe share ≥ 0.5" is decided by one card crossing 3:1. In the fixture `midScene` (7 ± 1 cards, ±2.5 L* noise per card) the rule alone departed to black on 81/200 openings at white ≈ 3.0:1 and 157/200 at ≈ 2.9:1 | A departure from the kept ink must be **robust**: it must still hold with every backdrop moved ±4 L* (luminance), and, with ≥ 5 known cards, without any single card (composition/geometry: a row more or less, a row the walk did or did not reach; there the strict halving may be met with equality). Otherwise the kept ink stays, `plan=kept:notRobust(lighter|darker|without:<key>)` | `midSceneNearTheThresholdDoesNotFlipUnderSmallPerturbations`, `robustnessKeepsRealDeparturesAndTheApprovedReferences` (HOME, SOUND white; GOV mixed dark, also under perturbed variants), `aFragileDepartureNamesTheVariantItDoesNotSurvive`, `perturbationMovesLightnessByTheGivenLstar` |
+| No relation between openings: each opening decided from the native ink, so a scene on the boundary could go either way each time | **Hysteresis only over a proven-equivalent scene** (`ShadeInkMemory`): the ink kept at the next decision is the one the previous opening's *resting* evidence endorsed (stack still, real text places, robust rule with the held margin ±8 L*), never its plan. Used only when native polarity and ink configuration are equal, age ≤ 10 min, the backdrop lattice over the same screen rectangle is equivalent (mean \|ΔL*\| ≤ 6 and ≤ 25 % of cells moved ≥ 12 L*) and the population is the same within max(1, ⌈20 %⌉) rows. It is only the starting ink of the decision: robust evidence still departs from it (a wrong memory is not perpetuated), and a resting capture that is itself fragile endorses nothing. No app identity is read | `successiveOpeningsOverAnEquivalentSceneNeverFlip`, `aHeldInkIsLeftOnRobustEvidenceSoAMistakeIsNotPerpetuated`, `restingEvidenceEndorsesTheCorrectInkWithoutRevisingTheOpening`, `aFragileRestingCaptureIsNotEndorsedAsAChange`, `ShadeInkMemoryTest` |
+
+Within an opening: the endorsement is recorded, never applied; the revision gate (extreme backdrop
+change, three captures, 500 ms), its thresholds and the correction path are the same. The only
+difference is that the decision a revision confirms is also the robust one, which an extreme change
+(≥ 25 L* on most cells) satisfies by construction (`extremeRealChangeRevisesOnceAfterConfirmationAndBack` and the other revision tests unchanged
+and passing).
+
+Offline probe (fixture `midScene`, 200 independent openings per row; sequences of 40 openings with the
+memory, three seeds):
+
+| White typical | Count rule alone: black | Robust rule: black | 40 openings with memory |
+|---|---|---|---|
+| 3.23:1 | 0 | 0 | white, 0 changes |
+| 3.03:1 | 81 | 0 | white, 0 changes |
+| 2.93:1 | 157 | 0 | white, 0 changes |
+| 2.84:1 | 195 | 0 | white, 0 changes |
+| 2.67:1 | 200 | 71 | the first opening decides (2 seeds white, 1 black), 0 changes after |
+| 2.51:1 | 200 | 188 | black, 0 changes |
+| 2.36:1 | 200 | 200 | black, 0 changes |
+
+Limit: between ~2.6 and ~2.75:1 (white typical) a single opening is still a real boundary; the first
+opening over the scene decides and the memory holds it while the scene is equivalent. Black there is
+not wrong by the rules (most cards are below 3:1 with white), only not the reference.
+
 ## Thresholds and their units
 
 * `SEVERE` 3:1 (WCAG large text / non-text floor), `TARGET` 4.5:1 (reported only), `COVERAGE` 0.90 of a region's area.
-* Departure: severe share ≥ 0.5 (majority), alternative share × 2 < kept share, typical ×1.5 (+0.4 ln).
+* Departure: severe share ≥ 0.5 (majority), alternative share × 2 < kept share, typical ×1.5 (+0.4 ln); robust to ±4 L* on every backdrop and to leaving out any one of ≥ 5 known cards (±8 L* for a remembered ink and to endorse a change).
+* Memory equivalence: mean |ΔL*| ≤ 6, ≤ 25 % of cells moved ≥ 12 L*, population within max(1, ⌈20 %⌉), age ≤ 10 min.
 * Backdrop change: CIE L*, cell changed at |ΔL*| ≥ 25 (L*50 → L*75 moves white from 4.5:1 to 2.0:1 and #1d1d1d from 3.8:1 to 8.6:1), ≥ 50 % of ≥ 8 comparable cells, |mean signed ΔL*| ≥ 12.5 (a scroll of a mixed page has no net direction).
 * Revision confirmation: 3 distinct captures, ≥ 500 ms of capture time.
 * Correction: lift ≤ ×1.35 linear, eligible < 3:1, accepted only if it reaches 3:1, deadband |ln g| < 0.03, agreement between two captures |ln| ≤ 0.10, conservative of the two.
@@ -69,15 +106,17 @@ any implementation, not a default.
 * Corrections are reachable only for dark ink on cards between ~2.2:1 and 3:1; a darker card keeps its deficit (`unreachable`).
 * The resting walk reads `mNotificationScrimPadding`, `mGapHeight` and `beginsSection` by their AOSP names; on a build where they differ the walk falls back to 0 / the media boundary and the log says so. Its accuracy is proven only per key by `SHADE_STACK_PROJECTION` on the device.
 * With a scrolled stack at the opening the resting walk ignores the scroll; the evidence switches to the rows' real places once the stack is still.
+* The memory lives in SystemUI's process (lost on its restart) and compares the scene at cell resolution only: two different scenes with the same coarse luminance count as equivalent, which is the intended behaviour (the ink depends on that luminance) but is not identity of content.
 * Whether the R2 penumbra frame (162702) came from generation 81's darkening cannot be attributed to a frame; darkening is simply no longer produced.
 
 ## Physical validation
 
 `tools/collect-shade-contrast-final.sh` (Termux, root): stages HOME, SOUND, GOV (three openings each, ~3 s,
-SOUND expands a group, GOV scrolls) and an optional EXTREME stage (local page alternating black/white
+SOUND expands a group, GOV scrolls), REPEAT (a paused mid-tone scene opened six times; the summary
+prints the first-decision ink per opening and the number of changes) and an optional EXTREME stage (local page alternating black/white
 under the open shade). Enter before each opening writes an opening marker, so each generation is
 attributed to one opening of one stage; 'f' ends the stage. R2 method: markers in the log buffer, one `logcat -d` per stage, both markers and
 the dump's exit code checked, OULG tags only, Java trace restored on exit, no `logcat -c`, no restart, no
 optical property touched. A per-generation summary (opening marker, applied ink per decision,
-plan, evidence population, projection error, revisions, pending samples, corrections, correction
-reasons) is written to `summary.txt`.
+plan, evidence population, projection error, memory match/endorsed/stored ink, revisions, pending
+samples, corrections, correction reasons) is written to `summary.txt`.
