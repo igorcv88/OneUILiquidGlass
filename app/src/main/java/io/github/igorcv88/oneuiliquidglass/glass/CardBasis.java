@@ -93,6 +93,12 @@ public final class CardBasis {
         if (count <= 0) return null;
         int[] tops = new int[count];
         restingRowTops(rest, beginsSection, drawnHeights, count, tops);
+        return textBand(tops, drawnHeights, isMedia, count, containerBottom);
+    }
+
+    /** The text band {@code [top, bottom]} of rows at {@code tops} (media rows excluded), clipped; or null. */
+    public static int[] textBand(int[] tops, int[] drawnHeights, boolean[] isMedia, int count, int containerBottom) {
+        if (count <= 0) return null;
         int textTop = Integer.MAX_VALUE;
         int textBottom = Integer.MIN_VALUE;
         for (int i = 0; i < count; i++) {
@@ -123,6 +129,48 @@ public final class CardBasis {
             gap = Math.max(0, gap);
             sectionGap = Math.max(0, sectionGap);
         }
+    }
+
+    /**
+     * PR240 R3: the section boundaries SystemUI's own layout shows. Over rows already laid out by the
+     * stack algorithm ({@code tops}: their places, e.g. at rest, or before the first draw when the
+     * opening only offsets the whole stack), each row after a row with height should start at the
+     * previous bottom plus {@code gap}; a larger step is a section gap. {@code boundaries}: how many;
+     * {@code sectionGap}: their common value (-1: none seen); {@code flagsAgree}: whether
+     * {@code beginsSection} (SystemUI's provider or the structural fallback) flags exactly those
+     * rows. Null when the layout is not a resting one (a step shorter than height + gap: rows still
+     * collapsed or overlapping) or the gaps disagree by more than 1 px.
+     */
+    public record SectionObservation(int sectionGap, int boundaries, boolean flagsAgree) { }
+
+    public static SectionObservation observeSections(int[] tops, int[] heights, boolean[] beginsSection, int count, int gap) {
+        int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE, n = 0, prev = -1;
+        boolean agree = true;
+        for (int i = 0; i < count; i++) {
+            if (heights[i] <= 0) continue;
+            if (prev < 0) { prev = i; continue; }
+            int extra = tops[i] - (tops[prev] + heights[prev]) - Math.max(0, gap);
+            boolean flagged = beginsSection != null && beginsSection[i];
+            if (extra < -1) return null;
+            if (extra > 1) { n++; min = Math.min(min, extra); max = Math.max(max, extra); if (!flagged) agree = false; }
+            else if (flagged) agree = false;
+            prev = i;
+        }
+        if (n == 0) return new SectionObservation(-1, 0, agree);
+        if (max - min > 1) return null;
+        return new SectionObservation((min + max) / 2, n, agree);
+    }
+
+    /**
+     * PR240 R3: the resting tops when SystemUI has already laid the rows out (an {@link
+     * #observeSections} resting layout): the first row at the native walk's first top, the others
+     * at their laid-out distance from it. Exact gaps and section gaps, nothing read from fields.
+     */
+    public static void layoutRowTops(Rest rest, int[] laidOut, int[] drawnHeights, int count, int[] tops) {
+        int first = -1;
+        for (int i = 0; i < count; i++) if (drawnHeights[i] > 0) { first = i; break; }
+        int anchor = rest.origin() + rest.topPadding() + rest.firstInset();
+        for (int i = 0; i < count; i++) tops[i] = first < 0 ? anchor : anchor + (laidOut[i] - laidOut[first]);
     }
 
     /**

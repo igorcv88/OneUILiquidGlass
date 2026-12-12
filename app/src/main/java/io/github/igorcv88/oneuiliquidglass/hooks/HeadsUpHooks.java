@@ -271,13 +271,32 @@ public final class HeadsUpHooks {
         // native stack algorithm's AmbientState.mTopPadding + mPaddingBetweenElements + mActualHeight.
         // PR240 (ink route): plus the first-row inset and the section gaps, until the stack is still.
         boolean restingUsed = false;
+        // PR240 R3: SystemUI's own layout, when the rows are laid out (at rest, or before the first
+        // draw when the opening only offsets the stack): its section gap is learnt (mGapHeight read 0
+        // on the device while the real gap after media was 36 px) and, before the stack is still,
+        // the rows' resting places are taken from it directly.
+        io.github.igorcv88.oneuiliquidglass.glass.CardBasis.SectionObservation laid = null;
+        if (ink && !overlapping && eligible > 1 && (stackSettled || !anyVisible)) {
+            laid = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.observeSections(rowTops, rowHeights,
+                    sectionStarts(eligible, false), eligible, rowGap(stack));
+            if (laid != null && laid.boundaries() > 0) {
+                learnedSectionGap = laid.sectionGap();
+                sectionFlagsAgree = laid.flagsAgree();
+            }
+        }
         if (rows > 0 && (overlapping || (ink && !stackSettled))) {
             io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest rest = nativeRest(stack, stackOrigin, ink);
             boolean[] begins = ink ? sectionStarts(eligible) : null;
             int[] tops = new int[eligible];
-            io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingRowTops(rest, begins, rowHeights, eligible, tops);
-            int[] resting = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingStackBand(
-                    rest, begins, rowHeights, rowMedia, eligible, bottom);
+            if (laid != null) {
+                io.github.igorcv88.oneuiliquidglass.glass.CardBasis.layoutRowTops(rest, rowTops, rowHeights, eligible, tops);
+                stackRestSource += " place=layout";
+            } else {
+                io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingRowTops(rest, begins, rowHeights, eligible, tops);
+                if (ink) stackRestSource += " place=walk";
+            }
+            int[] resting = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.textBand(
+                    tops, rowHeights, rowMedia, eligible, bottom);
             if (resting != null) {
                 top = Math.max(containerTop, resting[0]);
                 bottom = Math.min(bottom, resting[1]);
@@ -354,9 +373,13 @@ public final class HeadsUpHooks {
             if (g instanceof Number) gap = Math.max(0, ((Number) g).intValue());
         }
         int in = inset instanceof Number ? Math.round(((Number) inset).floatValue()) : 0;
-        int sg = section instanceof Number ? Math.round(((Number) section).floatValue()) : 0;
+        int field = section instanceof Number ? Math.round(((Number) section).floatValue()) : 0;
+        // PR240 R3: the field when SystemUI gives one; else the gap SystemUI's own layout showed
+        // (learnt this process); else 0, logged as unknown (never a structural guess).
+        int sg = field > 0 ? field : Math.max(0, learnedSectionGap);
+        String src = field > 0 ? "field" : learnedSectionGap >= 0 ? "layout" : "unknown";
         stackRestSource = "pad=" + (ambPad instanceof Number ? restPad : "view:" + restPad) + " inset=" + (inset == null ? "na" : in)
-                + " gap=" + gap + " section=" + (section == null ? "na" : sg);
+                + " gap=" + gap + " section=" + sg + "/" + src + (section == null ? "/fieldNa" : "/field" + field);
         return new io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest(stackOrigin, restPad, in, gap, sg);
     }
 
@@ -365,14 +388,17 @@ public final class HeadsUpHooks {
      * SystemUI's own section provider when it answers, else the structural media boundary (the
      * media section ends where a non-media row follows a media row, and the reverse).
      */
-    private boolean[] sectionStarts(int count) {
+    private boolean[] sectionStarts(int count) { return sectionStarts(count, true); }
+
+    private boolean[] sectionStarts(int count, boolean log) {
         boolean[] out = new boolean[count];
         View stack = count > 0 && stackSnapshot.get(0).view.getParent() instanceof View ? (View) stackSnapshot.get(0).view.getParent() : null;
         Object ambient = stack == null ? null : Reflect.read(stack, "mAmbientState");
         Object provider = ambient == null ? null : Reflect.read(ambient, "mSectionProvider");
         if (provider == null && stack != null) provider = Reflect.read(stack, "mSectionsManager");
         java.lang.reflect.Method m = provider == null ? null : beginsSectionMethod(provider.getClass());
-        boolean viaProvider = m != null;
+        // PR240 R3: a provider whose flags SystemUI's own layout contradicted is not used again.
+        boolean viaProvider = m != null && sectionFlagsAgree;
         View prev = null;
         for (int i = 0; i < count; i++) {
             StackRow r = stackSnapshot.get(i);
@@ -386,8 +412,22 @@ public final class HeadsUpHooks {
             }
             prev = r.view;
         }
-        stackRestSource += " sections=" + (viaProvider ? "provider" : "mediaBoundary");
+        if (log) stackRestSource += " sections=" + (viaProvider ? "provider" : sectionFlagsAgree ? "mediaBoundary" : "mediaBoundary(providerMismatch)");
         return out;
+    }
+
+    /** PR240 R3: section gap and flag agreement learnt from SystemUI's laid-out rows (-1: none yet). */
+    private int learnedSectionGap = -1;
+    private boolean sectionFlagsAgree = true;
+
+    /** mPaddingBetweenElements as the walk reads it (0 when absent). */
+    private static int rowGap(ViewGroup stack) {
+        Object g = Reflect.read(stack, "mPaddingBetweenElements");
+        if (!(g instanceof Number)) {
+            Object algo = Reflect.read(stack, "mStackScrollAlgorithm");
+            g = algo == null ? null : Reflect.read(algo, "mPaddingBetweenElements");
+        }
+        return g instanceof Number ? Math.max(0, ((Number) g).intValue()) : 0;
     }
 
     private java.lang.reflect.Method beginsSectionMethod(Class<?> type) {
