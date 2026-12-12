@@ -83,10 +83,6 @@ public final class HeadsUpHooks {
      */
     private final io.github.igorcv88.oneuiliquidglass.glass.ShadeInkState inkState =
             new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkState();
-    /** The stack's rows from the last {@link #stackRegion}: {key, left, top, right, bottom} (resting place). */
-    private final List<int[]> stackRows = new ArrayList<>();
-    /** The stack children of {@link #stackRows}, same order (union of measured and projected evidence). */
-    private final List<View> stackRowViews = new ArrayList<>();
     private long inkLoggedAt;
     /** The ink-relevant configuration the current plan was acquired with (a change re-plans, once). */
     private String inkPlanKey = "";
@@ -152,6 +148,38 @@ public final class HeadsUpHooks {
     private String stackSource = "none";
 
     /**
+     * One eligible stack row of the last {@link #stackRegion} walk: identity, order and geometry
+     * from the same walk (never re-matched by height). {@code top}: its screen top as the evidence
+     * reads it (the native walk's resting place during the opening, its place once still).
+     */
+    private static final class StackRow {
+        final View view;
+        final boolean media;
+        final int drawn, nowTop;
+        int top;
+        StackRow(View view, boolean media, int drawn, int nowTop) {
+            this.view = view; this.media = media; this.drawn = drawn; this.nowTop = nowTop; this.top = nowTop;
+        }
+    }
+    private final List<StackRow> stackSnapshot = new ArrayList<>();
+    /** Where a stack row can be seen (screen l, t, r, b), and the stack's screen left. */
+    private int[] stackViewport;
+    private int stackLeft;
+    /** The snapshot's tops are the native walk's resting places (the rows are not still yet). */
+    private boolean stackAtRest;
+    /** Which native parameters the resting walk read (SHADE_STACK_PROJECTION, SHADE_INK_*). */
+    private String stackRestSource = "none";
+    /** Per opening: the resting tops projected per row key, and when the stack was seen still. */
+    private final java.util.Map<Long, Integer> projectedTops = new java.util.HashMap<>();
+    private int projectionGeneration = -1;
+    private boolean stackSettled, projectionLogged;
+    private String stackStillSig = "";
+    private long stackStillAt;
+    /** StackScrollAlgorithm's section test, resolved once (null: not found). */
+    private java.lang.reflect.Method beginsSection;
+    private boolean beginsSectionResolved;
+
+    /**
      * PR 235 R5i: where the stack's text can be, read from the live stack at the time of the decision:
      * the stack container's layout top (translations removed: the opening's slide is not where the
      * cards rest), leading media rows skipped (their art owns their ink), and the summed layout heights
@@ -159,8 +187,16 @@ public final class HeadsUpHooks {
      * Positions of individual cards and anything from an earlier session are never used, so a list
      * added to, removed from, reordered or scrolled gives the same region for the same content height.
      * Null (the whole viewport decides, R5g) when the stack is not found or the grid has no cells.
+     *
+     * <p>PR240: one walk records every eligible row (identity, order, drawn height, media role). On
+     * the ink route the rows' places come from the native walk at rest ({@link #nativeRest}: the
+     * resting top padding, the first-row inset and the section gap SystemUI applies) until the stack
+     * has been seen still in this opening; then from where they are.</p>
      */
     private int[] stackRegion(ToneGrid grid) {
+        stackSnapshot.clear();
+        stackViewport = null;
+        stackAtRest = false;
         if (grid == null || !grid.spatial()) { stackSource = "bands"; return null; }
         ViewGroup stack = null;
         for (State st : stateSnapshot()) {
@@ -207,6 +243,7 @@ public final class HeadsUpHooks {
             rowTops[eligible] = rowTop;
             rowHeights[eligible] = drawn;
             rowMedia[eligible] = isMedia;
+            stackSnapshot.add(new StackRow(c, isMedia, drawn, rowTop));
             eligible++;
             if (isMedia) {
                 if (leading) media++;
@@ -218,31 +255,41 @@ public final class HeadsUpHooks {
             lastBottom = Math.max(lastBottom, rowTop + drawn);
             rows++;
         }
+        boolean overlapping = !anyVisible
+                || io.github.igorcv88.oneuiliquidglass.glass.CardBasis.rowsOverlapping(rowTops, rowHeights, eligible);
+        boolean ink = inkRoute();
+        if (ink) observeStill(overlapping);
         // WP3 resting geometry: during initial acquisition the rows are still invisible and stacked
         // at collapsed translations (e.g. ty=4, 144, 144, 144). Derive their resting band from the
         // native stack algorithm's AmbientState.mTopPadding + mPaddingBetweenElements + mActualHeight.
+        // PR240 (ink route): plus the first-row inset and the section gaps, until the stack is still.
         boolean restingUsed = false;
-        if (rows > 0 && (!anyVisible || io.github.igorcv88.oneuiliquidglass.glass.CardBasis.rowsOverlapping(rowTops, rowHeights, eligible))) {
-            Object ambient = Reflect.read(stack, "mAmbientState");
-            Object ambPad = ambient == null ? null : Reflect.read(ambient, "mTopPadding");
-            Object ambMargin = ambient == null ? null : Reflect.read(ambient, "mStackTopMargin");
-            Object gapObj = Reflect.read(stack, "mPaddingBetweenElements");
-            int restPad = ambPad instanceof Integer ? (Integer) ambPad : stack.getPaddingTop();
-            if (ambMargin instanceof Integer) restPad += (Integer) ambMargin;
-            int gap = gapObj instanceof Integer ? Math.max(0, (Integer) gapObj) : 0;
+        if (rows > 0 && (overlapping || (ink && !stackSettled))) {
+            io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest rest = nativeRest(stack, stackOrigin, ink);
+            boolean[] begins = ink ? sectionStarts(eligible) : null;
+            int[] tops = new int[eligible];
+            io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingRowTops(rest, begins, rowHeights, eligible, tops);
             int[] resting = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingStackBand(
-                    stackOrigin, restPad, gap, rowHeights, rowMedia, eligible, bottom);
+                    rest, begins, rowHeights, rowMedia, eligible, bottom);
             if (resting != null) {
                 top = Math.max(containerTop, resting[0]);
                 bottom = Math.min(bottom, resting[1]);
                 restingUsed = true;
+                for (int i = 0; i < eligible; i++) {
+                    stackSnapshot.get(i).top = tops[i];
+                    if (ink) projectedTops.put((long) System.identityHashCode(stackSnapshot.get(i).view), tops[i]);
+                }
             }
         }
         if (!restingUsed) {
             // The last text row's drawn bottom, gaps between rows included.
             bottom = (int) Math.min(bottom, Math.max(top + content, lastBottom));
         }
-        recordStackRows(stack, xy, stackOrigin, rowTops, rowHeights, rowMedia, eligible, restingUsed);
+        stackAtRest = restingUsed;
+        stackLeft = xy[0];
+        stackViewport = new int[]{xy[0], Math.max(grid.top, stackOrigin), xy[0] + stack.getWidth(),
+                Math.min(grid.bottom(), stackOrigin + stack.getHeight())};
+        if (ink && stackSettled && !projectionLogged) logProjection();
         if (rows == 0 || bottom <= top) { stackSource = "empty rows=" + rows; return null; }
         int left = xy[0] + Math.round(stack.getWidth() * .12f), right = xy[0] + Math.round(stack.getWidth() * .88f);
         stackSource = (restingUsed ? "stack-resting" : "stack") + " rows=" + rows + " media=" + media
@@ -252,40 +299,150 @@ public final class HeadsUpHooks {
     }
 
     /**
-     * PR239 WP3: every eligible text row's place for the ink policy's projected evidence: its resting
-     * top (the native stack walk) when the rows are not at rest yet, its current place otherwise.
+     * The stack is still once two walks at least 60 ms apart find the same rows at the same places,
+     * not overlapping (per opening; the opening's slide and spread are motion, not rest).
      */
-    private void recordStackRows(ViewGroup stack, int[] xy, int stackOrigin, int[] rowTops, int[] rowHeights,
-                                 boolean[] rowMedia, int eligible, boolean resting) {
-        stackRows.clear();
-        stackRowViews.clear();
-        int[] tops = rowTops;
-        if (resting) {
-            Object ambient = Reflect.read(stack, "mAmbientState");
-            Object ambPad = ambient == null ? null : Reflect.read(ambient, "mTopPadding");
-            Object ambMargin = ambient == null ? null : Reflect.read(ambient, "mStackTopMargin");
-            Object gapObj = Reflect.read(stack, "mPaddingBetweenElements");
-            int restPad = ambPad instanceof Integer ? (Integer) ambPad : stack.getPaddingTop();
-            if (ambMargin instanceof Integer) restPad += (Integer) ambMargin;
-            tops = new int[eligible];
-            io.github.igorcv88.oneuiliquidglass.glass.CardBasis.restingRowTops(stackOrigin, restPad,
-                    gapObj instanceof Integer ? (Integer) gapObj : 0, rowHeights, eligible, tops);
+    private void observeStill(boolean overlapping) {
+        if (projectionGeneration != shadeOpens) {
+            projectionGeneration = shadeOpens;
+            projectedTops.clear();
+            stackSettled = false; projectionLogged = false; stackStillSig = ""; stackStillAt = 0;
         }
-        // Rows are recorded in the same order as eligible (keys from the same child walk).
-        int k = 0;
-        for (int i = 0; i < stack.getChildCount() && k < eligible; i++) {
-            View c = stack.getChildAt(i);
-            if (c.getVisibility() == View.GONE || rowClass == null || !rowClass.isInstance(c) || c.getHeight() <= 0) continue;
-            Object actual = Reflect.read(c, "mActualHeight");
-            int drawn = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowHeight(
-                    c.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
-            if (drawn != rowHeights[k]) continue;
-            if (!rowMedia[k]) {
-                stackRows.add(new int[]{System.identityHashCode(c), xy[0], tops[k], xy[0] + stack.getWidth(), tops[k] + drawn});
-                stackRowViews.add(c);
+        if (stackSettled || overlapping) { if (overlapping) stackStillSig = ""; return; }
+        StringBuilder sig = new StringBuilder();
+        for (StackRow r : stackSnapshot) sig.append(System.identityHashCode(r.view)).append('@').append(r.nowTop).append(',');
+        long now = android.os.SystemClock.uptimeMillis();
+        String s = sig.toString();
+        if (s.equals(stackStillSig)) { if (now - stackStillAt >= 60) stackSettled = true; }
+        else { stackStillSig = s; stackStillAt = now; }
+    }
+
+    /**
+     * The native walk's parameters at rest, read from SystemUI (nothing calibrated): the ambient top
+     * padding (and stack top margin); on the ink route also StackScrollAlgorithm's first-row inset
+     * (mNotificationScrimPadding, unlocked shade) and its section gap (mGapHeight). A field that is
+     * not found counts 0 and is reported as such.
+     */
+    private io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest nativeRest(ViewGroup stack, int stackOrigin, boolean ink) {
+        Object ambient = Reflect.read(stack, "mAmbientState");
+        Object ambPad = ambient == null ? null : Reflect.read(ambient, "mTopPadding");
+        Object ambMargin = ambient == null ? null : Reflect.read(ambient, "mStackTopMargin");
+        Object gapObj = Reflect.read(stack, "mPaddingBetweenElements");
+        int restPad = ambPad instanceof Number ? ((Number) ambPad).intValue() : stack.getPaddingTop();
+        if (ambMargin instanceof Number) restPad += ((Number) ambMargin).intValue();
+        int gap = gapObj instanceof Number ? Math.max(0, ((Number) gapObj).intValue()) : 0;
+        if (!ink) {
+            // The legacy route's band exactly as before PR240 (Integer fields only).
+            int pad = ambPad instanceof Integer ? (Integer) ambPad : stack.getPaddingTop();
+            if (ambMargin instanceof Integer) pad += (Integer) ambMargin;
+            int g = gapObj instanceof Integer ? Math.max(0, (Integer) gapObj) : 0;
+            stackRestSource = "legacy pad=" + pad + " gap=" + g;
+            return new io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest(stackOrigin, pad, 0, g, 0);
+        }
+        Object algo = Reflect.read(stack, "mStackScrollAlgorithm");
+        Object inset = algo == null ? null : Reflect.read(algo, "mNotificationScrimPadding");
+        Object section = algo == null ? null : Reflect.read(algo, "mGapHeight");
+        if (!(gapObj instanceof Number) && algo != null) {
+            Object g = Reflect.read(algo, "mPaddingBetweenElements");
+            if (g instanceof Number) gap = Math.max(0, ((Number) g).intValue());
+        }
+        int in = inset instanceof Number ? Math.round(((Number) inset).floatValue()) : 0;
+        int sg = section instanceof Number ? Math.round(((Number) section).floatValue()) : 0;
+        stackRestSource = "pad=" + (ambPad instanceof Number ? restPad : "view:" + restPad) + " inset=" + (inset == null ? "na" : in)
+                + " gap=" + gap + " section=" + (section == null ? "na" : sg);
+        return new io.github.igorcv88.oneuiliquidglass.glass.CardBasis.Rest(stackOrigin, restPad, in, gap, sg);
+    }
+
+    /**
+     * Which snapshot rows begin a section (the native walk adds the section gap before them):
+     * SystemUI's own section provider when it answers, else the structural media boundary (the
+     * media section ends where a non-media row follows a media row, and the reverse).
+     */
+    private boolean[] sectionStarts(int count) {
+        boolean[] out = new boolean[count];
+        View stack = count > 0 && stackSnapshot.get(0).view.getParent() instanceof View ? (View) stackSnapshot.get(0).view.getParent() : null;
+        Object ambient = stack == null ? null : Reflect.read(stack, "mAmbientState");
+        Object provider = ambient == null ? null : Reflect.read(ambient, "mSectionProvider");
+        if (provider == null && stack != null) provider = Reflect.read(stack, "mSectionsManager");
+        java.lang.reflect.Method m = provider == null ? null : beginsSectionMethod(provider.getClass());
+        boolean viaProvider = m != null;
+        View prev = null;
+        for (int i = 0; i < count; i++) {
+            StackRow r = stackSnapshot.get(i);
+            if (prev != null) {
+                Boolean b = null;
+                if (viaProvider) {
+                    try { Object v = m.invoke(provider, r.view, prev); if (v instanceof Boolean) b = (Boolean) v; }
+                    catch (ReflectiveOperationException | RuntimeException e) { viaProvider = false; }
+                }
+                out[i] = b != null ? b : r.media != stackSnapshot.get(i - 1).media;
             }
-            k++;
+            prev = r.view;
         }
+        stackRestSource += " sections=" + (viaProvider ? "provider" : "mediaBoundary");
+        return out;
+    }
+
+    private java.lang.reflect.Method beginsSectionMethod(Class<?> type) {
+        if (beginsSectionResolved) return beginsSection;
+        beginsSectionResolved = true;
+        for (Class<?> c = type; c != null && beginsSection == null; c = c.getSuperclass()) {
+            for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (m.getName().equals("beginsSection") && p.length == 2 && View.class.isAssignableFrom(p[0])
+                        && View.class.isAssignableFrom(p[1]) && (m.getReturnType() == boolean.class)) {
+                    try { m.setAccessible(true); beginsSection = m; } catch (RuntimeException ignored) { }
+                    break;
+                }
+            }
+        }
+        return beginsSection;
+    }
+
+    /**
+     * SHADE_STACK_PROJECTION, once per opening when the stack is first still: per row key the top
+     * the native walk projected at the acquisition against where it came to rest (dy), so the
+     * projection is proven per key and not only as a band.
+     */
+    private void logProjection() {
+        projectionLogged = true;
+        if (projectedTops.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        int worst = 0;
+        for (StackRow r : stackSnapshot) {
+            Integer p = projectedTops.get((long) System.identityHashCode(r.view));
+            if (p == null) continue;
+            int dy = r.nowTop - p;
+            worst = Math.max(worst, Math.abs(dy));
+            sb.append(Integer.toHexString(System.identityHashCode(r.view))).append(':').append(r.media ? "media/" : "")
+                    .append(p).append('>').append(r.nowTop).append("/dy").append(dy).append("/h").append(r.drawn).append(';');
+        }
+        Probe.log("SHADE_STACK_PROJECTION", "generation=" + shadeOpens + " rest=[" + stackRestSource + "] worstDy=" + worst
+                + " rows=[" + sb + "]");
+    }
+
+    /**
+     * The rows a notification row draws for the evidence: at rest (the opening) its whole drawn
+     * height (mActualHeight; the opening's transient clips are not where it rests), once still its
+     * clips too.
+     */
+    private ShadeInkEvidence.Rows inkRows(boolean resting) {
+        return new ShadeInkEvidence.Rows() {
+            @Override public boolean isRow(View v) { return rowClass != null && rowClass.isInstance(v); }
+            @Override public void drawn(View row, int[] out) {
+                Object actual = Reflect.read(row, "mActualHeight");
+                int h = io.github.igorcv88.oneuiliquidglass.glass.CardBasis.stackRowHeight(
+                        row.getHeight(), actual instanceof Integer ? (Integer) actual : 0);
+                int clipTop = 0, clipBottom = 0;
+                if (!resting) {
+                    Object t = Reflect.read(row, "mClipTopAmount"), b = Reflect.read(row, "mClipBottomAmount");
+                    clipTop = t instanceof Integer ? Math.max(0, (Integer) t) : 0;
+                    clipBottom = b instanceof Integer ? Math.max(0, (Integer) b) : 0;
+                }
+                out[0] = clipTop;
+                out[1] = Math.max(clipTop, h - clipBottom);
+            }
+        };
     }
 
     /**
@@ -299,56 +456,72 @@ public final class HeadsUpHooks {
         return (r, g, b) -> ShadePerceptualPolicy.identityBodyLuminance(r, g, b, model, weight);
     }
 
+    /** Per card of the last {@link #inkEvidence}, same order: role, parent, rows (SHADE_INK_*; no text). */
+    private final List<String> inkCardMeta = new ArrayList<>();
+
     /**
-     * Shade contrast after #239: the ink policy's population, one entry per semantic surface.
-     * Measured: the visible shade cards' real text (this opening's; media rows excluded by structure).
-     * Projected: every resting stack row (media reserved, not scored) that no measured row covers
-     * (the row itself or one of its children, e.g. a group's child rows): a partly measured stack is
-     * merged by identity, never thrown away. Otherwise the whole capture as one projected card.
-     * {@code nativeInk[0..1]}: the weakest native secondary measured (code, alpha).
+     * Shade contrast after #239 / PR240: the ink policy's population, ONE vote per notification row
+     * that shows text (a stack row, or a row nested in a group), each text counted once, for its
+     * nearest row. Its place: the native walk's resting place during the opening (role {@code l},
+     * the real text layout projected; not "measured", so no correction is planned on it), its place
+     * on screen once the stack is still (role {@code m}). A row with no theme-tone text found votes
+     * with the generic text column (role {@code p}). Rows outside the visible stack do not vote
+     * (offscreen, not unknown); media rows are reserved. Nothing found: the whole capture as one card.
+     * {@code nativeInk[0..1]}: the weakest native secondary found (code, alpha).
      */
     private List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> inkEvidence(ToneGrid grid, float[] nativeInk) {
         List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards = new ArrayList<>();
+        inkCardMeta.clear();
         nativeInk[0] = Float.NaN; nativeInk[1] = Float.NaN;
         inkPopulation = "none";
         if (grid == null) return cards;
         ShadeInkEvidence.Compose compose = inkCompose();
         boolean nativeLight = ShadeTone.lightText();
+        float extreme = nativeLight ? 1f : 0x1d / 255f;
         float weakest = Float.POSITIVE_INFINITY;
-        int measured = 0, projected = 0, unknown = 0, covered = 0;
+        int measured = 0, layout = 0, band = 0, nested = 0, unknown = 0, offscreen = 0, media = 0;
         if (grid.spatial()) {
-            List<View> measuredRows = new ArrayList<>();
-            java.util.Set<View> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-            for (State st : stateSnapshot()) {
-                View r = st.row.get();
-                if (st.pill || r == null || !SURFACE_SHADE.equals(st.toneSurface) || st.toneOpen != shadeOpens
-                        || mediaRow(r) || !seen.add(r)) continue;
-                ShadeInkEvidence.Text text = ShadeInkEvidence.measure(r, nativeLight);
-                if (text.empty()) continue;
-                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
-                        ShadeInkEvidence.card(System.identityHashCode(r), grid, text.primary, text.secondary, compose, true);
-                cards.add(card);
-                measuredRows.add(r);
-                measured++;
-                if (!card.known()) unknown++;
-                if (Float.isFinite(text.secondaryAlpha)) {
-                    float strength = text.secondaryAlpha * (1f - Math.abs(text.secondaryCode - (nativeLight ? 1f : 0x1d / 255f)));
-                    if (strength < weakest) { weakest = strength; nativeInk[0] = text.secondaryCode; nativeInk[1] = text.secondaryAlpha; }
-                }
-            }
             stackRegion(grid);
-            for (int i = 0; i < stackRows.size() && i < stackRowViews.size(); i++) {
-                View c = stackRowViews.get(i);
-                if (coveredByMeasured(c, measuredRows)) { covered++; continue; }
-                int[] row = stackRows.get(i);
-                List<int[]> primary = new ArrayList<>(1), secondary = new ArrayList<>(1);
-                ShadeInkEvidence.projected(row[1], row[2], row[3], row[4], primary, secondary);
-                if (primary.isEmpty()) continue;
-                io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
-                        ShadeInkEvidence.card(row[0], grid, primary, secondary, compose, false);
-                cards.add(card);
-                projected++;
-                if (!card.known()) unknown++;
+            boolean resting = stackAtRest;
+            ShadeInkEvidence.Rows rows = inkRows(resting);
+            int[] vp = stackViewport;
+            int[] d = new int[2];
+            for (StackRow sr : stackSnapshot) {
+                if (sr.media) { media++; continue; }
+                int x = stackLeft + sr.view.getLeft(), y = sr.top;
+                rows.drawn(sr.view, d);
+                int[] seen = ShadeInkEvidence.intersect(new int[]{x, y + d[0], x + sr.view.getWidth(), y + d[1]}, vp);
+                long rowKey = System.identityHashCode(sr.view);
+                if (seen == null) { offscreen++; continue; }
+                List<ShadeInkEvidence.Unit> units = ShadeInkEvidence.units(sr.view, x, y, vp, rows, nativeLight);
+                if (units.isEmpty()) {
+                    List<int[]> primary = new ArrayList<>(1), secondary = new ArrayList<>(1);
+                    List<int[]> p0 = new ArrayList<>(1), s0 = new ArrayList<>(1);
+                    ShadeInkEvidence.projected(x, y + d[0], x + sr.view.getWidth(), y + d[1], p0, s0);
+                    for (int[] r : p0) { int[] c = ShadeInkEvidence.intersect(r, seen); if (c != null) primary.add(c); }
+                    for (int[] r : s0) { int[] c = ShadeInkEvidence.intersect(r, seen); if (c != null) secondary.add(c); }
+                    if (primary.isEmpty() && secondary.isEmpty()) { offscreen++; continue; }
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
+                            ShadeInkEvidence.card(rowKey, grid, primary, secondary, compose, false);
+                    cards.add(card);
+                    inkCardMeta.add(meta(rowKey, 'p', 0, seen));
+                    band++;
+                    if (!card.known()) unknown++;
+                    continue;
+                }
+                for (ShadeInkEvidence.Unit u : units) {
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card card =
+                            ShadeInkEvidence.card(u.key, grid, u.text.primary, u.text.secondary, compose, !resting);
+                    cards.add(card);
+                    inkCardMeta.add(meta(u.key, resting ? 'l' : 'm', u.parent, u.clip));
+                    if (resting) layout++; else measured++;
+                    if (u.parent != 0) nested++;
+                    if (!card.known()) unknown++;
+                    if (Float.isFinite(u.text.secondaryAlpha)) {
+                        float strength = u.text.secondaryAlpha * (1f - Math.abs(u.text.secondaryCode - extreme));
+                        if (strength < weakest) { weakest = strength; nativeInk[0] = u.text.secondaryCode; nativeInk[1] = u.text.secondaryAlpha; }
+                    }
+                }
             }
         }
         if (cards.isEmpty()) {
@@ -358,23 +531,22 @@ public final class HeadsUpHooks {
                 io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Region all =
                         io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Region.uniform(compose.body(whole, whole, whole));
                 cards.add(new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card(0, all, all, 1f, false));
-                inkPopulation = "whole";
+                inkCardMeta.add("0:w");
+                inkPopulation = "whole offscreen=" + offscreen + " stackRows=" + stackSnapshot.size();
                 return cards;
             }
         }
-        inkPopulation = "measured=" + measured + " projected=" + projected + " coveredRows=" + covered
-                + " unknown=" + unknown + " merged=" + (measured > 0 && projected > 0) + " stackRows=" + stackRows.size();
+        inkPopulation = "units=" + cards.size() + " measured=" + measured + " layout=" + layout + " band=" + band
+                + " nested=" + nested + " unknown=" + unknown + " offscreen=" + offscreen + " media=" + media
+                + " stackRows=" + stackSnapshot.size() + " place=" + (stackAtRest ? "rest" : "still")
+                + " rest=[" + stackRestSource + "]";
         return cards;
     }
 
-    /** Whether a measured row is {@code stackChild} or inside it (group children). */
-    private static boolean coveredByMeasured(View stackChild, List<View> measuredRows) {
-        for (View r : measuredRows) {
-            for (View v = r; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
-                if (v == stackChild) return true;
-            }
-        }
-        return false;
+    /** key:role/parent/top-bottom of what the card may show (screen rows). */
+    private static String meta(long key, char role, long parent, int[] clip) {
+        return Integer.toHexString((int) key) + ':' + role + '/' + (parent == 0 ? "-" : Integer.toHexString((int) parent))
+                + '/' + (clip == null ? "-" : clip[1] + "-" + clip[3]);
     }
 
     /** The baseline lattice's rectangle: the stack's region at the acquisition, else the capture. */
@@ -400,11 +572,19 @@ public final class HeadsUpHooks {
         if (d == null || (!force && now - inkLoggedAt < 250)) return;
         inkLoggedAt = now;
         StringBuilder gains = new StringBuilder();
-        for (io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.CardResult c : d.cards()) {
+        List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.CardResult> lc = d.light() == null ? null : d.light().cards();
+        List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.CardResult> dc = d.dark() == null ? null : d.dark().cards();
+        boolean aligned = inkCardMeta.size() == d.cards().size();
+        for (int i = 0; i < d.cards().size(); i++) {
+            io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.CardResult c = d.cards().get(i);
             if (gains.length() > 0) gains.append(';');
-            gains.append(Integer.toHexString((int) c.key())).append(':')
-                    .append(String.format(java.util.Locale.ROOT, "p%.2f/s%.2f/g%.3f/t%.3f", c.primaryContrast(),
-                            c.secondaryContrast(), c.gain(), inkState.target(c.key())));
+            // key:role/parent/rows (or the key alone), applied p/s, both polarities' main contrast,
+            // requested gain, committed target, correction reason.
+            gains.append(aligned ? inkCardMeta.get(i) : Integer.toHexString((int) c.key())).append(':')
+                    .append(String.format(java.util.Locale.ROOT, "p%.2f/s%.2f/L%.2f/D%.2f/g%.3f/t%.3f/", c.primaryContrast(),
+                            c.secondaryContrast(), lc != null && i < lc.size() ? lc.get(i).main() : Float.NaN,
+                            dc != null && i < dc.size() ? dc.get(i).main() : Float.NaN, c.gain(), inkState.target(c.key())))
+                    .append(inkState.reason(c.key()));
         }
         Probe.log(what, "generation=" + shadeOpens + " captured=" + grid.takenAt + " age=" + (now - grid.takenAt)
                 + " note=" + inkState.note() + " applied=" + (inkState.lightInk() == null ? "none" : inkState.lightInk() ? "light" : "dark")
@@ -3231,7 +3411,7 @@ public final class HeadsUpHooks {
             shadeExpanded = next; Probe.log("SHADE", "expanded=" + next);
             if (next) stopP3PopupWatch();
             // PR239 WP3: nothing of the opening's ink decision outlives it (secondary floor included).
-            if (!next) { inkState.reset(); inkPlanKey = ""; Foreground.textAlphaFloor = 0; stackRows.clear(); stackRowViews.clear(); }
+            if (!next) { inkState.reset(); inkPlanKey = ""; Foreground.textAlphaFloor = 0; stackSnapshot.clear(); }
             // A shade can reuse existing card drawables; switch their edge path before their
             // next draw. The compositor query is once per transition, never on the draw path.
             View colorAnchor = panelView == null ? null : panelView.get();
