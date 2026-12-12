@@ -32,7 +32,11 @@ grep -q "exp2(-0.5 + 1.0 \* clamp((oulg_ftr - 0.25) / 0.625" "$OUT"/o30/mod_*.ve
 if grep -q "oulg_rw" "$OUT/o30/mod_002.frag"; then
   awk '/mediump float rk = /{rk=NR} /c = oulg_regional_tone\(c, oulg_rgain/{tone=NR} END{exit !(rk>0 && tone>rk)}' "$OUT/o30/mod_002.frag"
 fi
-echo "optics30: fine gain transport + rim order PASS"
+# PR240 R3 (tm:3): slots 0..4 decode to the shadow toe -F (F = 0.125 - 0.02 slot), slots 5..10 stay tm:2's.
+grep -q "if (oulg_rk < 4.5) voulg_rgain = -(0.125 - 0.02 \* oulg_rk);" "$OUT"/o30/mod_*.vert
+grep -q "if (g < 0.0) return oulg_regional_toe(c, -g, bw);" "$OUT/o30/mod_002.frag"
+grep -q "if (y >= k) return c;" "$OUT/o30/mod_002.frag"
+echo "optics30: fine gain transport + toe + rim order PASS"
 for f in "$OUT"/o30/mod_*.vert "$OUT"/o30/mod_*.frag "$OUT"/o30/min_*.vert; do
   [ -e "$f" ] || continue
   glslangValidator -S "${f##*.}" "$f"

@@ -764,7 +764,14 @@ static int oulg_is_rrect_vertex(const char *src) {
 // this decode would misread, and an older compositor (tm:1) never receives a fine one.
 #define OULG_RGAIN_LOG2_LO "-0.5"
 #define OULG_RGAIN_LOG2_SPAN "1.0"
-#define OULG_TONEMAP_PROTOCOL 2
+// PR240 R3 (sf.clear tm:3, a superset of tm:2): TR slots 5..10 decode exactly as tm:2 (identity and
+// lift); slots 0..4, tm:2's darkening, which no module sends (darkening is disabled), carry a shadow
+// toe of floor F = 0.125 - 0.02 * slot, sent as the negative varying -F. The module sends a toe only
+// after reading tm:3, and this compositor no longer advertises tm:2, so a module that could darken
+// never reaches the toe decode. See OULG_FS_REGIONAL_TONE's oulg_regional_toe.
+#define OULG_TOE_F0 "0.125"
+#define OULG_TOE_STEP "0.02"
+#define OULG_TONEMAP_PROTOCOL 3
 // tonemap: optics 30 WP3 regional gain varying (voulg_rgain); 0 emits exact optics-29 vertex GLSL.
 static char *oulg_rewrite_vertex_ex(const char *src, int full, int tonemap) {
     if (!oulg_is_rrect_vertex(src)) return NULL;
@@ -819,7 +826,9 @@ static char *oulg_rewrite_vertex_ex(const char *src, int full, int tonemap) {
                 " && abs(floor(oulg_r_tl) - floor(oulg_r_tr)) <= 1.0"
                 " && oulg_ftl >= 0.04 && oulg_ftl <= 0.21 && oulg_ftr >= 0.22 && oulg_ftr <= 0.90;\n"
                 "if (oulg_gok) { voulg_tag = vec4(" OULG_DECODE("oulg_ftl", "0.54", "0.71", "0.55", "0.29", "0.46", "0.30", "0.04", "0.21", "0.05", "0.79", "0.96", "0.80") ", oulg_r_tl, oulg_hs); }\n"
-                "voulg_rgain = oulg_gok ? exp2(" OULG_RGAIN_LOG2_LO " + " OULG_RGAIN_LOG2_SPAN " * clamp((oulg_ftr - 0.25) / 0.625, 0.0, 1.0)) : 1.0;\n");
+                "voulg_rgain = oulg_gok ? exp2(" OULG_RGAIN_LOG2_LO " + " OULG_RGAIN_LOG2_SPAN " * clamp((oulg_ftr - 0.25) / 0.625, 0.0, 1.0)) : 1.0;\n"
+                "if (oulg_gok) { highp float oulg_rk = floor(clamp((oulg_ftr - 0.25) / 0.625, 0.0, 1.0) * 10.0 + 0.5);"
+                " if (oulg_rk < 4.5) voulg_rgain = -(" OULG_TOE_F0 " - " OULG_TOE_STEP " * oulg_rk); }\n");
         }
     } else {
         s = oulg_insert_before(s, 1, OULG_VS_POS_AT,
@@ -1223,7 +1232,24 @@ static inline int oulg_tonemap_on(const struct oulg_clear *c) { return c && c->s
     "  mediump vec3 p = max(y, vec3(0.0));\n" \
     "  return mix(p * 12.92, 1.055 * pow(p, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), p));\n" \
     "}\n" \
+    "mediump vec4 oulg_regional_toe(mediump vec4 c, highp float f, highp float bw) {\n" \
+    "  mediump float w = clamp(bw, 0.0, 1.0);\n" \
+    "  if (f < 1e-4 || w <= 0.0 || c.a < 1e-3) return c;\n" \
+    "  mediump vec3 lin = oulg_srgb_to_lin(c.rgb / c.a);\n" \
+    "  mediump float y = dot(lin, vec3(0.2126, 0.7152, 0.0722));\n" \
+    "  highp float k = 3.0 * f;\n" \
+    "  if (y >= k) return c;\n" \
+    "  mediump float q = 1.0 - y / k;\n" \
+    "  mediump float yt = y + f * q * q * w;\n" \
+    "  mediump float mx = max(lin.r, max(lin.g, lin.b));\n" \
+    "  mediump float sc = y > 1e-5 ? min(min(yt / y, 3.0), 1.0 / max(mx, 1e-5)) : 0.0;\n" \
+    "  mediump float y1 = y * sc;\n" \
+    "  mediump float t = y1 < 0.9999 ? clamp((yt - y1) / (1.0 - y1), 0.0, 1.0) : 0.0;\n" \
+    "  lin = mix(lin * sc, vec3(1.0), t);\n" \
+    "  return vec4(oulg_lin_to_srgb(lin) * c.a, c.a);\n" \
+    "}\n" \
     "mediump vec4 oulg_regional_tone(mediump vec4 c, highp float g, highp float bw) {\n" \
+    "  if (g < 0.0) return oulg_regional_toe(c, -g, bw);\n" \
     "  if (abs(g - 1.0) < 1e-3 || c.a < 1e-3) return c;\n" \
     "  highp float ge = mix(1.0, g, clamp(bw, 0.0, 1.0));\n" \
     "  if (abs(ge - 1.0) < 1e-3) return c;\n" \
