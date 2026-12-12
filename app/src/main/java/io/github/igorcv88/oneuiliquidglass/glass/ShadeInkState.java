@@ -50,6 +50,13 @@ public final class ShadeInkState {
         float target = 1f;
         float applied = 1f;
         long appliedAt = -1;
+        /** Why a card committed at identity (its policy reason, or disagree). */
+        String why;
+    }
+
+    private void mark(List<ShadeInkPolicy.Card> evidence, String why) {
+        reasons.clear();
+        if (evidence != null) for (ShadeInkPolicy.Card c : evidence) reasons.put(c.key(), why);
     }
 
     private int generation = -1;
@@ -67,6 +74,8 @@ public final class ShadeInkState {
     private ShadeBackdropBaseline.Delta lastDelta;
     private String note = "none";
     private final Map<Long, Corr> cards = new HashMap<>();
+    /** Why each card of the last offer has (or has not) a correction; see {@link #reason}. */
+    private final Map<Long, String> reasons = new HashMap<>();
 
     public int generation() { return generation; }
     public Boolean lightInk() { return ink; }
@@ -84,7 +93,18 @@ public final class ShadeInkState {
     public void reset() {
         generation = -1; ink = null; secondaryAlpha = Float.NaN; baseline = null; planReason = "none";
         lateAvailable = false; revisions = 0; lastCaptured = -1; last = null; lastDelta = null;
-        clearPending(); note = "reset"; cards.clear();
+        clearPending(); note = "reset"; cards.clear(); reasons.clear();
+    }
+
+    /**
+     * Why {@code key} has its current correction (SHADE_INK_* logs): the policy's reason
+     * ({@link ShadeInkPolicy#correctionReason}), or transport (no correction may be carried),
+     * revisionPending, unreliable, waitingSecond (one capture so far), disagree (the second capture
+     * did not confirm), committed (decided once for this plan); "-" when the last offer did not see it.
+     */
+    public String reason(long key) {
+        String r = reasons.get(key);
+        return r == null ? "-" : r;
     }
 
     private void clearPending() { pendingSince = -1; pendingCount = 0; }
@@ -122,6 +142,7 @@ public final class ShadeInkState {
         if (!reliable || evidence == null || evidence.isEmpty()) {
             clearPending();
             note = "hold:unreliable";
+            mark(evidence, "unreliable");
             return false;
         }
         ShadeBackdropBaseline.Delta delta = baseline == null ? null : baseline.delta(sample);
@@ -151,12 +172,14 @@ public final class ShadeInkState {
                 note = planReason;
                 return true;
             } else note = "revision:confirming";
+            mark(evidence, "revisionPending");
             return false; // no correction is planned while a revision is pending
         }
         note = pendingSince >= 0 ? "revision:cancelled"
                 : wantsOther ? "steady:noBackdropChange" : delta != null && delta.extreme() ? "steady:extremeKept" : "steady";
         clearPending();
         if (allowCorrection) planCorrections(evidence, ink ? light : dark, allowDarken);
+        else mark(evidence, "transport");
         return false;
     }
 
@@ -164,23 +187,30 @@ public final class ShadeInkState {
     private void planCorrections(List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink applied, boolean allowDarken) {
         ShadeInkPolicy.Decision a = ShadeInkPolicy.applied(evidence, applied, secondaryAlpha);
         a = ShadeInkPolicy.withCorrections(a, evidence, applied, allowDarken);
+        reasons.clear();
         for (int i = 0; i < evidence.size() && i < a.cards().size(); i++) {
             ShadeInkPolicy.Card card = evidence.get(i);
-            if (!card.measured() || !card.known()) continue;
+            String why = ShadeInkPolicy.correctionReason(card, applied, secondaryAlpha, allowDarken);
+            if (!card.measured() || !card.known()) { reasons.put(card.key(), why); continue; }
             ShadeInkPolicy.CardResult r = a.cards().get(i);
             Corr c = cards.get(card.key());
-            if (c != null && c.committed) continue;
+            if (c != null && c.committed) {
+                reasons.put(card.key(), c.target != 1f ? "committed:gain" : "committed:" + (c.why == null ? why : c.why));
+                continue;
+            }
             float g = r.gain();
             if (c == null) {
                 c = new Corr();
                 cards.put(card.key(), c);
-                if (g == 1f) c.committed = true; else c.wanted = g;
+                if (g == 1f) { c.committed = true; c.why = why; reasons.put(card.key(), why); }
+                else { c.wanted = g; reasons.put(card.key(), "waitingSecond"); }
                 continue;
             }
             // Second distinct capture: commit the agreeing, more conservative gain, or identity.
             boolean agree = g != 1f && (g - 1f) * (c.wanted - 1f) > 0f && Math.abs(Math.log(g / c.wanted)) <= AGREE;
             c.committed = true;
-            if (agree) retarget(c, Math.abs(Math.log(g)) < Math.abs(Math.log(c.wanted)) ? g : c.wanted);
+            if (agree) { retarget(c, Math.abs(Math.log(g)) < Math.abs(Math.log(c.wanted)) ? g : c.wanted); reasons.put(card.key(), "gain"); }
+            else { c.why = "disagree"; reasons.put(card.key(), "disagree"); }
         }
     }
 

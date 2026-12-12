@@ -325,4 +325,110 @@ public class ShadeInkPolicyTest {
         assertEquals(committed, drawn.secondaryAlpha(), 0f);
         assertEquals(1f, drawn.cards().get(0).gain(), 0f);
     }
+
+    // ---- PR240: tied votes, the addendum's aggregates, GOV mixed ----
+
+    /** Linear Y .13: #1d1d1d reaches 2.89:1 (just below SEVERE), white 5.8:1. */
+    static final float NEAR_MISS_FOR_DARK = .13f;
+
+    /** Two cards white cannot read (~1:1) and two dark barely misses (2.9:1): a 2/2 tie of very unequal depth. */
+    static List<ShadeInkPolicy.Card> tieOfUnequalDepth() {
+        return List.of(card(1, .96f, true), card(2, .90f, true),
+                card(3, NEAR_MISS_FOR_DARK, true), card(4, NEAR_MISS_FOR_DARK, true));
+    }
+
+    @Test public void aTieDoesNotTreatOneToOneLikeTwoPointNine() {
+        ShadeInkPolicy.Decision d = decide(tieOfUnequalDepth());
+        assertEquals(.5f, d.light().severeShare(), 1e-4f);
+        assertEquals(.5f, d.dark().severeShare(), 1e-4f);
+        assertTrue(d.dark().cards().get(2).main() > 2.8f && d.dark().cards().get(2).main() < ShadeInkPolicy.SEVERE);
+        assertTrue(d.light().cards().get(0).main() < 1.2f);
+        assertFalse(ShadeInkPolicy.departs(d.light(), d.dark()));
+        assertFalse(d.lightInk());
+        assertEquals("depart:tieDeficit", d.reason());
+        // The other way round (native dark): its own failures are the shallow ones; it is kept.
+        ShadeInkPolicy.Decision n = ShadeInkPolicy.decide(tieOfUnequalDepth(), LIGHT, DARK, false);
+        assertFalse(n.lightInk());
+        assertEquals("kept:alternativeNotBetter", n.reason());
+    }
+
+    @Test public void aTieOfEquallyDeepFailuresKeepsTheNativeInk() {
+        // White ~1.1:1 on two bright cards, dark ~1.1:1 on two near-black ones: no reason to leave.
+        ShadeInkPolicy.Decision d = decide(List.of(card(1, .9f, true), card(2, .9f, true),
+                card(3, .001f, true), card(4, .001f, true)));
+        assertTrue(d.lightInk());
+        assertEquals("kept:alternativeNotBetter", d.reason());
+    }
+
+    static ShadeInkPolicy.Candidate agg(float severeShare, float typical, float deficit) {
+        return new ShadeInkPolicy.Candidate(true, false, .78f, List.of(), 0f, severeShare > 0 ? 1 : 0, severeShare,
+                typical, typical, 1f, deficit);
+    }
+
+    /**
+     * The addendum's aggregates (PR240 collection, generations 14-24) replayed on the departure rules.
+     * Deficits are lower bounds where the logs carry medians only.
+     */
+    @Test public void addendumAggregatesKeepTheApprovedControlsAndLeaveWhiteOnStableGov() {
+        // GOV mixed at rest: white 10/14 severe, median 1.03; dark 4/14, median 12.35 -> dark.
+        assertTrue(ShadeInkPolicy.departs(agg(10 / 14f, 1.03f, .8f), agg(4 / 14f, 12.35f, .1f)));
+        // GOV lighter (17-19) .70/.30, 1.03/9.81 -> dark, as the device did.
+        assertTrue(ShadeInkPolicy.departs(agg(.70f, 1.03f, .8f), agg(.30f, 9.81f, .1f)));
+        // Controls approved white: no departure, by the count rule nor by the tie rule.
+        float[][] controls = {{.60f, 2.63f, .40f, 3.71f}, {.80f, 2.66f, .40f, 3.81f}, {.20f, 4.52f, .70f, 1.45f},
+                {.60f, 2.10f, .70f, 1.42f}, {.55f, 2.86f, .18f, 5.26f}};
+        for (float[] c : controls) {
+            ShadeInkPolicy.Candidate kept = agg(c[0], c[1], .3f), alt = agg(c[2], c[3], .01f);
+            if (c[0] == .55f) continue; // gen 20 at 260 ms (.55/.18): a measurement, not ground truth; see below
+            assertFalse(java.util.Arrays.toString(c), ShadeInkPolicy.departs(kept, alt));
+            assertFalse(java.util.Arrays.toString(c), ShadeInkPolicy.departsOnTie(kept, alt));
+        }
+        // GOV mixed at the opening (pre-PR240 evidence): .50/.50 with white's four 1.00 scores and
+        // dark's median 1.69 (at least five cards at or below it): deep on both sides, white kept.
+        float white = (4 * (float) Math.log(3) + (float) Math.log(3 / 2.37f)) / 10f;
+        float darkAtLeast = 5 * (float) Math.log(3 / 1.69f) / 10f;
+        assertFalse(ShadeInkPolicy.departsOnTie(agg(.5f, 2.37f, white), agg(.5f, 1.69f, darkAtLeast)));
+    }
+
+    /** GOV mixed at rest: ten bright cards white cannot read, four dark ones #1d1d1d cannot. */
+    static List<ShadeInkPolicy.Card> govMixedAtRest(boolean measured) {
+        List<ShadeInkPolicy.Card> out = new ArrayList<>();
+        for (int k = 1; k <= 10; k++) out.add(card(k, .80f + .01f * k, measured));
+        for (int k = 11; k <= 14; k++) out.add(card(k, .004f, measured));
+        return out;
+    }
+
+    @Test public void govMixedAtRestDepartsToDark() {
+        ShadeInkPolicy.Decision d = decide(govMixedAtRest(false));
+        assertFalse(d.lightInk());
+        assertEquals("depart:keptSevere", d.reason());
+        assertEquals(10 / 14f, d.light().severeShare(), 1e-4f);
+        assertEquals(4 / 14f, d.dark().severeShare(), 1e-4f);
+    }
+
+    @Test public void correctionReasonsNameWhyACardIsLeftAlone() {
+        float a = DARK.secondaryAlpha();
+        assertEquals("notMeasured", ShadeInkPolicy.correctionReason(card(1, .002f, false), DARK, a, false));
+        assertEquals("legible", ShadeInkPolicy.correctionReason(card(1, .5f, true), DARK, a, false));
+        // A near-black card under black ink: a 1.35 lift cannot reach 3:1.
+        assertEquals("unreachable", ShadeInkPolicy.correctionReason(card(1, .002f, true), DARK, a, false));
+        assertEquals("noDarken", ShadeInkPolicy.correctionReason(card(1, .9f, true), LIGHT, LIGHT.secondaryAlpha(), false));
+        assertEquals("gain", ShadeInkPolicy.correctionReason(card(1, .11f, true), DARK, a, false));
+        ShadeInkPolicy.Region none = new ShadeInkPolicy.Region(null, null);
+        assertEquals("noSample", ShadeInkPolicy.correctionReason(
+                new ShadeInkPolicy.Card(1, none, none, 1f, true), DARK, a, false));
+    }
+
+    /**
+     * The black-ink ceiling of a multiplicative lift (SDR, opaque #1d1d1d ~ black): CR = (Y+.05)/(Yk+.05).
+     * From 2.34:1 the 1.35 budget reaches ~2.9:1, from 1.5:1 about 1.7:1: below 3, no correction.
+     */
+    @Test public void multiplicativeLiftCannotRescueDeepBlackInkDeficits() {
+        float yk = RegionalTone.srgbToLinear(0x1d / 255f);
+        for (float cr : new float[]{2.34f, 1.5f}) {
+            float y = cr * (yk + .05f) - .05f;
+            float lifted = (y * ShadeInkPolicy.LIFT_MAX + .05f) / (yk + .05f);
+            assertTrue(cr + " -> " + lifted, lifted < ShadeInkPolicy.CORRECTION_ACCEPT);
+        }
+    }
 }

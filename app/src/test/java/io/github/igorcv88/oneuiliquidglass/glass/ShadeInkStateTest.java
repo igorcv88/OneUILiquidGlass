@@ -227,6 +227,36 @@ public class ShadeInkStateTest {
         assertTrue(s.planReason().startsWith("late:"));
     }
 
+    // ---- PR240: GOV mixed decided before the first draw, stable ----
+
+    @Test public void govMixedIsDarkFromTheFirstDecisionAndNeverFlips() {
+        // The resting (layout-projected) evidence at the acquisition and the measured one once still
+        // describe the same population: dark from the plan, no revision, no late flip.
+        ShadeInkState s = opened(ShadeInkPolicyTest.govMixedAtRest(false), .6f, 0);
+        assertFalse(s.lightInk());
+        assertEquals("depart:keptSevere", s.planReason());
+        for (long t = 125; t < 3000; t += 125) {
+            assertFalse(offer(s, ShadeInkPolicyTest.govMixedAtRest(true), t, .6f));
+            assertFalse(s.lightInk());
+        }
+        assertEquals(0, s.revisions());
+        // The near-black cards are below 3:1 for black ink and out of a lift's reach: left alone, logged.
+        assertEquals(0, s.exceptions());
+        assertTrue(s.reason(11).startsWith("committed:unreachable") || s.reason(11).equals("unreachable"));
+        // The bright cards read: never touched.
+        assertEquals(1f, s.target(1), 0f);
+        assertTrue(s.reason(1).contains("legible"));
+    }
+
+    @Test public void correctionReasonsReportTransportAndPendingRevisions() {
+        ShadeInkState s = opened(ShadeInkPolicyTest.govMixedAtRest(false), .6f, 0);
+        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 125, lattice(.6f, 125), true, false, false));
+        assertEquals("transport", s.reason(1));
+        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 250, lattice(.6f, 250), false, true, false));
+        assertEquals("unreliable", s.reason(1));
+        assertEquals("-", s.reason(999));
+    }
+
     // ---- hygiene ----
 
     @Test public void generationCloseReopenAndRecycledRowsLeakNothing() {

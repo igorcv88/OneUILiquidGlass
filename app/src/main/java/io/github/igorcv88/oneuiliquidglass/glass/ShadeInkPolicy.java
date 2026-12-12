@@ -64,6 +64,14 @@ public final class ShadeInkPolicy {
      * </ul>
      */
     public static final float DEPART_SEVERE_SHARE = 0.5f, DEPART_RELIEF = 2f, DEPART_TYPICAL = 1.5f;
+    /**
+     * PR240, tied votes: when both inks leave the same share of cards severe (within this), the count
+     * alone treats a card at 1:1 like one at 2.9:1. Then the ink whose severe failures are at least
+     * {@code DEPART_RELIEF} times shallower ({@link Candidate#deficit}, mean ln(SEVERE / main) over the
+     * known cards) is the better one; the native ink still wins any tie that is not that lopsided.
+     * Only an exact tie: a lower or higher share is decided by the rules above, unchanged.
+     */
+    public static final float TIE_SHARE = 1e-3f;
     /** Below this share of known cards the evidence is insufficient: native identity, no correction. */
     public static final float MIN_COVERAGE = 0.5f;
     /**
@@ -170,7 +178,14 @@ public final class ShadeInkPolicy {
     /** One polarity for the whole set, at identity. */
     public record Candidate(boolean lightInk, boolean legible, float secondaryAlpha, List<CardResult> cards,
                             float residual, int severe, float severeShare, float typical, float worstPrimary,
-                            float coverage) {
+                            float coverage, float deficit) {
+        /** Without a deficit (NaN: the tie rule cannot apply). */
+        public Candidate(boolean lightInk, boolean legible, float secondaryAlpha, List<CardResult> cards,
+                         float residual, int severe, float severeShare, float typical, float worstPrimary,
+                         float coverage) {
+            this(lightInk, legible, secondaryAlpha, cards, residual, severe, severeShare, typical, worstPrimary,
+                    coverage, Float.NaN);
+        }
         /** Kept for log compatibility: identity candidates carry no correction. */
         public int modified() {
             int n = 0;
@@ -195,13 +210,13 @@ public final class ShadeInkPolicy {
         public String describe() {
             Candidate c = chosen();
             return String.format(java.util.Locale.ROOT,
-                    "ink=%s reason=%s cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d coverage=%.2f"
-                            + " light[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d]"
-                            + " dark[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d]",
+                    "candidate=%s reason=%s cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d coverage=%.2f"
+                            + " light[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d def=%.3f]"
+                            + " dark[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d def=%.3f]",
                     lightInk ? "light" : "dark", reason, cards.size(), correctedCards(), secondaryAlpha,
                     c.residual, c.severe, c.coverage,
-                    light.legible, light.worstPrimary, light.typical, light.severeShare, light.residual, light.severe,
-                    dark.legible, dark.worstPrimary, dark.typical, dark.severeShare, dark.residual, dark.severe);
+                    light.legible, light.worstPrimary, light.typical, light.severeShare, light.residual, light.severe, light.deficit,
+                    dark.legible, dark.worstPrimary, dark.typical, dark.severeShare, dark.residual, dark.severe, dark.deficit);
         }
     }
 
@@ -304,6 +319,25 @@ public final class ShadeInkPolicy {
         return Math.abs(hi) < IDENTITY_DEADBAND ? 1f : (float) Math.exp(hi);
     }
 
+    /**
+     * Why {@code card} takes (or not) an exceptional correction under {@code ink} (SHADE_INK_* logs):
+     * noSample (no capture under its text), notMeasured (resting projection), noText, legible (main
+     * at or above {@link #CORRECTION_ELIGIBLE}), noDarken (light ink, darkening disabled),
+     * unreachable (the budget does not bring it to {@link #CORRECTION_ACCEPT}: a multiplicative lift
+     * cannot make a black-on-near-black card readable), imperceptible (inside the deadband) or gain.
+     */
+    public static String correctionReason(Card card, Ink ink, float alpha, boolean allowDarken) {
+        if (!card.known) return "noSample";
+        if (!card.measured) return "notMeasured";
+        float main = at(card, ink, alpha, 1f).main();
+        if (!Float.isFinite(main)) return "noText";
+        if (main >= CORRECTION_ELIGIBLE) return "legible";
+        if (ink.light && !allowDarken) return "noDarken";
+        float bound = ink.light ? DARKEN_MIN : LIFT_MAX;
+        if (!(at(card, ink, alpha, bound).main() >= CORRECTION_ACCEPT)) return "unreachable";
+        return correction(card, ink, alpha, allowDarken) == 1f ? "imperceptible" : "gain";
+    }
+
     /** Evaluates one polarity for every card at identity (no correction). */
     public static Candidate evaluate(List<Card> cards, Ink ink) {
         return evaluate(cards, ink, Float.NaN);
@@ -319,7 +353,7 @@ public final class ShadeInkPolicy {
         if (Float.isFinite(fixedAlpha)) alpha = clamp(fixedAlpha);
         else for (Card c : cards) if (c.known && !c.secondary.empty()) alpha = Math.max(alpha, secondaryAlpha(c.secondary, ink));
         List<CardResult> out = new ArrayList<>(cards.size());
-        float weight = 0f, severeWeight = 0f, residual = 0f, worst = Float.POSITIVE_INFINITY;
+        float weight = 0f, severeWeight = 0f, residual = 0f, worst = Float.POSITIVE_INFINITY, deficit = 0f;
         int severe = 0, known = 0;
         boolean all = true;
         float[] mains = new float[cards.size()], mainW = new float[cards.size()];
@@ -334,13 +368,15 @@ public final class ShadeInkPolicy {
             residual += r.residual * c.relevance;
             if (r.severe) { severe++; severeWeight += c.relevance; }
             float main = r.main();
+            if (Float.isFinite(main) && main < SEVERE) deficit += c.relevance * (float) Math.log(SEVERE / Math.max(1f, main));
             if (Float.isFinite(main)) { worst = Math.min(worst, main); mains[m] = main; mainW[m++] = c.relevance; }
         }
         float share = weight > 0f ? severeWeight / weight : 0f;
         float typical = weightedMedian(mains, mainW, m);
         float coverage = cards.isEmpty() ? 0f : known / (float) cards.size();
         return new Candidate(ink.light, all && known > 0, alpha, java.util.Collections.unmodifiableList(out),
-                weight > 0f ? residual / weight : 0f, severe, share, typical, worst, coverage);
+                weight > 0f ? residual / weight : 0f, severe, share, typical, worst, coverage,
+                weight > 0f ? deficit / weight : Float.NaN);
     }
 
     private static float weightedMedian(float[] v, float[] w, int n) {
@@ -369,6 +405,18 @@ public final class ShadeInkPolicy {
     }
 
     /**
+     * A tie of severe shares (at least {@link #DEPART_SEVERE_SHARE}, equal within {@link #TIE_SHARE})
+     * is broken by how deep the failures are: {@code alt} when its {@link Candidate#deficit} is less
+     * than {@code 1/DEPART_RELIEF} of the kept one's.
+     */
+    public static boolean departsOnTie(Candidate kept, Candidate alt) {
+        if (!(kept.severeShare >= DEPART_SEVERE_SHARE)) return false;
+        if (!(Math.abs(alt.severeShare - kept.severeShare) <= TIE_SHARE)) return false;
+        if (!Float.isFinite(kept.deficit) || !Float.isFinite(alt.deficit)) return false;
+        return alt.deficit * DEPART_RELIEF < kept.deficit;
+    }
+
+    /**
      * The polarity decision of an opening (identity material, no correction): the {@code kept} ink
      * (native at an opening, the applied one in a session revision) unless it {@link #departs}.
      */
@@ -383,6 +431,7 @@ public final class ShadeInkPolicy {
         else if (kept.legible) { pick = keptLight; reason = "kept:legible"; }
         else if (kept.severe == 0) { pick = keptLight; reason = "kept:tolerable"; }
         else if (departs(kept, alt)) { pick = !keptLight; reason = "depart:keptSevere"; }
+        else if (departsOnTie(kept, alt)) { pick = !keptLight; reason = "depart:tieDeficit"; }
         else { pick = keptLight; reason = "kept:alternativeNotBetter"; }
         Candidate c = pick ? l : d;
         return new Decision(pick, c.secondaryAlpha, c.cards, reason, l, d);
