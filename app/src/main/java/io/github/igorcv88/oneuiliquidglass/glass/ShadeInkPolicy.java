@@ -421,6 +421,15 @@ public final class ShadeInkPolicy {
      * (native at an opening, the applied one in a session revision) unless it {@link #departs}.
      */
     public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
+        return decide(cards, light, dark, keptLight, ROBUST_LSTAR);
+    }
+
+    /**
+     * {@link #decide(List, Ink, Ink, boolean)} with the robustness margin {@code robustLstar}:
+     * {@link #ROBUST_LSTAR} for a fresh decision, {@link #ROBUST_LSTAR_HELD} to leave an ink held
+     * across openings (ShadeInkMemory) or to endorse leaving the applied one.
+     */
+    public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean keptLight, float robustLstar) {
         if (cards == null) cards = List.of();
         Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
         Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
@@ -428,13 +437,110 @@ public final class ShadeInkPolicy {
         String reason;
         if (cards.isEmpty()) { pick = keptLight; reason = "noEvidence"; }
         else if (kept.coverage < MIN_COVERAGE) { pick = keptLight; reason = "insufficient"; }
-        else if (kept.legible) { pick = keptLight; reason = "kept:legible"; }
-        else if (kept.severe == 0) { pick = keptLight; reason = "kept:tolerable"; }
-        else if (departs(kept, alt)) { pick = !keptLight; reason = "depart:keptSevere"; }
-        else if (departsOnTie(kept, alt)) { pick = !keptLight; reason = "depart:tieDeficit"; }
-        else { pick = keptLight; reason = "kept:alternativeNotBetter"; }
+        else {
+            reason = departure(kept, alt);
+            pick = reason.startsWith("depart:") != keptLight;
+            if (pick != keptLight) {
+                String fragile = fragility(cards, light, dark, keptLight, robustLstar);
+                if (fragile != null) { pick = keptLight; reason = "kept:notRobust(" + fragile + ")"; }
+            }
+        }
         Candidate c = pick ? l : d;
         return new Decision(pick, c.secondaryAlpha, c.cards, reason, l, d);
+    }
+
+    /** The departure rules on two candidates of enough coverage: a {@code depart:} or {@code kept:} reason. */
+    static String departure(Candidate kept, Candidate alt) {
+        if (kept.legible) return "kept:legible";
+        if (kept.severe == 0) return "kept:tolerable";
+        if (departs(kept, alt)) return "depart:keptSevere";
+        if (departsOnTie(kept, alt)) return "depart:tieDeficit";
+        return "kept:alternativeNotBetter";
+    }
+
+    /**
+     * PR240, stability between openings: lightness every card's backdrop may move between two openings
+     * over an equivalent scene (another frame of a video, another capture instant) without the
+     * decision moving. A departure from the kept ink must hold with every card's backdrop
+     * {@code ROBUST_LSTAR} lighter and darker, and, with at least {@code ROBUST_MIN_UNITS} known cards,
+     * without any single one of them (a notification more or less, a row the walk did or did not
+     * reach; there the strict halving of the severe share may be met with equality). A departure that only exists on one side of a threshold (white at 2.9:1 or 3.1:1 on
+     * a mid backdrop) is not taken: the kept ink stays, so equivalent openings decide alike.
+     */
+    public static final float ROBUST_LSTAR = 4f;
+    /**
+     * Hysteresis between openings: leaving an ink held from an equivalent previous opening, or
+     * endorsing a change of the applied ink from resting evidence, needs twice the margin. Between
+     * {@code ROBUST_LSTAR} and this, a held ink is kept; a fresh opening without memory decides with
+     * the smaller margin.
+     */
+    public static final float ROBUST_LSTAR_HELD = 8f;
+    public static final int ROBUST_MIN_UNITS = 5;
+    /** At most this many leave-one-out variants are checked (larger stacks: the first ones). */
+    static final int ROBUST_MAX_LEAVE = 24;
+
+    /** The variant a departure does not survive (null: it survives all of them). */
+    static String fragility(List<Card> cards, Ink light, Ink dark, boolean keptLight, float margin) {
+        if (!survives(perturbed(cards, margin), light, dark, keptLight)) return "lighter";
+        if (!survives(perturbed(cards, -margin), light, dark, keptLight)) return "darker";
+        int known = 0;
+        for (Card c : cards) if (c.known) known++;
+        if (known < ROBUST_MIN_UNITS) return null;
+        int checked = 0;
+        for (int i = 0; i < cards.size() && checked < ROBUST_MAX_LEAVE; i++) {
+            if (!cards.get(i).known) continue;
+            checked++;
+            List<Card> less = new ArrayList<>(cards);
+            less.remove(i);
+            if (!survivesWithout(less, light, dark, keptLight)) return "without:" + Long.toHexString(cards.get(i).key);
+        }
+        return null;
+    }
+
+    private static boolean survives(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
+        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
+        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
+        return !cards.isEmpty() && kept.coverage >= MIN_COVERAGE && departure(kept, alt).startsWith("depart:");
+    }
+
+    /**
+     * A departure without one card: the kept ink still severely deficient on a majority, the
+     * alternative relieving at least half of it (equality allowed: the strict halving is the rule's
+     * own step, not robustness) and its typical gain intact; or the tie rule.
+     */
+    private static boolean survivesWithout(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
+        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
+        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
+        if (cards.isEmpty() || kept.coverage < MIN_COVERAGE || kept.legible || kept.severe == 0) return false;
+        if (departsOnTie(kept, alt)) return true;
+        if (!(kept.severeShare >= DEPART_SEVERE_SHARE) || !(alt.severeShare * DEPART_RELIEF <= kept.severeShare + 1e-6f)) return false;
+        if (!Float.isFinite(alt.typical)) return false;
+        float k = Float.isFinite(kept.typical) ? kept.typical : 1f;
+        return alt.typical >= k * DEPART_TYPICAL;
+    }
+
+    /** Every card's backdrop moved by {@code dLstar} CIE L* (composition and geometry unchanged). */
+    public static List<Card> perturbed(List<Card> cards, float dLstar) {
+        List<Card> out = new ArrayList<>(cards.size());
+        for (Card c : cards) out.add(new Card(c.key, shifted(c.primary, dLstar), shifted(c.secondary, dLstar),
+                c.relevance, c.measured, c.known));
+        return out;
+    }
+
+    static Region shifted(Region r, float dLstar) {
+        float[] c = new float[r.code.length];
+        for (int i = 0; i < c.length; i++) {
+            float y = RegionalTone.srgbToLinear(r.code[i]);
+            c[i] = RegionalTone.linearToSrgb(fromLstar(ShadeBackdropBaseline.lstar(y) + dLstar));
+        }
+        return new Region(c, r.weight);
+    }
+
+    static float fromLstar(float l) {
+        double v = Math.max(0, Math.min(100, l));
+        double f = (v + 16) / 116;
+        double y = f > 6.0 / 29 ? f * f * f : (v / (24389.0 / 27));
+        return (float) Math.max(0, Math.min(1, y));
     }
 
     /** The applied polarity {@code ink} at identity, as a decision (for its corrections). */

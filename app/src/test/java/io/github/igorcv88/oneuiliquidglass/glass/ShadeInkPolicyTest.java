@@ -431,4 +431,82 @@ public class ShadeInkPolicyTest {
             assertTrue(cr + " -> " + lifted, lifted < ShadeInkPolicy.CORRECTION_ACCEPT);
         }
     }
+
+    // ---- PR240: stability between openings over an equivalent scene ----
+
+    /**
+     * A mid, warm video frame under the shade (TikTok-like): seven cards whose identity body sits
+     * around {@code base} (sRGB code), each region twelve cells with a little texture. With
+     * {@code noise} (null: none), one opening's perturbations: every card's backdrop moved by up to
+     * +-2 L*, the cells under each card re-sampled (geometry: the region shifted by a cell), and a
+     * card more or less (stack composition).
+     */
+    static List<ShadeInkPolicy.Card> midScene(float base, Random noise) {
+        int count = 7;
+        if (noise != null) count += noise.nextInt(3) - 1;
+        List<ShadeInkPolicy.Card> out = new ArrayList<>();
+        for (int k = 0; k < count; k++) {
+            float[] c = new float[12];
+            float shift = noise == null ? 0f : (noise.nextFloat() * 4f - 2f);
+            int offset = noise == null ? 0 : noise.nextInt(3);
+            for (int i = 0; i < 12; i++) {
+                float tex = .02f * (float) Math.sin((i + offset + k * 3) * 1.7);
+                c[i] = base + .012f * (k - 3) + tex;
+            }
+            ShadeInkPolicy.Region r = new ShadeInkPolicy.Region(c, null);
+            if (shift != 0f) r = ShadeInkPolicy.shifted(r, shift);
+            out.add(new ShadeInkPolicy.Card(k + 1, r, r, 1f, true));
+        }
+        return out;
+    }
+
+    @Test public void midSceneNearTheThresholdDoesNotFlipUnderSmallPerturbations() {
+        // One opening alone, white about 3:1 (2.9-3.1 card to card). Deeper deficits (base >= .58)
+        // still have a boundary per opening; successive openings are held by ShadeInkMemory
+        // (ShadeInkStateTest#successiveOpeningsOverAnEquivalentSceneNeverFlip).
+        for (float base : new float[]{.55f, .56f, .57f}) {
+            Random r = new Random(11);
+            int fragileBefore = 0;
+            for (int t = 0; t < 200; t++) {
+                List<ShadeInkPolicy.Card> cards = midScene(base, r);
+                // The count rule alone (#240 before this change) left white on one side of 3:1 only.
+                if (ShadeInkPolicy.departure(ShadeInkPolicy.evaluate(cards, LIGHT), ShadeInkPolicy.evaluate(cards, DARK))
+                        .startsWith("depart:")) fragileBefore++;
+                ShadeInkPolicy.Decision d = decide(cards);
+                assertTrue(base + " opening " + t + " " + d.reason(), d.lightInk());
+            }
+            assertTrue("the perturbations reach the old threshold at " + base, fragileBefore > 0);
+        }
+    }
+
+    @Test public void robustnessKeepsRealDeparturesAndTheApprovedReferences() {
+        Random r = new Random(5);
+        for (int t = 0; t < 50; t++) {
+            float dl = r.nextFloat() * 4f - 2f;
+            List<ShadeInkPolicy.Card> gov = new ArrayList<>(ShadeInkPolicy.perturbed(govMixedAtRest(false), dl));
+            if (r.nextBoolean()) gov.remove(r.nextInt(gov.size()));
+            assertFalse("GOV mixed " + t, decide(gov).lightInk());
+            assertTrue("HOME " + t, decide(ShadeInkPolicy.perturbed(home(false), dl)).lightInk());
+            assertTrue("SOUND " + t, decide(ShadeInkPolicy.perturbed(soundSplitX(false), dl)).lightInk());
+        }
+        // A plainly white backdrop: black, robustly.
+        List<ShadeInkPolicy.Card> white = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) white.add(card(k, .85f, true));
+        assertEquals("depart:keptSevere", decide(white).reason());
+    }
+
+    @Test public void aFragileDepartureNamesTheVariantItDoesNotSurvive() {
+        ShadeInkPolicy.Decision d = decide(midScene(.57f, null));
+        assertTrue(d.lightInk());
+        assertTrue(d.reason(), d.reason().startsWith("kept:notRobust("));
+        // The same evidence with the held margin is at least as conservative.
+        assertTrue(ShadeInkPolicy.decide(midScene(.60f, null), LIGHT, DARK, true, ShadeInkPolicy.ROBUST_LSTAR_HELD).lightInk());
+    }
+
+    @Test public void perturbationMovesLightnessByTheGivenLstar() {
+        ShadeInkPolicy.Region r = ShadeInkPolicy.Region.uniform(.5f);
+        float l0 = ShadeBackdropBaseline.lstar(RegionalTone.srgbToLinear(.5f));
+        float l1 = ShadeBackdropBaseline.lstar(RegionalTone.srgbToLinear(ShadeInkPolicy.shifted(r, 4f).codes()[0]));
+        assertEquals(4f, l1 - l0, .05f);
+    }
 }
