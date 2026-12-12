@@ -73,6 +73,9 @@ public final class ShadeBackdropBaseline {
         return of(rect, y, grid == null ? -1 : grid.takenAt);
     }
 
+    /** PR240 R3: the lattice as the policy's scene (whole-viewport cells, CIE L*). */
+    public ShadeInkPolicy.Scene scene() { return new ShadeInkPolicy.Scene(lstar); }
+
     /** CIE L* of a relative luminance (0-1). */
     static float lstar(float y) {
         double t = Math.max(0, Math.min(1, y));

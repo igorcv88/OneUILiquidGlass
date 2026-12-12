@@ -30,12 +30,12 @@ public class ShadeInkStateTest {
 
     static ShadeInkState opened(List<ShadeInkPolicy.Card> cards, float backdrop, long t) {
         ShadeInkState s = new ShadeInkState();
-        s.acquire(7, cards, L, D, true, t, lattice(backdrop, t));
+        s.acquire(7, cards, L, D, true, lattice(backdrop, t).scene(), null, t, lattice(backdrop, t));
         return s;
     }
 
     static boolean offer(ShadeInkState s, List<ShadeInkPolicy.Card> cards, long t, float backdrop) {
-        return s.offer(7, cards, L, D, t, lattice(backdrop, t), true, true, false);
+        return s.offer(7, cards, L, D, t, lattice(backdrop, t), lattice(backdrop, t).scene(), true, true, false);
     }
 
     // ---- HOME 76-80: native white from the first decision, no revision, no correction ----
@@ -43,11 +43,11 @@ public class ShadeInkStateTest {
     @Test public void homeRepeatedOpeningsAreWhiteFromTheStartAndStable() {
         for (int gen = 76; gen <= 80; gen++) {
             ShadeInkState s = new ShadeInkState();
-            s.acquire(gen, ShadeInkPolicyTest.home(false), L, D, true, 1000, lattice(.14f, 1000));
+            s.acquire(gen, ShadeInkPolicyTest.home(false), L, D, true, lattice(.14f, 1000).scene(), null, 1000, lattice(.14f, 1000));
             assertTrue("gen " + gen, s.lightInk());
             // ~3 s of 8 Hz samples, measured population with different keys (no backdrop change).
             for (long t = 1100; t < 4000; t += 125) {
-                assertFalse(s.offer(gen, ShadeInkPolicyTest.home(true), L, D, t, lattice(.14f, t), true, true, false));
+                assertFalse(s.offer(gen, ShadeInkPolicyTest.home(true), L, D, t, lattice(.14f, t), lattice(.14f, t).scene(), true, true, false));
                 assertTrue(s.lightInk());
             }
             assertEquals(0, s.revisions());
@@ -113,11 +113,11 @@ public class ShadeInkStateTest {
     @Test public void noCorrectionWithoutTransportOrOnUnreliableEvidence() {
         ShadeInkState s = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
         for (long t = 125; t < 1000; t += 125)
-            s.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), true, false, false);
+            s.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), lattice(.7f, t).scene(), true, false, false);
         assertEquals(1f, s.target(6), 0f);
         ShadeInkState u = opened(ShadeInkPolicyTest.govSplitY(false, .37f), .7f, 0);
         for (long t = 125; t < 1000; t += 125)
-            u.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), false, true, false);
+            u.offer(7, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, t, lattice(.7f, t), lattice(.7f, t).scene(), false, true, false);
         assertEquals(1f, u.target(6), 0f);
         assertEquals("hold:unreliable", u.note());
     }
@@ -128,7 +128,9 @@ public class ShadeInkStateTest {
         // Opening on HOME (white kept), then evidence that by itself prefers dark (GOV-like cards), with
         // the backdrop lattice unchanged: population, geometry and rank changed, the backdrop did not.
         ShadeInkState s = opened(ShadeInkPolicyTest.home(false), .14f, 0);
-        for (long t = 125; t < 5000; t += 125) assertFalse(offer(s, ShadeInkPolicyTest.govSplitY(true, .30f), t, .14f));
+        // The viewport offered is light (the fresh decision wants black); the stack lattice is unchanged.
+        for (long t = 125; t < 5000; t += 125)
+            assertFalse(s.offer(7, ShadeInkPolicyTest.govSplitY(true, .30f), L, D, t, lattice(.14f, t), view(.8f), true, true, false));
         assertTrue(s.lightInk());
         assertEquals(0, s.revisions());
         assertEquals("steady:noBackdropChange", s.note());
@@ -196,7 +198,7 @@ public class ShadeInkStateTest {
 
     @Test public void lateAcquisitionOnlyOnceAndOnlyWhenTheOpeningHadNoEvidence() {
         ShadeInkState s = new ShadeInkState();
-        s.acquire(7, List.of(), L, D, true, 0, lattice(.85f, 0));
+        s.acquire(7, List.of(), L, D, true, lattice(.85f, 0).scene(), null, 0, lattice(.85f, 0));
         assertEquals("noEvidence", s.planReason());
         List<ShadeInkPolicy.Card> white = List.of(ShadeInkPolicyTest.card(1, .85f, true), ShadeInkPolicyTest.card(2, .9f, true));
         assertTrue(offer(s, white, 125, .85f));
@@ -212,7 +214,7 @@ public class ShadeInkStateTest {
 
     @Test public void lateAcquisitionSurvivesCapturesStillShortOfCoverage() {
         ShadeInkState s = new ShadeInkState();
-        s.acquire(7, List.of(), L, D, true, 0, lattice(.85f, 0));
+        s.acquire(7, List.of(), L, D, true, lattice(.85f, 0).scene(), null, 0, lattice(.85f, 0));
         ShadeInkPolicy.Region bright = ShadeInkPolicy.Region.uniform(ShadeInkPolicyTest.code(.85f));
         ShadeInkPolicy.Region none = new ShadeInkPolicy.Region(null, null);
         // One known bright card, two unknown: still insufficient, the late decision is not spent.
@@ -235,7 +237,7 @@ public class ShadeInkStateTest {
         // describe the same population: dark from the plan, no revision, no late flip.
         ShadeInkState s = opened(ShadeInkPolicyTest.govMixedAtRest(false), .6f, 0);
         assertFalse(s.lightInk());
-        assertEquals("depart:keptSevere", s.planReason());
+        assertEquals("admit", s.planReason());
         for (long t = 125; t < 3000; t += 125) {
             assertFalse(offer(s, ShadeInkPolicyTest.govMixedAtRest(true), t, .6f));
             assertFalse(s.lightInk());
@@ -251,89 +253,132 @@ public class ShadeInkStateTest {
 
     @Test public void correctionReasonsReportTransportAndPendingRevisions() {
         ShadeInkState s = opened(ShadeInkPolicyTest.govMixedAtRest(false), .6f, 0);
-        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 125, lattice(.6f, 125), true, false, false));
+        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 125, lattice(.6f, 125), lattice(.6f, 125).scene(), true, false, false));
         assertEquals("transport", s.reason(1));
-        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 250, lattice(.6f, 250), false, true, false));
+        assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 250, lattice(.6f, 250), lattice(.6f, 250).scene(), false, true, false));
         assertEquals("unreliable", s.reason(1));
         assertEquals("-", s.reason(999));
     }
 
-    // ---- PR240: successive openings over an equivalent scene ----
+    // ---- PR240 R3: memory only stabilises an admissible other ink ----
+
+    /** A uniform whole viewport at relative luminance {@code y}. */
+    static ShadeInkPolicy.Scene view(float y) { return lattice(y, 0).scene(); }
 
     /**
-     * {@code n} successive openings of the mid scene, each with its own small perturbations
-     * (luminance, geometry, composition), the memory chained as the hook chains it: acquisition with
-     * the memory's ink kept when it matches (here the scene is always equivalent), resting evidence
-     * offered, the endorsed ink remembered at close. Returns {dark openings, flips between
-     * consecutive openings, first opening light (1) or dark (0)}.
+     * Successive openings, each with its own evidence and scene, the memory chained as the hook
+     * chains it (match on the whole-viewport lattice and the population, positive endorsement at
+     * rest, stored at close). Returns the ink of each opening.
      */
-    static int[] sequence(float base, Random noise, int n) {
+    static boolean[] chain(List<List<ShadeInkPolicy.Card>> openings, float[] views) {
         ShadeInkMemory memory = null;
-        Boolean previous = null;
-        int dark = 0, flips = 0, first = -1;
+        boolean[] out = new boolean[openings.size()];
         long t = 0;
-        for (int i = 0; i < n; i++, t += 20_000) {
+        for (int i = 0; i < openings.size(); i++, t += 20_000) {
             ShadeInkState s = new ShadeInkState();
-            ShadeBackdropBaseline scene = lattice(.3f, t);
-            List<ShadeInkPolicy.Card> opening = ShadeInkPolicyTest.midScene(base, noise);
-            ShadeInkMemory.Match m = ShadeInkMemory.match(memory, scene, opening.size(), "cfg", true, t);
-            s.acquire(i, opening, L, D, m.use() ? memory.light : true, m.use() ? "memory" : null, t, lattice(.3f, t));
+            ShadeBackdropBaseline whole = lattice(views[i], t);
+            List<ShadeInkPolicy.Card> o = openings.get(i);
+            ShadeInkMemory.Match m = ShadeInkMemory.match(memory, whole, o.size(), "cfg", true, t);
+            s.acquire(i, o, L, D, true, whole.scene(), m.use() ? memory.light : null, t, whole);
             for (int k = 1; k <= 3; k++)
-                s.offer(i, ShadeInkPolicyTest.midScene(base, noise), L, D, t + 125L * k, lattice(.3f, t + 125L * k), true, true, false);
-            boolean light = s.lightInk();
-            if (!light) dark++;
-            if (first < 0) first = light ? 1 : 0;
-            if (previous != null && previous != light) flips++;
-            previous = light;
-            if (s.endorsed() != null) memory = new ShadeInkMemory(scene, opening.size(), s.endorsed(), "cfg", true, t);
+                s.offer(i, o, L, D, t + 125L * k, lattice(views[i], t + 125L * k), whole.scene(), true, true, false);
+            out[i] = s.lightInk();
+            if (s.endorsed() != null) memory = new ShadeInkMemory(whole, o.size(), s.endorsed(), "cfg", true, t);
         }
-        return new int[]{dark, flips, first};
+        return out;
     }
 
-    @Test public void successiveOpeningsOverAnEquivalentSceneNeverFlip() {
-        for (float base : new float[]{.54f, .56f, .58f, .60f, .62f, .64f, .70f}) {
-            for (int seed = 1; seed <= 3; seed++) {
-                int[] r = sequence(base, new Random(seed), 40);
-                assertEquals(base + "/" + seed, 0, r[1]);
-                // Near the threshold (white about 3:1) the approved white holds from the first opening.
-                if (base <= .58f) assertEquals(base + "/" + seed, 0, r[0]);
-            }
+    static List<ShadeInkPolicy.Card> measured(List<ShadeInkPolicy.Card> cards) {
+        List<ShadeInkPolicy.Card> out = new ArrayList<>();
+        for (ShadeInkPolicy.Card c : cards) out.add(new ShadeInkPolicy.Card(c.key(), c.primary(), c.secondary(), c.relevance(), true, c.known()));
+        return out;
+    }
+
+    @Test public void blackColouredMixedColouredIsDecidedByEachSceneWhateverTheOrder() {
+        List<ShadeInkPolicy.Card> white = new ArrayList<>(), coloured = measured(ShadeInkPolicyTest.home(true)),
+                mixed = ShadeInkPolicyTest.govMixedAtRest(true), mid = ShadeInkPolicyTest.midScene(.62f, null);
+        for (int k = 1; k <= 6; k++) white.add(ShadeInkPolicyTest.card(k, .85f, true));
+        Object[][] scenes = {{white, .8f, false}, {coloured, .14f, true}, {mixed, .6f, false}, {mid, .2f, true}};
+        int[][] orders = {{0, 1, 2, 3, 1}, {3, 2, 1, 0, 2}, {2, 0, 3, 1, 0}, {1, 3, 0, 2, 3}, {0, 0, 1, 2, 2, 3, 3}};
+        for (int[] order : orders) {
+            List<List<ShadeInkPolicy.Card>> o = new ArrayList<>();
+            float[] v = new float[order.length];
+            for (int i = 0; i < order.length; i++) { o.add((List<ShadeInkPolicy.Card>) scenes[order[i]][0]); v[i] = (float) scenes[order[i]][1]; }
+            boolean[] got = chain(o, v);
+            for (int i = 0; i < order.length; i++)
+                assertEquals(Arrays.toString(order) + " #" + i, scenes[order[i]][2], got[i]);
         }
     }
 
-    @Test public void aHeldInkIsLeftOnRobustEvidenceSoAMistakeIsNotPerpetuated() {
-        // Memory says dark; this opening's backdrop is plainly dark (white reads, black does not).
-        List<ShadeInkPolicy.Card> darkScene = new ArrayList<>();
-        for (int k = 1; k <= 6; k++) darkScene.add(ShadeInkPolicyTest.card(k, .02f, false));
+    @Test public void memoryNeverPromotesBlackAndAWhiteMemoryNeverBlocksAnAdmission() {
+        // Memory dark over an equivalent coloured scene: the fresh decision is native and black is not
+        // holdable there (nothing practically invisible): white.
         ShadeInkState s = new ShadeInkState();
-        s.acquire(1, darkScene, L, D, false, "memory", 0, lattice(.02f, 0));
+        s.acquire(1, measured(ShadeInkPolicyTest.home(true)), L, D, true, view(.14f), Boolean.FALSE, 0, lattice(.14f, 0));
         assertTrue(s.lightInk());
-        assertTrue(s.planReason(), s.planReason().startsWith("memory:depart:"));
+        assertTrue(s.holdNote(), s.holdNote().startsWith("released"));
+        // Memory white (native) over a plainly white page: black from the first decision.
+        List<ShadeInkPolicy.Card> white = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) white.add(ShadeInkPolicyTest.card(k, .85f, true));
+        ShadeInkState w = new ShadeInkState();
+        w.acquire(1, white, L, D, true, view(.8f), Boolean.TRUE, 0, lattice(.8f, 0));
+        assertFalse(w.lightInk());
+        assertEquals("admit", w.planReason());
+        assertEquals("native", w.holdNote());
     }
 
-    @Test public void restingEvidenceEndorsesTheCorrectInkWithoutRevisingTheOpening() {
-        // The plan (white, kept: its evidence did not robustly depart); the still stack's measured
-        // evidence robustly favours black on an unchanged backdrop: no revision now (intra-opening
-        // stability), the endorsement for the next equivalent opening is black.
-        ShadeInkState s = opened(ShadeInkPolicyTest.midScene(.56f, null), .3f, 0);
-        assertTrue(s.lightInk());
+    @Test public void aHeldBlackStaysOnlyWhileItIsStillHoldable() {
+        // Three of nine cards practically invisible in white over a light viewport: not robustly
+        // admitted (one card fewer is 2 of 8), but holdable: a remembered black is kept...
+        List<ShadeInkPolicy.Card> edge = new ArrayList<>();
+        for (int k = 1; k <= 3; k++) edge.add(ShadeInkPolicyTest.card(k, .9f, true));
+        for (int k = 4; k <= 9; k++) edge.add(ShadeInkPolicyTest.card(k, .3f, true));
+        ShadeInkState s = new ShadeInkState();
+        s.acquire(1, edge, L, D, true, view(.8f), Boolean.FALSE, 0, lattice(.8f, 0));
+        assertFalse(s.lightInk());
+        assertEquals("hold", s.planReason());
+        assertTrue(s.freshReason(), s.freshReason().startsWith("native:notRobust("));
+        // ...and its resting evidence endorses nothing (neither admitted nor released): it only ages.
+        for (long t = 125; t <= 500; t += 125) offer(s, edge, t, .8f);
         assertEquals(null, s.endorsed());
-        for (long t = 125; t <= 500; t += 125) assertFalse(offer(s, ShadeInkPolicyTest.govMixedAtRest(true), t, .3f));
+        // Without a remembered black the same evidence is white.
+        ShadeInkState f = new ShadeInkState();
+        f.acquire(1, edge, L, D, true, view(.8f), null, 0, lattice(.8f, 0));
+        assertTrue(f.lightInk());
+    }
+
+    @Test public void endorsementIsPositive() {
+        // A white plan whose still stack shows a plainly white page (admitted robustly): no revision
+        // now (intra-opening stability), black endorsed for the next equivalent opening.
+        ShadeInkState s = opened(ShadeInkPolicyTest.home(false), .14f, 0);
         assertTrue(s.lightInk());
-        assertEquals(0, s.revisions());
-        assertEquals(Boolean.FALSE, s.endorsed());
+        List<ShadeInkPolicy.Card> white = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) white.add(ShadeInkPolicyTest.card(k, .85f, true));
+        for (long t = 125; t <= 500; t += 125) assertFalse(offer(s, white, t, .14f));
+        assertTrue(s.lightInk());
+        // With the offers' viewport still dark (L*~44) black is not even holdable: white endorsed.
+        assertEquals(Boolean.TRUE, s.endorsed());
+        // The same cards over a light viewport: black admitted robustly and endorsed, still no revision.
+        ShadeInkState b = opened(ShadeInkPolicyTest.home(false), .14f, 0);
+        for (long t = 125; t <= 500; t += 125) b.offer(7, white, L, D, t, lattice(.14f, t), view(.8f), true, true, false);
+        assertEquals(Boolean.FALSE, b.endorsed());
+        assertEquals(0, b.revisions());
         // Projected-only evidence never endorses.
-        ShadeInkState p = opened(ShadeInkPolicyTest.midScene(.56f, null), .3f, 0);
-        offer(p, ShadeInkPolicyTest.govMixedAtRest(false), 125, .3f);
+        ShadeInkState p = opened(ShadeInkPolicyTest.home(false), .14f, 0);
+        offer(p, ShadeInkPolicyTest.govMixedAtRest(false), 125, .6f);
         assertEquals(null, p.endorsed());
     }
 
-    @Test public void aFragileRestingCaptureIsNotEndorsedAsAChange() {
-        // Measured evidence that departs only with the fresh margin (+-4 L*), not the held one (+-8).
-        ShadeInkState s = opened(ShadeInkPolicyTest.midScene(.54f, null), .3f, 0);
-        offer(s, ShadeInkPolicyTest.midScene(.62f, null), 125, .3f);
-        assertTrue(s.lightInk());
-        assertEquals(Boolean.TRUE, s.endorsed());
+    @Test public void successiveOpeningsOfAMidVideoAreWhiteAndNeverFlip() {
+        for (float base : new float[]{.54f, .58f, .62f, .66f, .70f}) {
+            for (int seed = 1; seed <= 3; seed++) {
+                Random r = new Random(seed);
+                List<List<ShadeInkPolicy.Card>> o = new ArrayList<>();
+                float[] v = new float[30];
+                for (int i = 0; i < 30; i++) { o.add(ShadeInkPolicyTest.midScene(base, r)); v[i] = .2f + r.nextFloat() * .02f; }
+                for (boolean light : chain(o, v)) assertTrue(base + "/" + seed, light);
+            }
+        }
     }
 
     // ---- hygiene ----
@@ -347,10 +392,10 @@ public class ShadeInkStateTest {
         assertEquals(1f, s.target(6), 0f);
         assertEquals(1f, s.gain(6, 10_000), 0f);
         // An offer for another generation does nothing.
-        assertFalse(s.offer(8, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, 400, lattice(.7f, 400), true, true, false));
+        assertFalse(s.offer(8, ShadeInkPolicyTest.govSplitY(true, .37f), L, D, 400, lattice(.7f, 400), lattice(.7f, 400).scene(), true, true, false));
         assertEquals("hold:notStarted", s.note());
         // Reopen: a fresh plan.
-        s.acquire(8, ShadeInkPolicyTest.home(false), L, D, true, 500, lattice(.14f, 500));
+        s.acquire(8, ShadeInkPolicyTest.home(false), L, D, true, lattice(.14f, 500).scene(), null, 500, lattice(.14f, 500));
         assertTrue(s.planned(8));
         assertFalse(s.planned(7));
         assertEquals(0, s.exceptions());

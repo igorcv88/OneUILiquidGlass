@@ -16,15 +16,15 @@ import java.util.Map;
  *       and the backdrop baseline. It changes only through
  *       <ul>
  *         <li>an <b>exceptional revision</b>: the raw backdrop changed extremely against the baseline
- *             ({@link ShadeBackdropBaseline.Delta#extreme}), the applied ink is severely deficient on it
- *             and the alternative is substantially better ({@link ShadeInkPolicy#departs}), on
+ *             ({@link ShadeBackdropBaseline.Delta#extreme}) and the fresh decision on it (native, or the
+ *             other ink {@link ShadeInkPolicy#admission admitted}) differs from the applied ink, on
  *             {@link #REVISION_CONFIRM} distinct, fresh, reliable captures spanning
  *             {@link #REVISION_SPAN_MS}, all wanting the same ink; any other sample cancels it. A
  *             changed score, population, geometry, alpha or sample rank without a backdrop delta can
  *             never revise. The baseline then becomes the revising capture;</li>
  *         <li>one <b>late acquisition</b>, only when the opening had no usable evidence
- *             ({@code noEvidence}/{@code insufficient}) and the first reliable sample shows the native
- *             ink severely deficient with a substantially better alternative.</li>
+ *             ({@code noEvidence}/{@code insufficient}) and the first reliable sample admits the other
+ *             ink.</li>
  *       </ul></li>
  *   <li><b>Application</b>: per-card exceptional gains. A card's correction is decided ONCE per plan:
  *       identity at its first reliable measured evaluation unless the policy asks for one, and then
@@ -75,11 +75,13 @@ public final class ShadeInkState {
     private String note = "none";
     private final Map<Long, Corr> cards = new HashMap<>();
     /**
-     * The ink the opening's own resting evidence endorses: on the last reliable capture with measured
-     * cards (the stack still, its real text places) and no revision pending, what the policy keeps
-     * from the applied ink (robust departure rules). Null until such a capture.
+     * PR240 R3, positive endorsement from the opening's own measured evidence (the stack still, its
+     * real text places): the other ink only when robustly admitted, the native ink only when the
+     * other is not even holdable; the last such capture wins. Null: nothing endorsed.
      */
     private Boolean endorsed;
+    private boolean nativeLight = true;
+    private String fresh = "none", holdNote = "none";
     private long endorsedAt = -1;
     /** Why each card of the last offer has (or has not) a correction; see {@link #reason}. */
     private final Map<Long, String> reasons = new HashMap<>();
@@ -101,6 +103,7 @@ public final class ShadeInkState {
         generation = -1; ink = null; secondaryAlpha = Float.NaN; baseline = null; planReason = "none";
         lateAvailable = false; revisions = 0; lastCaptured = -1; last = null; lastDelta = null;
         clearPending(); note = "reset"; cards.clear(); reasons.clear(); endorsed = null; endorsedAt = -1;
+        fresh = "none"; holdNote = "none";
     }
 
     /** The endorsed ink (null: no measured, reliable capture this opening). */
@@ -121,35 +124,59 @@ public final class ShadeInkState {
 
     private void clearPending() { pendingSince = -1; pendingCount = 0; }
 
-    /** The opening's plan: polarity and secondary opacity at once, identity material, no correction. */
+    /** The opening's plan without a scene or memory (the other ink is never admitted without a scene). */
     public ShadeInkPolicy.Decision acquire(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light,
                                            ShadeInkPolicy.Ink dark, boolean nativeLight, long captured,
                                            ShadeBackdropBaseline baseline) {
-        return acquire(gen, evidence, light, dark, nativeLight, null, captured, baseline);
+        return acquire(gen, evidence, light, dark, nativeLight, null, null, captured, baseline);
     }
 
     /**
-     * The opening's plan with {@code keptLight} as the ink the policy keeps unless it robustly
-     * departs: the native one, or ({@code keptSource} "memory") the ink the previous opening's resting
-     * evidence endorsed over an equivalent backdrop and population (ShadeInkMemory). The reason is
-     * prefixed with the source when it is not the native ink's.
+     * PR240 R3: the opening's plan. The fresh decision is always made on this opening's evidence and
+     * {@code scene} from the native ink ({@link ShadeInkPolicy#decide}); {@code held} (ShadeInkMemory
+     * over an equivalent scene, null: none) can only KEEP the other ink when the fresh decision is
+     * native and the other ink is still {@link ShadeInkPolicy#holdable}; it never promotes it and a
+     * held native ink has no effect.
      */
     public ShadeInkPolicy.Decision acquire(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light,
-                                           ShadeInkPolicy.Ink dark, boolean keptLight, String keptSource, long captured,
-                                           ShadeBackdropBaseline baseline) {
+                                           ShadeInkPolicy.Ink dark, boolean nativeLight, ShadeInkPolicy.Scene scene,
+                                           Boolean held, long captured, ShadeBackdropBaseline baseline) {
         reset();
         generation = gen;
-        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, keptLight,
-                keptSource == null ? ShadeInkPolicy.ROBUST_LSTAR : ShadeInkPolicy.ROBUST_LSTAR_HELD);
+        this.nativeLight = nativeLight;
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, nativeLight, scene);
+        fresh = d.reason();
+        holdNote = "none";
+        if (held != null && held != nativeLight && d.lightInk() == nativeLight) {
+            ShadeInkPolicy.Admission h = ShadeInkPolicy.holdable(evidence, nativeLight ? light : dark,
+                    nativeLight ? dark : light, scene);
+            holdNote = (h.admitted() ? "held " : "released ") + h.describe();
+            if (h.admitted()) {
+                ShadeInkPolicy.Candidate c = ShadeInkPolicy.evaluate(evidence == null ? List.of() : evidence, held ? light : dark);
+                d = new ShadeInkPolicy.Decision(held, c.secondaryAlpha(), c.cards(), "hold", d.light(), d.dark(), d.admission());
+            }
+        } else if (held != null) holdNote = held == nativeLight ? "native" : "freshAgrees";
         ink = d.lightInk();
         secondaryAlpha = d.secondaryAlpha();
         this.baseline = baseline;
-        planReason = keptSource == null ? d.reason() : keptSource + ":" + d.reason();
-        lateAvailable = "noEvidence".equals(d.reason()) || "insufficient".equals(d.reason());
+        planReason = d.reason();
+        lateAvailable = "noEvidence".equals(fresh) || "insufficient".equals(fresh);
         lastCaptured = captured;
         last = d;
         note = "acquire:" + d.reason();
         return d;
+    }
+
+    /** The opening's fresh decision reason (before any hold): admit, native:&lt;why&gt;, noEvidence... */
+    public String freshReason() { return fresh; }
+    /** What the memory did at the acquisition: none, native, freshAgrees, held .../released .... */
+    public String holdNote() { return holdNote; }
+
+    /** {@link #offer(int, List, ShadeInkPolicy.Ink, ShadeInkPolicy.Ink, long, ShadeBackdropBaseline, ShadeInkPolicy.Scene, boolean, boolean, boolean)} without a scene. */
+    public boolean offer(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light, ShadeInkPolicy.Ink dark,
+                         long captured, ShadeBackdropBaseline sample, boolean reliable, boolean allowCorrection,
+                         boolean allowDarken) {
+        return offer(gen, evidence, light, dark, captured, sample, null, reliable, allowCorrection, allowDarken);
     }
 
     /**
@@ -159,8 +186,8 @@ public final class ShadeInkState {
      * (the caller re-applies the foreground; the material stays identity).
      */
     public boolean offer(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light, ShadeInkPolicy.Ink dark,
-                         long captured, ShadeBackdropBaseline sample, boolean reliable, boolean allowCorrection,
-                         boolean allowDarken) {
+                         long captured, ShadeBackdropBaseline sample, ShadeInkPolicy.Scene scene, boolean reliable,
+                         boolean allowCorrection, boolean allowDarken) {
         if (gen != generation || ink == null) { note = "hold:notStarted"; return false; }
         if (captured <= lastCaptured) { note = captured == lastCaptured ? "hold:duplicate" : "hold:stale"; return false; }
         lastCaptured = captured;
@@ -172,7 +199,7 @@ public final class ShadeInkState {
         }
         ShadeBackdropBaseline.Delta delta = baseline == null ? null : baseline.delta(sample);
         lastDelta = delta;
-        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, ink);
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, nativeLight, scene);
         last = d;
         // Late acquisition stays available until the evidence clears the coverage floor: a capture
         // still short of it must not spend the one late decision of the opening.
@@ -188,12 +215,15 @@ public final class ShadeInkState {
         boolean wantsOther = d.lightInk() != ink;
         boolean measured = false;
         for (ShadeInkPolicy.Card c : evidence) if (c.measured() && c.known()) { measured = true; break; }
-        if (measured && pendingSince < 0 && !"insufficient".equals(d.reason())) {
-            // Endorsing a change of the applied ink takes the held margin: a capture on one side of a
-            // threshold is not remembered as the scene's ink.
-            endorsed = !wantsOther ? ink
-                    : ShadeInkPolicy.decide(evidence, light, dark, ink, ShadeInkPolicy.ROBUST_LSTAR_HELD).lightInk();
-            endorsedAt = captured;
+        if (measured && pendingSince < 0 && !"insufficient".equals(d.reason()) && !"noEvidence".equals(d.reason())) {
+            // Positive endorsement only: the other ink when it is robustly admitted on this measured
+            // capture; the native ink when the other is not even holdable. In between (not admitted,
+            // still holdable) nothing is endorsed and a remembered ink only ages: keeping the applied
+            // ink, or failing to prove a change, is not evidence that it is right.
+            if (d.lightInk() != nativeLight) { endorsed = d.lightInk(); endorsedAt = captured; }
+            else if (!ShadeInkPolicy.holdable(evidence, nativeLight ? light : dark, nativeLight ? dark : light, scene).admitted()) {
+                endorsed = nativeLight; endorsedAt = captured;
+            }
         }
         if (wantsOther && delta != null && delta.extreme()) {
             if (pendingSince < 0 || pendingLight != d.lightInk()) {

@@ -16,10 +16,10 @@ import java.util.List;
  *       {@link #COVERAGE} of its area-weighted samples reach (robust to a few outliers, not the extreme).
  *       Cards weigh equally (one notification, one unit; normalised), never by raw pixel area, so a
  *       projected row and a measured text extent are comparable.</li>
- *   <li>The theme's native ink is kept unless it fails SEVERELY on a large share of the stack's main
- *       text AND the alternative removes most of that failure AND raises the typical contrast clearly
- *       ({@link #departs}). WCAG 4.5:1 is a reference reported in the logs, never a trigger: a native
- *       ink that is only below 4.5 (but above {@link #SEVERE}) stays.</li>
+ *   <li>PR240 R3, asymmetric: the theme's native ink is the default in every scene; the other ink
+ *       is admitted only on positive evidence that the native one is practically invisible over a
+ *       predominantly light (resp. dark) scene ({@link #admission}). WCAG 4.5:1 is a reference
+ *       reported in the logs, never a trigger.</li>
  *   <li>Secondary opacity is raised (mirrored ink only, within its cap) to {@link #SECONDARY_MIN}, the
  *       secondary text's own role, not to the primary target.</li>
  *   <li>The exceptional correction is computed only AFTER the polarity is fixed, only for that
@@ -52,26 +52,6 @@ public final class ShadeInkPolicy {
     /** A needed correction closer to identity than this (|ln g|) is not applied: identity holds. */
     public static final float IDENTITY_DEADBAND = 0.03f;
 
-    /**
-     * Departure from the native ink (or, in a session revision, from the applied one). All three:
-     * <ul>
-     *   <li>the kept ink leaves at least {@code DEPART_SEVERE_SHARE} of the known cards severely
-     *       deficient (a majority rule: below it, a switch only trades one minority deficit for
-     *       another, and the theme's own design is kept);</li>
-     *   <li>the alternative strictly less than {@code 1/DEPART_RELIEF} of that share (it removes most of it);</li>
-     *   <li>the alternative's typical (median card) main contrast is at least {@code DEPART_TYPICAL}
-     *       times the kept one's (+0.4 in ln: a visible gain, not a count flipping at 2.99/3.01).</li>
-     * </ul>
-     */
-    public static final float DEPART_SEVERE_SHARE = 0.5f, DEPART_RELIEF = 2f, DEPART_TYPICAL = 1.5f;
-    /**
-     * PR240, tied votes: when both inks leave the same share of cards severe (within this), the count
-     * alone treats a card at 1:1 like one at 2.9:1. Then the ink whose severe failures are at least
-     * {@code DEPART_RELIEF} times shallower ({@link Candidate#deficit}, mean ln(SEVERE / main) over the
-     * known cards) is the better one; the native ink still wins any tie that is not that lopsided.
-     * Only an exact tie: a lower or higher share is decided by the rules above, unchanged.
-     */
-    public static final float TIE_SHARE = 1e-3f;
     /** Below this share of known cards the evidence is insufficient: native identity, no correction. */
     public static final float MIN_COVERAGE = 0.5f;
     /**
@@ -175,7 +155,7 @@ public final class ShadeInkPolicy {
         public float main() { return Float.isFinite(primaryContrast) ? primaryContrast : secondaryContrast; }
     }
 
-    /** One polarity for the whole set, at identity. */
+    /** One polarity for the whole set, at identity. {@code deficit}: mean ln(SEVERE / main) over the known cards. */
     public record Candidate(boolean lightInk, boolean legible, float secondaryAlpha, List<CardResult> cards,
                             float residual, int severe, float severeShare, float typical, float worstPrimary,
                             float coverage, float deficit) {
@@ -196,7 +176,11 @@ public final class ShadeInkPolicy {
 
     /** The decision. {@code reason}: why this polarity; {@code light}/{@code dark}: both candidates. */
     public record Decision(boolean lightInk, float secondaryAlpha, List<CardResult> cards, String reason,
-                           Candidate light, Candidate dark) {
+                           Candidate light, Candidate dark, Admission admission) {
+        public Decision(boolean lightInk, float secondaryAlpha, List<CardResult> cards, String reason,
+                        Candidate light, Candidate dark) {
+            this(lightInk, secondaryAlpha, cards, reason, light, dark, null);
+        }
         public Candidate chosen() { return lightInk ? light : dark; }
         public float gain(long key) {
             for (CardResult c : cards) if (c.key == key) return c.gain;
@@ -210,10 +194,11 @@ public final class ShadeInkPolicy {
         public String describe() {
             Candidate c = chosen();
             return String.format(java.util.Locale.ROOT,
-                    "candidate=%s reason=%s cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d coverage=%.2f"
+                    "candidate=%s reason=%s admission=[%s] cards=%d corrected=%d secAlpha=%.3f residual=%.4f severe=%d coverage=%.2f"
                             + " light[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d def=%.3f]"
                             + " dark[ok=%s worst=%.2f typ=%.2f sevShare=%.2f res=%.4f sev=%d def=%.3f]",
-                    lightInk ? "light" : "dark", reason, cards.size(), correctedCards(), secondaryAlpha,
+                    lightInk ? "light" : "dark", reason, admission == null ? "-" : admission.describe(), cards.size(),
+                    correctedCards(), secondaryAlpha,
                     c.residual, c.severe, c.coverage,
                     light.legible, light.worstPrimary, light.typical, light.severeShare, light.residual, light.severe, light.deficit,
                     dark.legible, dark.worstPrimary, dark.typical, dark.severeShare, dark.residual, dark.severe, dark.deficit);
@@ -395,129 +380,183 @@ public final class ShadeInkPolicy {
         return c[n - 1];
     }
 
-    /** Whether {@code alt} justifies leaving {@code kept} (see {@link #DEPART_SEVERE_SHARE}). */
-    public static boolean departs(Candidate kept, Candidate alt) {
-        if (!(kept.severeShare >= DEPART_SEVERE_SHARE)) return false;
-        if (!(alt.severeShare * DEPART_RELIEF < kept.severeShare)) return false;
-        if (!Float.isFinite(alt.typical)) return false;
-        float k = Float.isFinite(kept.typical) ? kept.typical : 1f;
-        return alt.typical >= k * DEPART_TYPICAL;
-    }
+    // ---- PR240 R3: asymmetric polarity ----
 
     /**
-     * A tie of severe shares (at least {@link #DEPART_SEVERE_SHARE}, equal within {@link #TIE_SHARE})
-     * is broken by how deep the failures are: {@code alt} when its {@link Candidate#deficit} is less
-     * than {@code 1/DEPART_RELIEF} of the kept one's.
+     * The native ink is the product's ink, in coloured, mid and mixed scenes alike. The other ink is
+     * ADMITTED only on positive evidence that the native one is practically invisible over a
+     * predominantly light (for a native light ink; dark for a native dark ink) scene, never because it
+     * scores numerically better, wins the median or because most cards sit slightly below 3:1. The
+     * admission is computed afresh on every opening from its own evidence and does not depend on the
+     * previous opening, on memory or on the applied ink. All of:
+     * <ul>
+     *   <li><b>scene</b>: at least {@code SCENE_SHARE} of the whole-viewport lattice cells are where
+     *       the native ink is severely deficient ({@link Scene#severeShare}: for white, cells lighter
+     *       than L* ~62, where white falls to 3:1);</li>
+     *   <li><b>cards</b>: on at least {@code ADMIT_SHARE} of the known cards the native main text is
+     *       at most {@code CATASTROPHIC}:1 (practically invisible) AND the other ink reads there
+     *       (&ge; {@link #SEVERE});</li>
+     *   <li><b>depth</b>: the other ink's failures are shallower overall ({@link Candidate#deficit},
+     *       mean ln(3/main): a card at 1:1 does not weigh like one at 2.9:1). No halving of counts
+     *       (a 6&rarr;3 or 5&rarr;4 change over a light scene is admitted when the depth says so);</li>
+     *   <li><b>robust</b>: the same with every backdrop and lattice cell &plusmn;{@link #ROBUST_LSTAR}
+     *       L*, and, with at least {@link #ROBUST_MIN_UNITS} known cards, without any one of them.</li>
+     * </ul>
+     * Calibration (PR240 REPEAT collection, 21 openings): GOV scenes showed 0.44-0.89 of the cards at
+     * &le; 1.5:1 in white with black reading there; TikTok/SoundCloud scenes at most 0.11 at the
+     * decision (white's worst card 1.65:1), the controls up to 0.50 at rest but over a viewport whose
+     * mean is about L*50, where the scene criterion fails.
      */
-    public static boolean departsOnTie(Candidate kept, Candidate alt) {
-        if (!(kept.severeShare >= DEPART_SEVERE_SHARE)) return false;
-        if (!(Math.abs(alt.severeShare - kept.severeShare) <= TIE_SHARE)) return false;
-        if (!Float.isFinite(kept.deficit) || !Float.isFinite(alt.deficit)) return false;
-        return alt.deficit * DEPART_RELIEF < kept.deficit;
-    }
+    public static final float CATASTROPHIC = 1.5f, ADMIT_SHARE = 1f / 3f, SCENE_SHARE = 0.5f;
+    /**
+     * A held other ink (ShadeInkMemory, an equivalent previous scene) is kept on a fresh native
+     * decision only while it is still admissible in a weaker sense: at least {@code HOLD_SCENE_SHARE}
+     * of the scene severe for the native ink, at least one card where the native ink is practically
+     * invisible and the other reads, and the other ink's failures still shallower. It never promotes
+     * the other ink and never blocks the return to the native one once that justification is gone.
+     */
+    public static final float HOLD_SCENE_SHARE = 0.35f;
 
     /**
-     * The polarity decision of an opening (identity material, no correction): the {@code kept} ink
-     * (native at an opening, the applied one in a session revision) unless it {@link #departs}.
+     * The scene behind the shade as the whole-viewport lattice (ShadeBackdropBaseline cells, CIE L*).
+     * Luminance only: a very luminous yellow counts as light, a deep blue as dark (no chroma veto).
      */
-    public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
-        return decide(cards, light, dark, keptLight, ROBUST_LSTAR);
+    public static final class Scene {
+        final float[] lstar;
+        public Scene(float[] lstar) { this.lstar = lstar == null ? new float[0] : lstar.clone(); }
+        public static Scene uniform(float code, int cells) {
+            float[] l = new float[cells];
+            java.util.Arrays.fill(l, ShadeBackdropBaseline.lstar(RegionalTone.srgbToLinear(clamp(code))));
+            return new Scene(l);
+        }
+        public int known() {
+            int n = 0;
+            for (float v : lstar) if (Float.isFinite(v)) n++;
+            return n;
+        }
+        public float mean() {
+            double s = 0; int n = 0;
+            for (float v : lstar) if (Float.isFinite(v)) { s += v; n++; }
+            return n == 0 ? Float.NaN : (float) (s / n);
+        }
+        /** Share of known cells over which {@code ink}'s primary text is below {@link #SEVERE}. */
+        public float severeShare(Ink ink) {
+            int n = 0, severe = 0;
+            for (float v : lstar) {
+                if (!Float.isFinite(v)) continue;
+                n++;
+                float code = RegionalTone.linearToSrgb(fromLstar(v));
+                if (contrast(ink.code, ink.primaryAlpha, code) < SEVERE) severe++;
+            }
+            return n == 0 ? Float.NaN : severe / (float) n;
+        }
+        public Scene shifted(float dLstar) {
+            float[] l = new float[lstar.length];
+            for (int i = 0; i < l.length; i++) l[i] = Float.isFinite(lstar[i]) ? Math.max(0f, Math.min(100f, lstar[i] + dLstar)) : Float.NaN;
+            return new Scene(l);
+        }
+        public String describe(Ink nativeInk) {
+            float lo = Float.POSITIVE_INFINITY, hi = Float.NEGATIVE_INFINITY;
+            for (float v : lstar) if (Float.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+            return String.format(java.util.Locale.ROOT, "cells=%d mean=%.0f min=%.0f max=%.0f nativeSevere=%.2f",
+                    known(), mean(), known() == 0 ? Float.NaN : lo, known() == 0 ? Float.NaN : hi, severeShare(nativeInk));
+        }
     }
 
-    /**
-     * {@link #decide(List, Ink, Ink, boolean)} with the robustness margin {@code robustLstar}:
-     * {@link #ROBUST_LSTAR} for a fresh decision, {@link #ROBUST_LSTAR_HELD} to leave an ink held
-     * across openings (ShadeInkMemory) or to endorse leaving the applied one.
-     */
-    public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean keptLight, float robustLstar) {
-        if (cards == null) cards = List.of();
-        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
-        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
-        boolean pick;
-        String reason;
-        if (cards.isEmpty()) { pick = keptLight; reason = "noEvidence"; }
-        else if (kept.coverage < MIN_COVERAGE) { pick = keptLight; reason = "insufficient"; }
-        else {
-            reason = departure(kept, alt);
-            pick = reason.startsWith("depart:") != keptLight;
-            if (pick != keptLight) {
-                String fragile = fragility(cards, light, dark, keptLight, robustLstar);
-                if (fragile != null) { pick = keptLight; reason = "kept:notRobust(" + fragile + ")"; }
+    /** Why the other ink is or is not admitted, with the measures that decided it. */
+    public record Admission(boolean admitted, String why, float sceneShare, float catastrophicShare,
+                            float nativeDeficit, float otherDeficit) {
+        static Admission no(String why) { return new Admission(false, why, Float.NaN, Float.NaN, Float.NaN, Float.NaN); }
+        public String describe() {
+            return String.format(java.util.Locale.ROOT, "%s scene=%.2f cat=%.2f def=%.3f/%.3f",
+                    why, sceneShare, catastrophicShare, nativeDeficit, otherDeficit);
+        }
+    }
+
+    /** The admission of {@code other} against {@code nat} (see {@link #CATASTROPHIC}). */
+    public static Admission admission(List<Card> cards, Ink nat, Ink other, Scene scene) {
+        Admission a = admit(cards, nat, other, scene, SCENE_SHARE, ADMIT_SHARE);
+        if (!a.admitted) return a;
+        for (float d : new float[]{-ROBUST_LSTAR, ROBUST_LSTAR}) {
+            Admission p = admit(perturbed(cards, d), nat, other, scene.shifted(d), SCENE_SHARE, ADMIT_SHARE);
+            if (!p.admitted) return new Admission(false, "notRobust(" + (d < 0 ? "darker" : "lighter") + ":" + p.why + ")",
+                    a.sceneShare, a.catastrophicShare, a.nativeDeficit, a.otherDeficit);
+        }
+        int known = 0;
+        for (Card c : cards) if (c.known) known++;
+        if (known >= ROBUST_MIN_UNITS) {
+            int checked = 0;
+            for (int i = 0; i < cards.size() && checked < ROBUST_MAX_LEAVE; i++) {
+                if (!cards.get(i).known) continue;
+                checked++;
+                List<Card> less = new ArrayList<>(cards);
+                less.remove(i);
+                Admission p = admit(less, nat, other, scene, SCENE_SHARE, ADMIT_SHARE);
+                if (!p.admitted) return new Admission(false, "notRobust(without:" + Long.toHexString(cards.get(i).key) + ":" + p.why + ")",
+                        a.sceneShare, a.catastrophicShare, a.nativeDeficit, a.otherDeficit);
             }
         }
-        Candidate c = pick ? l : d;
-        return new Decision(pick, c.secondaryAlpha, c.cards, reason, l, d);
+        return a;
     }
 
-    /** The departure rules on two candidates of enough coverage: a {@code depart:} or {@code kept:} reason. */
-    static String departure(Candidate kept, Candidate alt) {
-        if (kept.legible) return "kept:legible";
-        if (kept.severe == 0) return "kept:tolerable";
-        if (departs(kept, alt)) return "depart:keptSevere";
-        if (departsOnTie(kept, alt)) return "depart:tieDeficit";
-        return "kept:alternativeNotBetter";
+    /** Whether a held {@code other} ink is still admissible in the weaker sense of {@link #HOLD_SCENE_SHARE}. */
+    public static Admission holdable(List<Card> cards, Ink nat, Ink other, Scene scene) {
+        return admit(cards, nat, other, scene, HOLD_SCENE_SHARE, 1e-6f);
+    }
+
+    static Admission admit(List<Card> cards, Ink nat, Ink other, Scene scene, float sceneMin, float catMin) {
+        if (cards == null || cards.isEmpty()) return Admission.no("noEvidence");
+        if (scene == null || scene.known() < ShadeBackdropBaseline.MIN_CELLS) return Admission.no("noScene");
+        Candidate n = evaluate(cards, nat), o = evaluate(cards, other);
+        if (n.coverage < MIN_COVERAGE) return Admission.no("insufficient");
+        float sceneShare = scene.severeShare(nat);
+        float weight = 0f, cat = 0f;
+        for (int i = 0; i < cards.size(); i++) {
+            CardResult a = n.cards.get(i), b = o.cards.get(i);
+            if (!a.known) continue;
+            float w = cards.get(i).relevance;
+            weight += w;
+            if (a.main() <= CATASTROPHIC && b.main() >= SEVERE) cat += w;
+        }
+        float catShare = weight > 0f ? cat / weight : 0f;
+        String why;
+        if (!(sceneShare >= sceneMin)) why = "scene";
+        else if (!(catShare >= catMin)) why = "cards";
+        else if (!(Float.isFinite(n.deficit) && Float.isFinite(o.deficit) && o.deficit < n.deficit)) why = "deeper";
+        else why = "admitted";
+        return new Admission("admitted".equals(why), why, sceneShare, catShare, n.deficit, o.deficit);
     }
 
     /**
-     * PR240, stability between openings: lightness every card's backdrop may move between two openings
-     * over an equivalent scene (another frame of a video, another capture instant) without the
-     * decision moving. A departure from the kept ink must hold with every card's backdrop
-     * {@code ROBUST_LSTAR} lighter and darker, and, with at least {@code ROBUST_MIN_UNITS} known cards,
-     * without any single one of them (a notification more or less, a row the walk did or did not
-     * reach; there the strict halving of the severe share may be met with equality). A departure that only exists on one side of a threshold (white at 2.9:1 or 3.1:1 on
-     * a mid backdrop) is not taken: the kept ink stays, so equivalent openings decide alike.
+     * The polarity decision of an opening (identity material, no correction): the native ink unless
+     * the other is {@link #admission admitted} on this evidence and this scene.
+     */
+    public static Decision decide(List<Card> cards, Ink light, Ink dark, boolean nativeLight, Scene scene) {
+        if (cards == null) cards = List.of();
+        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
+        Candidate nat = nativeLight ? l : d;
+        Admission a;
+        String reason;
+        if (cards.isEmpty()) { a = Admission.no("noEvidence"); reason = "noEvidence"; }
+        else if (nat.coverage < MIN_COVERAGE) { a = Admission.no("insufficient"); reason = "insufficient"; }
+        else {
+            a = admission(cards, nativeLight ? light : dark, nativeLight ? dark : light, scene);
+            reason = a.admitted ? "admit" : "native:" + a.why;
+        }
+        boolean pick = a.admitted != nativeLight;
+        Candidate c = pick ? l : d;
+        return new Decision(pick, c.secondaryAlpha, c.cards, reason, l, d, a);
+    }
+
+    /**
+     * Lightness every card's backdrop (and every lattice cell) may move between two openings over an
+     * equivalent scene without the admission moving: an admission must hold &plusmn;{@code ROBUST_LSTAR}
+     * L* and, with at least {@code ROBUST_MIN_UNITS} known cards, without any single one.
      */
     public static final float ROBUST_LSTAR = 4f;
-    /**
-     * Hysteresis between openings: leaving an ink held from an equivalent previous opening, or
-     * endorsing a change of the applied ink from resting evidence, needs twice the margin. Between
-     * {@code ROBUST_LSTAR} and this, a held ink is kept; a fresh opening without memory decides with
-     * the smaller margin.
-     */
-    public static final float ROBUST_LSTAR_HELD = 8f;
     public static final int ROBUST_MIN_UNITS = 5;
     /** At most this many leave-one-out variants are checked (larger stacks: the first ones). */
     static final int ROBUST_MAX_LEAVE = 24;
-
-    /** The variant a departure does not survive (null: it survives all of them). */
-    static String fragility(List<Card> cards, Ink light, Ink dark, boolean keptLight, float margin) {
-        if (!survives(perturbed(cards, margin), light, dark, keptLight)) return "lighter";
-        if (!survives(perturbed(cards, -margin), light, dark, keptLight)) return "darker";
-        int known = 0;
-        for (Card c : cards) if (c.known) known++;
-        if (known < ROBUST_MIN_UNITS) return null;
-        int checked = 0;
-        for (int i = 0; i < cards.size() && checked < ROBUST_MAX_LEAVE; i++) {
-            if (!cards.get(i).known) continue;
-            checked++;
-            List<Card> less = new ArrayList<>(cards);
-            less.remove(i);
-            if (!survivesWithout(less, light, dark, keptLight)) return "without:" + Long.toHexString(cards.get(i).key);
-        }
-        return null;
-    }
-
-    private static boolean survives(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
-        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
-        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
-        return !cards.isEmpty() && kept.coverage >= MIN_COVERAGE && departure(kept, alt).startsWith("depart:");
-    }
-
-    /**
-     * A departure without one card: the kept ink still severely deficient on a majority, the
-     * alternative relieving at least half of it (equality allowed: the strict halving is the rule's
-     * own step, not robustness) and its typical gain intact; or the tie rule.
-     */
-    private static boolean survivesWithout(List<Card> cards, Ink light, Ink dark, boolean keptLight) {
-        Candidate l = evaluate(cards, light), d = evaluate(cards, dark);
-        Candidate kept = keptLight ? l : d, alt = keptLight ? d : l;
-        if (cards.isEmpty() || kept.coverage < MIN_COVERAGE || kept.legible || kept.severe == 0) return false;
-        if (departsOnTie(kept, alt)) return true;
-        if (!(kept.severeShare >= DEPART_SEVERE_SHARE) || !(alt.severeShare * DEPART_RELIEF <= kept.severeShare + 1e-6f)) return false;
-        if (!Float.isFinite(alt.typical)) return false;
-        float k = Float.isFinite(kept.typical) ? kept.typical : 1f;
-        return alt.typical >= k * DEPART_TYPICAL;
-    }
 
     /** Every card's backdrop moved by {@code dLstar} CIE L* (composition and geometry unchanged). */
     public static List<Card> perturbed(List<Card> cards, float dLstar) {
@@ -572,7 +611,7 @@ public final class ShadeInkPolicy {
             out.add(g == 1f ? r : at(c, ink, d.secondaryAlpha(), g));
         }
         return new Decision(d.lightInk(), d.secondaryAlpha(), java.util.Collections.unmodifiableList(out), d.reason(),
-                d.light(), d.dark());
+                d.light(), d.dark(), d.admission());
     }
 
     static float clamp(float v) { return Float.isFinite(v) ? Math.max(0f, Math.min(1f, v)) : 0f; }

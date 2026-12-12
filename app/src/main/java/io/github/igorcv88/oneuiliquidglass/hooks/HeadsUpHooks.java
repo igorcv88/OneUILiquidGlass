@@ -570,6 +570,9 @@ public final class HeadsUpHooks {
     }
 
     /** Stores the endorsed ink of the closing opening (none endorsed: the previous memory stays, ageing). */
+    /** PR240 R3: the whole-viewport lattice of the last ink decision or sample, as the policy's scene. */
+    private io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Scene inkScene;
+
     private void rememberInk() {
         Boolean e = inkState.endorsed();
         if (e != null && endorsedLattice != null && endorsedUnits > 0) {
@@ -625,7 +628,9 @@ public final class HeadsUpHooks {
                 + " plan=" + inkState.planReason() + " revisions=" + inkState.revisions() + " exceptions=" + inkState.exceptions()
                 + " baseline=" + (inkState.baseline() == null ? "none" : inkState.baseline().id())
                 + " delta=[" + (inkState.lastDelta() == null ? "none" : inkState.lastDelta().describe()) + "]"
-                + " evidence=[" + inkPopulation + "] memory=[" + inkMemoryNote + "]"
+                + " evidence=[" + inkPopulation + "] scene=[" + (inkScene == null ? "none"
+                        : inkScene.describe(ShadeInkEvidence.inks(ShadeTone.lightText(), Float.NaN, Float.NaN)[ShadeTone.lightText() ? 0 : 1])) + "]"
+                + " fresh=" + inkState.freshReason() + " memory=[" + inkMemoryNote + "] hold=[" + inkState.holdNote() + "]"
                 + " endorsed=" + (inkState.endorsed() == null ? "none" : inkState.endorsed() ? "light" : "dark")
                 + " cause=" + (cause == null ? "-" : cause)
                 + " tFromOpen=" + (shadeOpenAt == 0 ? -1 : now - shadeOpenAt) + " earlyDraws=" + shadeEarlyDraws
@@ -2065,15 +2070,18 @@ public final class HeadsUpHooks {
                             io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkBaselineRect(grid));
                     // PR240: the kept ink is the native one, or the last endorsed one over an equivalent
                     // scene and population; the decision itself is always made on this opening's evidence.
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline view =
+                            io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid));
                     io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory.Match memory =
-                            io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory.match(inkMemory,
-                                    io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid)),
+                            io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory.match(inkMemory, view,
                                     inkUnits(cards), key, ShadeTone.lightText(), android.os.SystemClock.uptimeMillis());
                     inkMemoryNote = (memory.use() ? "use " : "skip ") + memory.why();
                     endorsedLattice = null; endorsedUnits = 0;
-                    inkState.acquire(shadeOpens, cards, inks[0], inks[1],
-                            memory.use() ? inkMemory.light : ShadeTone.lightText(), memory.use() ? "memory" : null,
-                            grid.takenAt, baseline);
+                    inkScene = view.scene();
+                    // PR240 R3: the fresh decision from the native ink on this opening's scene; the
+                    // memory can only keep an other ink that is still holdable here.
+                    inkState.acquire(shadeOpens, cards, inks[0], inks[1], ShadeTone.lightText(), inkScene,
+                            memory.use() ? inkMemory.light : null, grid.takenAt, baseline);
                     inkPlanKey = key;
                     logInk("SHADE_INK_DECISION", grid, true, cause);
                 } else if (Probe.trace) Probe.log("SHADE_INK_PLAN_KEPT", "generation=" + shadeOpens + " state=" + state
@@ -2905,10 +2913,13 @@ public final class HeadsUpHooks {
         boolean reliable = now - grid.takenAt <= io.github.igorcv88.oneuiliquidglass.glass.CardBasis.FRESH_MS
                 && grid.spatial() && grid.generation == shadeOpens
                 && !(cards.size() == 1 && cards.get(0).key() == 0);
-        boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], grid.takenAt, lattice,
+        io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline whole =
+                io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid));
+        inkScene = whole.scene();
+        boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], grid.takenAt, lattice, inkScene,
                 reliable, inkCorrectionAllowed(), INK_ALLOW_DARKEN);
         if (inkState.endorsedAt() == grid.takenAt) {
-            endorsedLattice = io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid));
+            endorsedLattice = whole;
             endorsedUnits = inkUnits(cards);
         }
         if (changed) {

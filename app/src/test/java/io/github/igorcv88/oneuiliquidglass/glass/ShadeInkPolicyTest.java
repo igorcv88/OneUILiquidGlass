@@ -37,9 +37,33 @@ public class ShadeInkPolicyTest {
         return new ShadeInkPolicy.Card(key, r, r, 1f, measured);
     }
 
-    /** Native light (dark theme), as on the device of R2. */
+    /** Native light (dark theme), as on the device of R2, over a viewport that looks like the cards. */
     static ShadeInkPolicy.Decision decide(List<ShadeInkPolicy.Card> cards) {
-        return ShadeInkPolicy.decide(cards, LIGHT, DARK, true);
+        return ShadeInkPolicy.decide(cards, LIGHT, DARK, true, sceneOf(cards));
+    }
+
+    /**
+     * A whole-viewport lattice made of the cards' own backdrops (cycled over the 24 cells): the
+     * fixtures describe screens that are what is under their cards.
+     */
+    static ShadeInkPolicy.Scene sceneOf(List<ShadeInkPolicy.Card> cards) {
+        float[] l = new float[ShadeBackdropBaseline.COLS * ShadeBackdropBaseline.ROWS];
+        java.util.Arrays.fill(l, Float.NaN);
+        List<Float> y = new ArrayList<>();
+        for (ShadeInkPolicy.Card c : cards) {
+            if (!c.known()) continue;
+            float[] codes = c.primary().empty() ? c.secondary().codes() : c.primary().codes();
+            double s = 0;
+            for (float v : codes) s += RegionalTone.srgbToLinear(v);
+            y.add((float) (s / codes.length));
+        }
+        for (int i = 0; i < l.length && !y.isEmpty(); i++) l[i] = ShadeBackdropBaseline.lstar(y.get(i % y.size()));
+        return new ShadeInkPolicy.Scene(l);
+    }
+
+    /** A uniform viewport of sRGB code {@code code}. */
+    static ShadeInkPolicy.Scene scene(float code) {
+        return ShadeInkPolicy.Scene.uniform(code, ShadeBackdropBaseline.COLS * ShadeBackdropBaseline.ROWS);
     }
 
     /** HOME-like: a colourful mid wallpaper; white severe on 3 of 6 bright cards, dark severe on 2. */
@@ -75,8 +99,8 @@ public class ShadeInkPolicyTest {
         // Linear 0.04: white 7:1+, dark below; and a grey where both pass comfortably.
         ShadeInkPolicy.Decision d = decide(List.of(card(1, .04f, true), card(2, .05f, true)));
         assertTrue(d.lightInk());
-        assertEquals("kept:legible", d.reason());
-        ShadeInkPolicy.Decision lightNative = ShadeInkPolicy.decide(List.of(codeCard(1, .52f, true)), LIGHT, DARK, false);
+        assertTrue(d.reason(), d.reason().startsWith("native:"));
+        ShadeInkPolicy.Decision lightNative = ShadeInkPolicy.decide(List.of(codeCard(1, .52f, true)), LIGHT, DARK, false, sceneOf(List.of(codeCard(1, .52f, true))));
         assertFalse("native dark kept where white would also do", lightNative.lightInk());
     }
 
@@ -84,10 +108,10 @@ public class ShadeInkPolicyTest {
         assertTrue(decide(List.of(card(1, .02f, true), card(2, .03f, true))).lightInk());
         ShadeInkPolicy.Decision white = decide(List.of(card(1, .8f, true), card(2, .9f, true)));
         assertFalse("white page: native white fails everywhere, black reads", white.lightInk());
-        assertEquals("depart:keptSevere", white.reason());
+        assertEquals("admit", white.reason());
         assertEquals(0, white.correctedCards());
         // Light theme native on a black app: departs to white.
-        ShadeInkPolicy.Decision black = ShadeInkPolicy.decide(List.of(card(1, .01f, true), card(2, .02f, true)), LIGHT, DARK, false);
+        ShadeInkPolicy.Decision black = ShadeInkPolicy.decide(List.of(card(1, .01f, true), card(2, .02f, true)), LIGHT, DARK, false, sceneOf(List.of(card(1, .01f, true), card(2, .02f, true))));
         assertTrue(black.lightInk());
     }
 
@@ -95,7 +119,7 @@ public class ShadeInkPolicyTest {
         for (boolean measured : new boolean[]{false, true}) {
             ShadeInkPolicy.Decision d = decide(home(measured));
             assertTrue(d.lightInk());
-            assertEquals("kept:alternativeNotBetter", d.reason());
+            assertTrue(d.reason(), d.reason().startsWith("native:"));
             assertEquals(0, d.correctedCards());
             // The deficit is reported, not hidden.
             assertTrue(d.chosen().severe() > 0);
@@ -115,7 +139,7 @@ public class ShadeInkPolicyTest {
     @Test public void govSplitVerticallyTakesDarkAndCorrectsNothingTheBudgetCannotFix() {
         ShadeInkPolicy.Decision d = decide(govSplitY(true, .25f));
         assertFalse(d.lightInk());
-        assertEquals("depart:keptSevere", d.reason());
+        assertEquals("admit", d.reason());
         // The dark map card (code .25, ~1.6:1 for dark ink) is beyond the lift budget: identity, residual.
         ShadeInkPolicy.Decision c = ShadeInkPolicy.withCorrections(d, govSplitY(true, .25f), DARK, false);
         assertEquals(0, c.correctedCards());
@@ -175,8 +199,10 @@ public class ShadeInkPolicyTest {
     }
 
     @Test public void extremeMixedBlackAndWhiteKeepsOnePolarityAndReportsResidual() {
+        // R3: half the viewport white with white invisible on it, black's failure (1.2:1 on the black
+        // half) shallower than white's (1:1): black, as GOV mixed; the black card's residual is logged.
         ShadeInkPolicy.Decision d = decide(List.of(card(1, 0f, true), card(2, 1f, true)));
-        assertTrue("native kept: alternative trades one card for the other", d.lightInk());
+        assertFalse(d.reason(), d.lightInk());
         assertEquals(0, d.correctedCards());
         assertTrue(d.chosen().residual() > 0f);
     }
@@ -224,7 +250,7 @@ public class ShadeInkPolicyTest {
 
     @Test public void emptyEvidenceKeepsNative() {
         assertTrue(decide(new ArrayList<>()).lightInk());
-        assertFalse(ShadeInkPolicy.decide(List.of(), LIGHT, DARK, false).lightInk());
+        assertFalse(ShadeInkPolicy.decide(List.of(), LIGHT, DARK, false, sceneOf(List.of())).lightInk());
     }
 
     @Test public void secondaryOpacityTargetsItsOwnRoleOnlyForTheMirroredInk() {
@@ -282,21 +308,27 @@ public class ShadeInkPolicyTest {
         samples[19] = code(.9f);
         ShadeInkPolicy.Decision d = decide(List.of(mixedCodes(1, samples, true)));
         assertTrue(d.lightInk());
-        assertEquals("kept:legible", d.reason());
+        assertTrue(d.reason(), d.reason().startsWith("native:"));
     }
 
-    @Test public void departureNeedsAllThreeConditions() {
-        // Kept severe on half, alternative removes it, typical x1.5: departs.
-        ShadeInkPolicy.Candidate kept = cand(.67f, 2f), alt = cand(0f, 8f);
-        assertTrue(ShadeInkPolicy.departs(kept, alt));
-        assertFalse("minority deficit", ShadeInkPolicy.departs(cand(.33f, 2f), alt));
-        assertFalse("alternative not relieving enough", ShadeInkPolicy.departs(kept, cand(.34f, 8f)));
-        assertFalse("typical gain too small", ShadeInkPolicy.departs(kept, cand(0f, 2.9f)));
-    }
-
-    static ShadeInkPolicy.Candidate cand(float severeShare, float typical) {
-        return new ShadeInkPolicy.Candidate(true, false, .78f, List.of(), 0f, severeShare > 0 ? 1 : 0, severeShare,
-                typical, typical, 1f);
+    @Test public void admissionNeedsSceneCardsAndDepth() {
+        // Six cards: four on a near-white page (white ~1.1:1), two mid (white ~3.4:1).
+        List<ShadeInkPolicy.Card> cards = new ArrayList<>();
+        for (int k = 1; k <= 4; k++) cards.add(card(k, .85f, true));
+        for (int k = 5; k <= 6; k++) cards.add(card(k, .25f, true));
+        ShadeInkPolicy.Admission ok = ShadeInkPolicy.admission(cards, LIGHT, DARK, scene(.93f));
+        assertTrue(ok.describe(), ok.admitted());
+        assertEquals("scene", ShadeInkPolicy.admission(cards, LIGHT, DARK, scene(.45f)).why());
+        assertEquals("noScene", ShadeInkPolicy.admission(cards, LIGHT, DARK, null).why());
+        // Mid cards only: nothing practically invisible.
+        List<ShadeInkPolicy.Card> mid = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) mid.add(card(k, .32f, true));
+        assertEquals("cards", ShadeInkPolicy.admission(mid, LIGHT, DARK, scene(.93f)).why());
+        // Black would fail deeper than white: never admitted.
+        List<ShadeInkPolicy.Card> deep = new ArrayList<>();
+        for (int k = 1; k <= 2; k++) deep.add(card(k, .85f, true));
+        for (int k = 3; k <= 6; k++) deep.add(card(k, .001f, true));
+        assertEquals("deeper", ShadeInkPolicy.admission(deep, LIGHT, DARK, scene(.93f)).why());
     }
 
     @Test public void gainedIsIdentityAtOneAndBoundedAtWhite() {
@@ -337,57 +369,39 @@ public class ShadeInkPolicyTest {
                 card(3, NEAR_MISS_FOR_DARK, true), card(4, NEAR_MISS_FOR_DARK, true));
     }
 
-    @Test public void aTieDoesNotTreatOneToOneLikeTwoPointNine() {
-        ShadeInkPolicy.Decision d = decide(tieOfUnequalDepth());
-        assertEquals(.5f, d.light().severeShare(), 1e-4f);
-        assertEquals(.5f, d.dark().severeShare(), 1e-4f);
-        assertTrue(d.dark().cards().get(2).main() > 2.8f && d.dark().cards().get(2).main() < ShadeInkPolicy.SEVERE);
-        assertTrue(d.light().cards().get(0).main() < 1.2f);
-        assertFalse(ShadeInkPolicy.departs(d.light(), d.dark()));
-        assertFalse(d.lightInk());
-        assertEquals("depart:tieDeficit", d.reason());
-        // The other way round (native dark): its own failures are the shallow ones; it is kept.
-        ShadeInkPolicy.Decision n = ShadeInkPolicy.decide(tieOfUnequalDepth(), LIGHT, DARK, false);
-        assertFalse(n.lightInk());
-        assertEquals("kept:alternativeNotBetter", n.reason());
-    }
-
-    @Test public void aTieOfEquallyDeepFailuresKeepsTheNativeInk() {
-        // White ~1.1:1 on two bright cards, dark ~1.1:1 on two near-black ones: no reason to leave.
-        ShadeInkPolicy.Decision d = decide(List.of(card(1, .9f, true), card(2, .9f, true),
-                card(3, .001f, true), card(4, .001f, true)));
-        assertTrue(d.lightInk());
-        assertEquals("kept:alternativeNotBetter", d.reason());
-    }
-
-    static ShadeInkPolicy.Candidate agg(float severeShare, float typical, float deficit) {
-        return new ShadeInkPolicy.Candidate(true, false, .78f, List.of(), 0f, severeShare > 0 ? 1 : 0, severeShare,
-                typical, typical, 1f, deficit);
-    }
-
-    /**
-     * The addendum's aggregates (PR240 collection, generations 14-24) replayed on the departure rules.
-     * Deficits are lower bounds where the logs carry medians only.
-     */
-    @Test public void addendumAggregatesKeepTheApprovedControlsAndLeaveWhiteOnStableGov() {
-        // GOV mixed at rest: white 10/14 severe, median 1.03; dark 4/14, median 12.35 -> dark.
-        assertTrue(ShadeInkPolicy.departs(agg(10 / 14f, 1.03f, .8f), agg(4 / 14f, 12.35f, .1f)));
-        // GOV lighter (17-19) .70/.30, 1.03/9.81 -> dark, as the device did.
-        assertTrue(ShadeInkPolicy.departs(agg(.70f, 1.03f, .8f), agg(.30f, 9.81f, .1f)));
-        // Controls approved white: no departure, by the count rule nor by the tie rule.
-        float[][] controls = {{.60f, 2.63f, .40f, 3.71f}, {.80f, 2.66f, .40f, 3.81f}, {.20f, 4.52f, .70f, 1.45f},
-                {.60f, 2.10f, .70f, 1.42f}, {.55f, 2.86f, .18f, 5.26f}};
-        for (float[] c : controls) {
-            ShadeInkPolicy.Candidate kept = agg(c[0], c[1], .3f), alt = agg(c[2], c[3], .01f);
-            if (c[0] == .55f) continue; // gen 20 at 260 ms (.55/.18): a measurement, not ground truth; see below
-            assertFalse(java.util.Arrays.toString(c), ShadeInkPolicy.departs(kept, alt));
-            assertFalse(java.util.Arrays.toString(c), ShadeInkPolicy.departsOnTie(kept, alt));
+    /** {@code severeWhite} cards where white is ~1:1, the rest mid; {@code severeBlack} of the mid ones near-black. */
+    static List<ShadeInkPolicy.Card> counts(int n, int whiteOneToOne, int blackSevere) {
+        List<ShadeInkPolicy.Card> out = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            float y = k < whiteOneToOne ? .92f : k < whiteOneToOne + blackSevere ? .03f : .30f;
+            out.add(card(k + 1, y, true));
         }
-        // GOV mixed at the opening (pre-PR240 evidence): .50/.50 with white's four 1.00 scores and
-        // dark's median 1.69 (at least five cards at or below it): deep on both sides, white kept.
-        float white = (4 * (float) Math.log(3) + (float) Math.log(3 / 2.37f)) / 10f;
-        float darkAtLeast = 5 * (float) Math.log(3 / 1.69f) / 10f;
-        assertFalse(ShadeInkPolicy.departsOnTie(agg(.5f, 2.37f, white), agg(.5f, 1.69f, darkAtLeast)));
+        return out;
+    }
+
+    @Test public void sixToThreeAndFiveToFourOverALightSceneAreAdmittedWithoutHalving() {
+        // 6 white-severe (~1:1) vs 3 black-severe of 9; 5 vs 4: no halving, but the depth and the scene.
+        for (int[] c : new int[][]{{6, 3}, {5, 4}}) {
+            List<ShadeInkPolicy.Card> cards = counts(9, c[0], c[1]);
+            ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(cards, LIGHT, DARK, true, scene(.9f));
+            assertFalse(c[0] + "->" + c[1] + " " + d.admission().describe(), d.lightInk());
+            assertEquals("admit", d.reason());
+            assertTrue(d.light().severe() >= d.dark().severe() && d.dark().severe() * 2 > d.light().severe() - 1);
+            // The same counts over a coloured mid scene: the native ink stays (counts are not a rule).
+            ShadeInkPolicy.Decision mid = ShadeInkPolicy.decide(cards, LIGHT, DARK, true, scene(.45f));
+            assertTrue(mid.lightInk());
+            assertEquals("native:scene", mid.reason());
+        }
+    }
+
+    @Test public void numericallyBetterBlackOverAMidSceneIsNotAdmitted() {
+        // Every card at white ~2.4:1, black ~8:1 (black numerically far better, the majority below 3).
+        List<ShadeInkPolicy.Card> cards = new ArrayList<>();
+        for (int k = 1; k <= 8; k++) cards.add(card(k, .38f, true));
+        ShadeInkPolicy.Decision d = decide(cards);
+        assertTrue(d.lightInk());
+        assertTrue(d.light().severeShare() == 1f && d.dark().severe() == 0);
+        assertEquals("native:cards", d.reason());
     }
 
     /** GOV mixed at rest: ten bright cards white cannot read, four dark ones #1d1d1d cannot. */
@@ -398,10 +412,10 @@ public class ShadeInkPolicyTest {
         return out;
     }
 
-    @Test public void govMixedAtRestDepartsToDark() {
+    @Test public void govMixedAtRestIsAdmittedToDark() {
         ShadeInkPolicy.Decision d = decide(govMixedAtRest(false));
         assertFalse(d.lightInk());
-        assertEquals("depart:keptSevere", d.reason());
+        assertEquals("admit", d.reason());
         assertEquals(10 / 14f, d.light().severeShare(), 1e-4f);
         assertEquals(4 / 14f, d.dark().severeShare(), 1e-4f);
     }
@@ -460,47 +474,43 @@ public class ShadeInkPolicyTest {
         return out;
     }
 
-    @Test public void midSceneNearTheThresholdDoesNotFlipUnderSmallPerturbations() {
-        // One opening alone, white about 3:1 (2.9-3.1 card to card). Deeper deficits (base >= .58)
-        // still have a boundary per opening; successive openings are held by ShadeInkMemory
-        // (ShadeInkStateTest#successiveOpeningsOverAnEquivalentSceneNeverFlip).
-        for (float base : new float[]{.55f, .56f, .57f}) {
+    @Test public void aMidSceneNeverAdmitsBlackUnderSmallPerturbations() {
+        // White from ~3.3:1 down to ~2.0:1 card to card, luminance, geometry and composition perturbed:
+        // never practically invisible, never admitted, whatever the count below 3:1.
+        for (float base : new float[]{.50f, .55f, .60f, .65f, .70f}) {
             Random r = new Random(11);
-            int fragileBefore = 0;
-            for (int t = 0; t < 200; t++) {
+            for (int t = 0; t < 100; t++) {
                 List<ShadeInkPolicy.Card> cards = midScene(base, r);
-                // The count rule alone (#240 before this change) left white on one side of 3:1 only.
-                if (ShadeInkPolicy.departure(ShadeInkPolicy.evaluate(cards, LIGHT), ShadeInkPolicy.evaluate(cards, DARK))
-                        .startsWith("depart:")) fragileBefore++;
                 ShadeInkPolicy.Decision d = decide(cards);
                 assertTrue(base + " opening " + t + " " + d.reason(), d.lightInk());
             }
-            assertTrue("the perturbations reach the old threshold at " + base, fragileBefore > 0);
         }
     }
 
-    @Test public void robustnessKeepsRealDeparturesAndTheApprovedReferences() {
+    @Test public void robustnessKeepsRealAdmissionsAndTheApprovedReferences() {
         Random r = new Random(5);
         for (int t = 0; t < 50; t++) {
             float dl = r.nextFloat() * 4f - 2f;
             List<ShadeInkPolicy.Card> gov = new ArrayList<>(ShadeInkPolicy.perturbed(govMixedAtRest(false), dl));
             if (r.nextBoolean()) gov.remove(r.nextInt(gov.size()));
-            assertFalse("GOV mixed " + t, decide(gov).lightInk());
+            assertFalse("GOV mixed " + t, ShadeInkPolicy.decide(gov, LIGHT, DARK, true, sceneOf(govMixedAtRest(false)).shifted(dl)).lightInk());
             assertTrue("HOME " + t, decide(ShadeInkPolicy.perturbed(home(false), dl)).lightInk());
             assertTrue("SOUND " + t, decide(ShadeInkPolicy.perturbed(soundSplitX(false), dl)).lightInk());
         }
         // A plainly white backdrop: black, robustly.
         List<ShadeInkPolicy.Card> white = new ArrayList<>();
         for (int k = 1; k <= 6; k++) white.add(card(k, .85f, true));
-        assertEquals("depart:keptSevere", decide(white).reason());
+        assertEquals("admit", decide(white).reason());
     }
 
-    @Test public void aFragileDepartureNamesTheVariantItDoesNotSurvive() {
-        ShadeInkPolicy.Decision d = decide(midScene(.57f, null));
+    @Test public void aMarginalAdmissionNamesTheVariantItDoesNotSurvive() {
+        // Exactly 3 of 9 cards practically invisible in white: without one of them, 2 of 8.
+        List<ShadeInkPolicy.Card> cards = new ArrayList<>();
+        for (int k = 1; k <= 3; k++) cards.add(card(k, .9f, true));
+        for (int k = 4; k <= 9; k++) cards.add(card(k, .3f, true));
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(cards, LIGHT, DARK, true, scene(.9f));
         assertTrue(d.lightInk());
-        assertTrue(d.reason(), d.reason().startsWith("kept:notRobust("));
-        // The same evidence with the held margin is at least as conservative.
-        assertTrue(ShadeInkPolicy.decide(midScene(.60f, null), LIGHT, DARK, true, ShadeInkPolicy.ROBUST_LSTAR_HELD).lightInk());
+        assertTrue(d.reason(), d.reason().startsWith("native:notRobust(without:"));
     }
 
     @Test public void perturbationMovesLightnessByTheGivenLstar() {
@@ -508,5 +518,51 @@ public class ShadeInkPolicyTest {
         float l0 = ShadeBackdropBaseline.lstar(RegionalTone.srgbToLinear(.5f));
         float l1 = ShadeBackdropBaseline.lstar(RegionalTone.srgbToLinear(ShadeInkPolicy.shifted(r, 4f).codes()[0]));
         assertEquals(4f, l1 - l0, .05f);
+    }
+
+    // ---- PR240 R3: adversarial scenes ----
+
+    static float lumaCode(float r, float g, float b) {
+        float y = .2126f * RegionalTone.srgbToLinear(r) + .7152f * RegionalTone.srgbToLinear(g) + .0722f * RegionalTone.srgbToLinear(b);
+        return RegionalTone.linearToSrgb(y);
+    }
+
+    @Test public void twoUniformSaturatedScenesAreJudgedByLuminanceNotChroma() {
+        // A luminous yellow (Y ~0.79) makes white practically invisible: black. A deep blue (Y ~0.1):
+        // white. Saturation is no veto either way.
+        float yellow = lumaCode(1f, .9f, 0f), blue = lumaCode(0f, .2f, 1f);
+        List<ShadeInkPolicy.Card> y = new ArrayList<>(), b = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) { y.add(codeCard(k, yellow, true)); b.add(codeCard(k, blue, true)); }
+        assertFalse(ShadeInkPolicy.decide(y, LIGHT, DARK, true, scene(yellow)).lightInk());
+        assertTrue(ShadeInkPolicy.decide(b, LIGHT, DARK, true, scene(blue)).lightInk());
+    }
+
+    @Test public void blackNeedsAPredominantlyLightViewport() {
+        // GOV-like cards (four of six on a white page); the viewport's white area grows cell by cell.
+        List<ShadeInkPolicy.Card> cards = new ArrayList<>();
+        for (int k = 1; k <= 4; k++) cards.add(card(k, .85f, true));
+        for (int k = 5; k <= 6; k++) cards.add(card(k, .03f, true));
+        int cells = ShadeBackdropBaseline.COLS * ShadeBackdropBaseline.ROWS;
+        for (int white = 0; white <= cells; white++) {
+            float[] l = new float[cells];
+            for (int i = 0; i < cells; i++) l[i] = i < white ? 97f : 25f;
+            boolean light = ShadeInkPolicy.decide(cards, LIGHT, DARK, true, new ShadeInkPolicy.Scene(l)).lightInk();
+            assertEquals(white + "/" + cells, white < cells * ShadeInkPolicy.SCENE_SHARE, light);
+        }
+    }
+
+    @Test public void longStacksDecideLikeShortOnes() {
+        List<ShadeInkPolicy.Card> gov = new ArrayList<>(), video = new ArrayList<>();
+        for (int k = 1; k <= 24; k++) {
+            gov.add(card(k, k % 3 == 0 ? .03f : .85f, true));
+            video.add(codeCard(k, .55f + .1f * (float) Math.sin(k), true));
+        }
+        ShadeInkPolicy.Decision g = decide(gov);
+        assertFalse(g.reason(), g.lightInk());
+        assertTrue(decide(video).lightInk());
+        // Beyond the leave-one-out cap the first variants are checked; the decision is unchanged.
+        List<ShadeInkPolicy.Card> longer = new ArrayList<>(gov);
+        for (int k = 25; k <= 40; k++) longer.add(card(k, .85f, true));
+        assertFalse(decide(longer).lightInk());
     }
 }
