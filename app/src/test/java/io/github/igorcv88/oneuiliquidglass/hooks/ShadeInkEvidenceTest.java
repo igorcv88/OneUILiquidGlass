@@ -121,4 +121,99 @@ public class ShadeInkEvidenceTest {
             assertEquals(.78f, t.secondaryAlpha, .01f);
         }
     }
+
+    // ---- PR240: one vote per row, each text once, what the rows really draw ----
+
+    /** A notification row; its drawn height is its tag (mActualHeight), else its layout height. */
+    static final class RowView extends LinearLayout {
+        RowView(android.content.Context c) { super(c); setOrientation(VERTICAL); }
+    }
+
+    static final ShadeInkEvidence.Rows ROWS = new ShadeInkEvidence.Rows() {
+        @Override public boolean isRow(View v) { return v instanceof RowView; }
+        @Override public void drawn(View row, int[] out) {
+            out[0] = 0;
+            out[1] = row.getTag() instanceof Integer ? (Integer) row.getTag() : row.getHeight();
+        }
+    };
+
+    static TextView line(Activity a, String s, int color, int height) {
+        TextView t = new TextView(a);
+        t.setText(s);
+        t.setTextColor(color);
+        t.setLayoutParams(new LinearLayout.LayoutParams(600, height));
+        return t;
+    }
+
+    RowView group, child;
+    TextView header, childText, hiddenBelow;
+
+    /** A group row (header 100 px) whose nested child row (100 px) is drawn, then a child below the group's drawn height. */
+    void buildGroup() {
+        group = new RowView(activity);
+        header = line(activity, "Group header text", 0xffffffff, 100);
+        group.addView(header);
+        child = new RowView(activity);
+        childText = line(activity, "Child text line", 0xc7ffffff, 100);
+        child.addView(childText);
+        group.addView(child, new LinearLayout.LayoutParams(600, 100));
+        RowView hidden = new RowView(activity);
+        hiddenBelow = line(activity, "Collapsed away", 0xffffffff, 100);
+        hidden.addView(hiddenBelow);
+        group.addView(hidden, new LinearLayout.LayoutParams(600, 100));
+        group.setTag(200); // laid out 300 px, drawn 200 (a collapsed group)
+        activity.setContentView(group, new android.view.ViewGroup.LayoutParams(600, 300));
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50));
+    }
+
+    static int texts(ShadeInkEvidence.Unit u) { return u.text.primary.size() + u.text.secondary.size(); }
+
+    @Test public void parentAndChildRowsEachCountTheirOwnTextOnce() {
+        buildGroup();
+        java.util.List<ShadeInkEvidence.Unit> units = ShadeInkEvidence.units(group, 0, 1000,
+                new int[]{0, 0, 1440, 3120}, ROWS, true);
+        // The group's header and the drawn child: two votes, one text each; the third child lies below
+        // the group's drawn height and is neither a vote nor part of the group's text.
+        assertEquals(2, units.size());
+        ShadeInkEvidence.Unit g = units.get(0), c = units.get(1);
+        assertEquals(System.identityHashCode(group), g.key);
+        assertEquals(0, g.parent);
+        assertEquals(System.identityHashCode(child), c.key);
+        assertEquals(g.key, c.parent);
+        assertEquals(1, texts(g));
+        assertEquals(1, texts(c));
+        assertEquals(1, g.text.primary.size());
+        assertEquals(1, c.text.secondary.size());
+        // Positions are the layout's, placed at the given (resting) origin.
+        assertTrue(g.text.primary.get(0)[1] >= 1000 && g.text.primary.get(0)[3] <= 1100);
+        assertTrue(c.text.secondary.get(0)[1] >= 1100 && c.text.secondary.get(0)[3] <= 1200);
+    }
+
+    @Test public void restingProjectionReadsTheLayoutOfAnInvisibleFadingRow() {
+        buildGroup();
+        group.setVisibility(View.INVISIBLE); // before its first draw
+        group.setAlpha(0f);                  // the opening's fade
+        group.setTranslationY(144f);         // the collapsed opening translation
+        java.util.List<ShadeInkEvidence.Unit> units = ShadeInkEvidence.units(group, 0, 900,
+                new int[]{0, 0, 1440, 3120}, ROWS, true);
+        assertEquals(2, units.size());
+        assertTrue(units.get(0).text.primary.get(0)[1] >= 900);
+    }
+
+    @Test public void offscreenRowsDoNotVoteAndPartlyVisibleOnesAreClipped() {
+        buildGroup();
+        assertTrue(ShadeInkEvidence.units(group, 0, 3200, new int[]{0, 0, 1440, 3120}, ROWS, true).isEmpty());
+        // Only the header's rows are on screen: one vote (the child is below the viewport).
+        java.util.List<ShadeInkEvidence.Unit> top = ShadeInkEvidence.units(group, 0, 3040,
+                new int[]{0, 0, 1440, 3120}, ROWS, true);
+        assertEquals(1, top.size());
+        assertTrue(top.get(0).text.primary.get(0)[3] <= 3120);
+    }
+
+    @Test public void foreignColourTextIsNotAVote() {
+        buildGroup();
+        header.setTextColor(0xff2196f3);   // an app's accent: its own, not judged
+        childText.setTextColor(0xff4caf50);
+        assertTrue(ShadeInkEvidence.units(group, 0, 1000, new int[]{0, 0, 1440, 3120}, ROWS, true).isEmpty());
+    }
 }
