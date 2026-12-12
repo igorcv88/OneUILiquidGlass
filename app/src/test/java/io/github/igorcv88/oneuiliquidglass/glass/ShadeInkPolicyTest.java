@@ -304,4 +304,25 @@ public class ShadeInkPolicyTest {
         assertEquals(1f, ShadeInkPolicy.gained(.95f, 3f), 1e-6f);
         assertTrue(ShadeInkPolicy.gained(.4f, 1.2f) > .4f);
     }
+
+    /**
+     * Corrections are judged at the plan's committed secondary opacity, the one actually drawn. A
+     * secondary-only card at code .39 reaches 3:1 with a lift at the evidence-derived .90, but not at
+     * the committed .78: it must stay identity.
+     */
+    @Test public void correctionsAreAcceptedOnlyAtTheCommittedSecondaryOpacity() {
+        ShadeInkPolicy.Region none = new ShadeInkPolicy.Region(null, null);
+        List<ShadeInkPolicy.Card> cards = List.of(
+                new ShadeInkPolicy.Card(1, none, ShadeInkPolicy.Region.uniform(.39f), 1f, true));
+        float committed = DARK.secondaryAlpha();
+        ShadeInkPolicy.Decision derived = ShadeInkPolicy.withCorrections(ShadeInkPolicy.applied(cards, DARK), cards, DARK, true);
+        assertTrue(derived.secondaryAlpha() > committed);
+        assertTrue(derived.cards().get(0).gain() != 1f);
+        assertTrue(ShadeInkPolicy.at(cards.get(0), DARK, committed, derived.cards().get(0).gain()).main()
+                < ShadeInkPolicy.CORRECTION_ACCEPT);
+        ShadeInkPolicy.Decision drawn = ShadeInkPolicy.withCorrections(
+                ShadeInkPolicy.applied(cards, DARK, committed), cards, DARK, true);
+        assertEquals(committed, drawn.secondaryAlpha(), 0f);
+        assertEquals(1f, drawn.cards().get(0).gain(), 0f);
+    }
 }

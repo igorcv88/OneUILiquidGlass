@@ -209,6 +209,24 @@ public class ShadeInkStateTest {
         assertFalse(offer(e, white, 125, .14f));
     }
 
+    @Test public void lateAcquisitionSurvivesCapturesStillShortOfCoverage() {
+        ShadeInkState s = new ShadeInkState();
+        s.acquire(7, List.of(), L, D, true, 0, lattice(.85f, 0));
+        ShadeInkPolicy.Region bright = ShadeInkPolicy.Region.uniform(ShadeInkPolicyTest.code(.85f));
+        ShadeInkPolicy.Region none = new ShadeInkPolicy.Region(null, null);
+        // One known bright card, two unknown: still insufficient, the late decision is not spent.
+        List<ShadeInkPolicy.Card> partial = List.of(new ShadeInkPolicy.Card(1, bright, bright, 1f, true),
+                new ShadeInkPolicy.Card(2, none, none, 1f, true, false), new ShadeInkPolicy.Card(3, none, none, 1f, true, false));
+        assertFalse(offer(s, partial, 125, .85f));
+        assertTrue(s.lightInk());
+        // The complete population, same backdrop: the late acquisition still decides.
+        List<ShadeInkPolicy.Card> full = List.of(ShadeInkPolicyTest.card(1, .85f, true),
+                ShadeInkPolicyTest.card(2, .85f, true), ShadeInkPolicyTest.card(3, .9f, true));
+        assertTrue(offer(s, full, 250, .85f));
+        assertFalse(s.lightInk());
+        assertTrue(s.planReason().startsWith("late:"));
+    }
+
     // ---- hygiene ----
 
     @Test public void generationCloseReopenAndRecycledRowsLeakNothing() {

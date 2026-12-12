@@ -306,9 +306,18 @@ public final class ShadeInkPolicy {
 
     /** Evaluates one polarity for every card at identity (no correction). */
     public static Candidate evaluate(List<Card> cards, Ink ink) {
+        return evaluate(cards, ink, Float.NaN);
+    }
+
+    /**
+     * {@code fixedAlpha}: the secondary opacity actually drawn (a committed plan); NaN derives it
+     * from the evidence (an opening's decision).
+     */
+    static Candidate evaluate(List<Card> cards, Ink ink, float fixedAlpha) {
         // One secondary opacity for the whole panel (one hierarchy): the highest any known card needs.
         float alpha = ink.secondaryAlpha;
-        for (Card c : cards) if (c.known && !c.secondary.empty()) alpha = Math.max(alpha, secondaryAlpha(c.secondary, ink));
+        if (Float.isFinite(fixedAlpha)) alpha = clamp(fixedAlpha);
+        else for (Card c : cards) if (c.known && !c.secondary.empty()) alpha = Math.max(alpha, secondaryAlpha(c.secondary, ink));
         List<CardResult> out = new ArrayList<>(cards.size());
         float weight = 0f, severeWeight = 0f, residual = 0f, worst = Float.POSITIVE_INFINITY;
         int severe = 0, known = 0;
@@ -381,7 +390,15 @@ public final class ShadeInkPolicy {
 
     /** The applied polarity {@code ink} at identity, as a decision (for its corrections). */
     public static Decision applied(List<Card> cards, Ink ink) {
-        Candidate c = evaluate(cards == null ? List.of() : cards, ink);
+        return applied(cards, ink, Float.NaN);
+    }
+
+    /**
+     * The applied polarity at the plan's committed secondary opacity {@code alpha} (the one drawn),
+     * so a correction is accepted only if the rendered foreground reaches the threshold.
+     */
+    public static Decision applied(List<Card> cards, Ink ink, float alpha) {
+        Candidate c = evaluate(cards == null ? List.of() : cards, ink, alpha);
         return new Decision(ink.light, c.secondaryAlpha, c.cards, "applied", c, c);
     }
 

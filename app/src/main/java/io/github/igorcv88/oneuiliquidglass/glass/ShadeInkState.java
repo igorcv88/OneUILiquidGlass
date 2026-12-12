@@ -128,7 +128,9 @@ public final class ShadeInkState {
         lastDelta = delta;
         ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, ink);
         last = d;
-        if (lateAvailable) {
+        // Late acquisition stays available until the evidence clears the coverage floor: a capture
+        // still short of it must not spend the one late decision of the opening.
+        if (lateAvailable && !"noEvidence".equals(d.reason()) && !"insufficient".equals(d.reason())) {
             lateAvailable = false;
             if (d.lightInk() != ink) {
                 ink = d.lightInk(); secondaryAlpha = d.secondaryAlpha(); baseline = sample; planReason = "late:" + d.reason();
@@ -160,7 +162,7 @@ public final class ShadeInkState {
 
     /** One decision per card per plan; see the class comment. */
     private void planCorrections(List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink applied, boolean allowDarken) {
-        ShadeInkPolicy.Decision a = ShadeInkPolicy.applied(evidence, applied);
+        ShadeInkPolicy.Decision a = ShadeInkPolicy.applied(evidence, applied, secondaryAlpha);
         a = ShadeInkPolicy.withCorrections(a, evidence, applied, allowDarken);
         for (int i = 0; i < evidence.size() && i < a.cards().size(); i++) {
             ShadeInkPolicy.Card card = evidence.get(i);
