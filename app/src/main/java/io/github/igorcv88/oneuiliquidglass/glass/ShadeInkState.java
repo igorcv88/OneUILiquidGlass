@@ -74,6 +74,13 @@ public final class ShadeInkState {
     private ShadeBackdropBaseline.Delta lastDelta;
     private String note = "none";
     private final Map<Long, Corr> cards = new HashMap<>();
+    /**
+     * The ink the opening's own resting evidence endorses: on the last reliable capture with measured
+     * cards (the stack still, its real text places) and no revision pending, what the policy keeps
+     * from the applied ink (robust departure rules). Null until such a capture.
+     */
+    private Boolean endorsed;
+    private long endorsedAt = -1;
     /** Why each card of the last offer has (or has not) a correction; see {@link #reason}. */
     private final Map<Long, String> reasons = new HashMap<>();
 
@@ -93,8 +100,13 @@ public final class ShadeInkState {
     public void reset() {
         generation = -1; ink = null; secondaryAlpha = Float.NaN; baseline = null; planReason = "none";
         lateAvailable = false; revisions = 0; lastCaptured = -1; last = null; lastDelta = null;
-        clearPending(); note = "reset"; cards.clear(); reasons.clear();
+        clearPending(); note = "reset"; cards.clear(); reasons.clear(); endorsed = null; endorsedAt = -1;
     }
+
+    /** The endorsed ink (null: no measured, reliable capture this opening). */
+    public Boolean endorsed() { return endorsed; }
+    /** Capture time of the endorsing capture (-1: none). */
+    public long endorsedAt() { return endorsedAt; }
 
     /**
      * Why {@code key} has its current correction (SHADE_INK_* logs): the policy's reason
@@ -113,14 +125,27 @@ public final class ShadeInkState {
     public ShadeInkPolicy.Decision acquire(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light,
                                            ShadeInkPolicy.Ink dark, boolean nativeLight, long captured,
                                            ShadeBackdropBaseline baseline) {
+        return acquire(gen, evidence, light, dark, nativeLight, null, captured, baseline);
+    }
+
+    /**
+     * The opening's plan with {@code keptLight} as the ink the policy keeps unless it robustly
+     * departs: the native one, or ({@code keptSource} "memory") the ink the previous opening's resting
+     * evidence endorsed over an equivalent backdrop and population (ShadeInkMemory). The reason is
+     * prefixed with the source when it is not the native ink's.
+     */
+    public ShadeInkPolicy.Decision acquire(int gen, List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink light,
+                                           ShadeInkPolicy.Ink dark, boolean keptLight, String keptSource, long captured,
+                                           ShadeBackdropBaseline baseline) {
         reset();
         generation = gen;
-        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, nativeLight);
+        ShadeInkPolicy.Decision d = ShadeInkPolicy.decide(evidence, light, dark, keptLight,
+                keptSource == null ? ShadeInkPolicy.ROBUST_LSTAR : ShadeInkPolicy.ROBUST_LSTAR_HELD);
         ink = d.lightInk();
         secondaryAlpha = d.secondaryAlpha();
         this.baseline = baseline;
-        planReason = d.reason();
-        lateAvailable = "noEvidence".equals(planReason) || "insufficient".equals(planReason);
+        planReason = keptSource == null ? d.reason() : keptSource + ":" + d.reason();
+        lateAvailable = "noEvidence".equals(d.reason()) || "insufficient".equals(d.reason());
         lastCaptured = captured;
         last = d;
         note = "acquire:" + d.reason();
@@ -161,6 +186,15 @@ public final class ShadeInkState {
             }
         }
         boolean wantsOther = d.lightInk() != ink;
+        boolean measured = false;
+        for (ShadeInkPolicy.Card c : evidence) if (c.measured() && c.known()) { measured = true; break; }
+        if (measured && pendingSince < 0 && !"insufficient".equals(d.reason())) {
+            // Endorsing a change of the applied ink takes the held margin: a capture on one side of a
+            // threshold is not remembered as the scene's ink.
+            endorsed = !wantsOther ? ink
+                    : ShadeInkPolicy.decide(evidence, light, dark, ink, ShadeInkPolicy.ROBUST_LSTAR_HELD).lightInk();
+            endorsedAt = captured;
+        }
         if (wantsOther && delta != null && delta.extreme()) {
             if (pendingSince < 0 || pendingLight != d.lightInk()) {
                 pendingSince = captured; pendingCount = 1; pendingLight = d.lightInk();

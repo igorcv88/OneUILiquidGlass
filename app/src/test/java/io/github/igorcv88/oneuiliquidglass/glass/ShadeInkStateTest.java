@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 
 import org.junit.Test;
 
@@ -255,6 +256,84 @@ public class ShadeInkStateTest {
         assertFalse(s.offer(7, ShadeInkPolicyTest.govMixedAtRest(true), L, D, 250, lattice(.6f, 250), false, true, false));
         assertEquals("unreliable", s.reason(1));
         assertEquals("-", s.reason(999));
+    }
+
+    // ---- PR240: successive openings over an equivalent scene ----
+
+    /**
+     * {@code n} successive openings of the mid scene, each with its own small perturbations
+     * (luminance, geometry, composition), the memory chained as the hook chains it: acquisition with
+     * the memory's ink kept when it matches (here the scene is always equivalent), resting evidence
+     * offered, the endorsed ink remembered at close. Returns {dark openings, flips between
+     * consecutive openings, first opening light (1) or dark (0)}.
+     */
+    static int[] sequence(float base, Random noise, int n) {
+        ShadeInkMemory memory = null;
+        Boolean previous = null;
+        int dark = 0, flips = 0, first = -1;
+        long t = 0;
+        for (int i = 0; i < n; i++, t += 20_000) {
+            ShadeInkState s = new ShadeInkState();
+            ShadeBackdropBaseline scene = lattice(.3f, t);
+            List<ShadeInkPolicy.Card> opening = ShadeInkPolicyTest.midScene(base, noise);
+            ShadeInkMemory.Match m = ShadeInkMemory.match(memory, scene, opening.size(), "cfg", true, t);
+            s.acquire(i, opening, L, D, m.use() ? memory.light : true, m.use() ? "memory" : null, t, lattice(.3f, t));
+            for (int k = 1; k <= 3; k++)
+                s.offer(i, ShadeInkPolicyTest.midScene(base, noise), L, D, t + 125L * k, lattice(.3f, t + 125L * k), true, true, false);
+            boolean light = s.lightInk();
+            if (!light) dark++;
+            if (first < 0) first = light ? 1 : 0;
+            if (previous != null && previous != light) flips++;
+            previous = light;
+            if (s.endorsed() != null) memory = new ShadeInkMemory(scene, opening.size(), s.endorsed(), "cfg", true, t);
+        }
+        return new int[]{dark, flips, first};
+    }
+
+    @Test public void successiveOpeningsOverAnEquivalentSceneNeverFlip() {
+        for (float base : new float[]{.54f, .56f, .58f, .60f, .62f, .64f, .70f}) {
+            for (int seed = 1; seed <= 3; seed++) {
+                int[] r = sequence(base, new Random(seed), 40);
+                assertEquals(base + "/" + seed, 0, r[1]);
+                // Near the threshold (white about 3:1) the approved white holds from the first opening.
+                if (base <= .58f) assertEquals(base + "/" + seed, 0, r[0]);
+            }
+        }
+    }
+
+    @Test public void aHeldInkIsLeftOnRobustEvidenceSoAMistakeIsNotPerpetuated() {
+        // Memory says dark; this opening's backdrop is plainly dark (white reads, black does not).
+        List<ShadeInkPolicy.Card> darkScene = new ArrayList<>();
+        for (int k = 1; k <= 6; k++) darkScene.add(ShadeInkPolicyTest.card(k, .02f, false));
+        ShadeInkState s = new ShadeInkState();
+        s.acquire(1, darkScene, L, D, false, "memory", 0, lattice(.02f, 0));
+        assertTrue(s.lightInk());
+        assertTrue(s.planReason(), s.planReason().startsWith("memory:depart:"));
+    }
+
+    @Test public void restingEvidenceEndorsesTheCorrectInkWithoutRevisingTheOpening() {
+        // The plan (white, kept: its evidence did not robustly depart); the still stack's measured
+        // evidence robustly favours black on an unchanged backdrop: no revision now (intra-opening
+        // stability), the endorsement for the next equivalent opening is black.
+        ShadeInkState s = opened(ShadeInkPolicyTest.midScene(.56f, null), .3f, 0);
+        assertTrue(s.lightInk());
+        assertEquals(null, s.endorsed());
+        for (long t = 125; t <= 500; t += 125) assertFalse(offer(s, ShadeInkPolicyTest.govMixedAtRest(true), t, .3f));
+        assertTrue(s.lightInk());
+        assertEquals(0, s.revisions());
+        assertEquals(Boolean.FALSE, s.endorsed());
+        // Projected-only evidence never endorses.
+        ShadeInkState p = opened(ShadeInkPolicyTest.midScene(.56f, null), .3f, 0);
+        offer(p, ShadeInkPolicyTest.govMixedAtRest(false), 125, .3f);
+        assertEquals(null, p.endorsed());
+    }
+
+    @Test public void aFragileRestingCaptureIsNotEndorsedAsAChange() {
+        // Measured evidence that departs only with the fresh margin (+-4 L*), not the held one (+-8).
+        ShadeInkState s = opened(ShadeInkPolicyTest.midScene(.54f, null), .3f, 0);
+        offer(s, ShadeInkPolicyTest.midScene(.62f, null), 125, .3f);
+        assertTrue(s.lightInk());
+        assertEquals(Boolean.TRUE, s.endorsed());
     }
 
     // ---- hygiene ----

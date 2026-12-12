@@ -28,6 +28,13 @@ public final class ShadeBackdropBaseline {
     public static final int COLS = 4, ROWS = 6;
     public static final float CHANGE_LSTAR = 25f, CHANGE_SHARE = 0.5f;
     public static final int MIN_CELLS = 8;
+    /**
+     * PR240, between openings: two lattices show an EQUIVALENT backdrop when the mean |&Delta;L*| is at
+     * most {@code EQUIV_MEAN} and at most {@code EQUIV_SHARE} of the cells moved by
+     * {@code EQUIV_CELL_LSTAR} or more (another frame of the same video scene, the same wallpaper or
+     * page; not a cut, a scroll to another section or another app).
+     */
+    public static final float EQUIV_MEAN = 6f, EQUIV_CELL_LSTAR = 12f, EQUIV_SHARE = 0.25f;
 
     private final int[] rect;
     private final float[] lstar;
@@ -74,20 +81,29 @@ public final class ShadeBackdropBaseline {
     }
 
     /** The comparison of a later capture with this baseline. */
-    public record Delta(boolean comparable, int cells, float changedShare, float meanAbs, float meanSigned) {
+    public record Delta(boolean comparable, int cells, float changedShare, float meanAbs, float meanSigned,
+                        float movedShare) {
+        public Delta(boolean comparable, int cells, float changedShare, float meanAbs, float meanSigned) {
+            this(comparable, cells, changedShare, meanAbs, meanSigned, Float.NaN);
+        }
+        /** The same scene behind the shade (see {@link #EQUIV_MEAN}). */
+        public boolean equivalent() {
+            return comparable && cells >= MIN_CELLS && meanAbs <= EQUIV_MEAN
+                    && Float.isFinite(movedShare) && movedShare <= EQUIV_SHARE;
+        }
         public boolean extreme() {
             return comparable && cells >= MIN_CELLS && changedShare >= CHANGE_SHARE
                     && Math.abs(meanSigned) >= CHANGE_LSTAR / 2f;
         }
         public String describe() {
-            return String.format(java.util.Locale.ROOT, "comparable=%s cells=%d changed=%.2f meanAbs=%.1f meanSigned=%.1f extreme=%s",
-                    comparable, cells, changedShare, meanAbs, meanSigned, extreme());
+            return String.format(java.util.Locale.ROOT, "comparable=%s cells=%d changed=%.2f moved=%.2f meanAbs=%.1f meanSigned=%.1f extreme=%s",
+                    comparable, cells, changedShare, movedShare, meanAbs, meanSigned, extreme());
         }
     }
 
     public Delta delta(ShadeBackdropBaseline next) {
         if (next == null || !java.util.Arrays.equals(rect, next.rect)) return new Delta(false, 0, 0f, 0f, 0f);
-        int n = 0, changed = 0;
+        int n = 0, changed = 0, moved = 0;
         double abs = 0, signed = 0;
         for (int i = 0; i < lstar.length; i++) {
             float a = lstar[i], b = next.lstar[i];
@@ -96,9 +112,10 @@ public final class ShadeBackdropBaseline {
             float d = b - a;
             abs += Math.abs(d); signed += d;
             if (Math.abs(d) >= CHANGE_LSTAR) changed++;
+            if (Math.abs(d) >= EQUIV_CELL_LSTAR) moved++;
         }
         if (n == 0) return new Delta(false, 0, 0f, 0f, 0f);
-        return new Delta(true, n, changed / (float) n, (float) (abs / n), (float) (signed / n));
+        return new Delta(true, n, changed / (float) n, (float) (abs / n), (float) (signed / n), moved / (float) n);
     }
 
     /** Short id for logs (capture time and the lattice's mean L*). */

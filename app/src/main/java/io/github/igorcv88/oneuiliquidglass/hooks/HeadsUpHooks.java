@@ -89,6 +89,13 @@ public final class HeadsUpHooks {
     /** Media rows by structure, cached per opening (a row's media role does not change while open). */
     private final java.util.Map<View, Boolean> mediaRows = new java.util.WeakHashMap<>();
     private int mediaRowsGeneration = -1;
+    /** PR240: the ink endorsed by the last opening's resting evidence, over its scene (between openings). */
+    private io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory inkMemory;
+    /** The fixed-viewport lattice and unit count of this opening's endorsing capture (null: none yet). */
+    private io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline endorsedLattice;
+    private int endorsedUnits;
+    /** The memory's verdict at this opening's acquisition (logs). */
+    private String inkMemoryNote = "none";
     /** Last evidence population (SHADE_INK_EVIDENCE): measured, projected, merged, unknown. */
     private String inkPopulation = "none";
     /** Whether the unlocked shade runs the ink-only policy (debug.oulg.shadeinkonly). */
@@ -549,6 +556,32 @@ public final class HeadsUpHooks {
                 + '/' + (clip == null ? "-" : clip[1] + "-" + clip[3]);
     }
 
+    /**
+     * The lattice rectangle compared between openings: the whole captured viewport, independent of
+     * the stack (its population changes the stack region, not the scene).
+     */
+    private static int[] inkMemoryRect(ToneGrid grid) {
+        return new int[]{0, grid.top, Math.max(1, grid.right()), grid.bottom()};
+    }
+
+    /** Votes of an evidence list (0 for the whole-capture fallback). */
+    private static int inkUnits(List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards) {
+        return cards.size() == 1 && cards.get(0).key() == 0 ? 0 : cards.size();
+    }
+
+    /** Stores the endorsed ink of the closing opening (none endorsed: the previous memory stays, ageing). */
+    private void rememberInk() {
+        Boolean e = inkState.endorsed();
+        if (e != null && endorsedLattice != null && endorsedUnits > 0) {
+            inkMemory = new io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory(endorsedLattice, endorsedUnits, e,
+                    inkPlanKey, ShadeTone.lightText(), android.os.SystemClock.uptimeMillis());
+            Probe.log("SHADE_INK_MEMORY", "generation=" + shadeOpens + " stored=" + (e ? "light" : "dark")
+                    + " units=" + endorsedUnits + " lattice=" + endorsedLattice.id() + " plan=" + inkState.planReason());
+        }
+        endorsedLattice = null;
+        endorsedUnits = 0;
+    }
+
     /** The baseline lattice's rectangle: the stack's region at the acquisition, else the capture. */
     private int[] inkBaselineRect(ToneGrid grid) {
         int[] region = stackRegion(grid);
@@ -592,7 +625,9 @@ public final class HeadsUpHooks {
                 + " plan=" + inkState.planReason() + " revisions=" + inkState.revisions() + " exceptions=" + inkState.exceptions()
                 + " baseline=" + (inkState.baseline() == null ? "none" : inkState.baseline().id())
                 + " delta=[" + (inkState.lastDelta() == null ? "none" : inkState.lastDelta().describe()) + "]"
-                + " evidence=[" + inkPopulation + "] cause=" + (cause == null ? "-" : cause)
+                + " evidence=[" + inkPopulation + "] memory=[" + inkMemoryNote + "]"
+                + " endorsed=" + (inkState.endorsed() == null ? "none" : inkState.endorsed() ? "light" : "dark")
+                + " cause=" + (cause == null ? "-" : cause)
                 + " tFromOpen=" + (shadeOpenAt == 0 ? -1 : now - shadeOpenAt) + " earlyDraws=" + shadeEarlyDraws
                 + " material=identity tint=" + Integer.toHexString(spec.shadeDarkFill) + "/sem" + Tuning.get().semAlpha
                 + " " + d.describe() + " cards=[" + gains + "]");
@@ -2028,7 +2063,17 @@ public final class HeadsUpHooks {
                             ShadeInkEvidence.inks(ShadeTone.lightText(), nativeInk[0], nativeInk[1]);
                     io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline baseline =
                             io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkBaselineRect(grid));
-                    inkState.acquire(shadeOpens, cards, inks[0], inks[1], ShadeTone.lightText(), grid.takenAt, baseline);
+                    // PR240: the kept ink is the native one, or the last endorsed one over an equivalent
+                    // scene and population; the decision itself is always made on this opening's evidence.
+                    io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory.Match memory =
+                            io.github.igorcv88.oneuiliquidglass.glass.ShadeInkMemory.match(inkMemory,
+                                    io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid)),
+                                    inkUnits(cards), key, ShadeTone.lightText(), android.os.SystemClock.uptimeMillis());
+                    inkMemoryNote = (memory.use() ? "use " : "skip ") + memory.why();
+                    endorsedLattice = null; endorsedUnits = 0;
+                    inkState.acquire(shadeOpens, cards, inks[0], inks[1],
+                            memory.use() ? inkMemory.light : ShadeTone.lightText(), memory.use() ? "memory" : null,
+                            grid.takenAt, baseline);
                     inkPlanKey = key;
                     logInk("SHADE_INK_DECISION", grid, true, cause);
                 } else if (Probe.trace) Probe.log("SHADE_INK_PLAN_KEPT", "generation=" + shadeOpens + " state=" + state
@@ -2862,6 +2907,10 @@ public final class HeadsUpHooks {
                 && !(cards.size() == 1 && cards.get(0).key() == 0);
         boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], grid.takenAt, lattice,
                 reliable, inkCorrectionAllowed(), INK_ALLOW_DARKEN);
+        if (inkState.endorsedAt() == grid.takenAt) {
+            endorsedLattice = io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid));
+            endorsedUnits = inkUnits(cards);
+        }
         if (changed) {
             // Atomic: foreground polarity, its secondary floor and (identity) material in one commit.
             applyInkFloor();
@@ -3411,7 +3460,12 @@ public final class HeadsUpHooks {
             shadeExpanded = next; Probe.log("SHADE", "expanded=" + next);
             if (next) stopP3PopupWatch();
             // PR239 WP3: nothing of the opening's ink decision outlives it (secondary floor included).
-            if (!next) { inkState.reset(); inkPlanKey = ""; Foreground.textAlphaFloor = 0; stackSnapshot.clear(); }
+            if (!next) {
+                // PR240: what survives is only the ink the opening's resting evidence endorsed, with
+                // the scene and population it was endorsed on (ShadeInkMemory), never the plan itself.
+                rememberInk();
+                inkState.reset(); inkPlanKey = ""; Foreground.textAlphaFloor = 0; stackSnapshot.clear();
+            }
             // A shade can reuse existing card drawables; switch their edge path before their
             // next draw. The compositor query is once per transition, never on the draw path.
             View colorAnchor = panelView == null ? null : panelView.get();
