@@ -41,8 +41,38 @@ public final class ShadeInkState {
     public static final long TAU_MS = 160;
     /** Two demands of one card agree when their gains differ by at most this in |ln g|. */
     public static final float AGREE = .10f;
+    /** A toe moves one slot (0.02 of floor) per this many ms: about 200 ms from identity to the strongest. */
+    public static final long TOE_STEP_MS = 40;
     /** |ln g| below which the applied gain snaps onto its target. */
     static final float SNAP = .004f;
+
+    /**
+     * PR240 R3: whether the compositor decodes the shadow toe (sf.clear tm:3). Only then may a dark-ink
+     * card the gain budget cannot make readable take a toe (-F); otherwise it stays "unreachable".
+     */
+    private boolean toeAvailable;
+
+    public void setToeAvailable(boolean available) { toeAvailable = available; }
+
+    public boolean toeAvailable() { return toeAvailable; }
+
+    /**
+     * Two demands agree: both lifts within {@link #AGREE} in |ln g|, or both toes at most one slot
+     * apart. A lift and a toe never agree (the card sits at the budget's edge: identity).
+     */
+    static boolean agree(float a, float b) {
+        if (a == 1f || b == 1f) return false;
+        boolean ta = RegionalTone.isToe(a), tb = RegionalTone.isToe(b);
+        if (ta != tb) return false;
+        if (ta) return Math.abs(RegionalTone.toeSlot(-a) - RegionalTone.toeSlot(-b)) <= 1;
+        return (a - 1f) * (b - 1f) > 0f && Math.abs(Math.log(a / b)) <= AGREE;
+    }
+
+    /** The more conservative of two agreeing demands: the smaller lift, or the smaller toe floor. */
+    static float conservative(float a, float b) {
+        if (RegionalTone.isToe(a)) return Math.max(a, b); // -F: the larger value is the smaller floor
+        return Math.abs(Math.log(a)) < Math.abs(Math.log(b)) ? a : b;
+    }
 
     private static final class Corr {
         boolean committed;
@@ -250,16 +280,17 @@ public final class ShadeInkState {
     /** One decision per card per plan; see the class comment. */
     private void planCorrections(List<ShadeInkPolicy.Card> evidence, ShadeInkPolicy.Ink applied, boolean allowDarken) {
         ShadeInkPolicy.Decision a = ShadeInkPolicy.applied(evidence, applied, secondaryAlpha);
-        a = ShadeInkPolicy.withCorrections(a, evidence, applied, allowDarken);
+        a = ShadeInkPolicy.withCorrections(a, evidence, applied, allowDarken, toeAvailable);
         reasons.clear();
         for (int i = 0; i < evidence.size() && i < a.cards().size(); i++) {
             ShadeInkPolicy.Card card = evidence.get(i);
-            String why = ShadeInkPolicy.correctionReason(card, applied, secondaryAlpha, allowDarken);
+            String why = ShadeInkPolicy.correctionReason(card, applied, secondaryAlpha, allowDarken, toeAvailable);
             if (!card.measured() || !card.known()) { reasons.put(card.key(), why); continue; }
             ShadeInkPolicy.CardResult r = a.cards().get(i);
             Corr c = cards.get(card.key());
             if (c != null && c.committed) {
-                reasons.put(card.key(), c.target != 1f ? "committed:gain" : "committed:" + (c.why == null ? why : c.why));
+                reasons.put(card.key(), c.target != 1f ? (RegionalTone.isToe(c.target) ? "committed:toe" : "committed:gain")
+                        : "committed:" + (c.why == null ? why : c.why));
                 continue;
             }
             float g = r.gain();
@@ -271,9 +302,12 @@ public final class ShadeInkState {
                 continue;
             }
             // Second distinct capture: commit the agreeing, more conservative gain, or identity.
-            boolean agree = g != 1f && (g - 1f) * (c.wanted - 1f) > 0f && Math.abs(Math.log(g / c.wanted)) <= AGREE;
             c.committed = true;
-            if (agree) { retarget(c, Math.abs(Math.log(g)) < Math.abs(Math.log(c.wanted)) ? g : c.wanted); reasons.put(card.key(), "gain"); }
+            if (agree(g, c.wanted)) {
+                float t = conservative(g, c.wanted);
+                retarget(c, t);
+                reasons.put(card.key(), RegionalTone.isToe(t) ? "toe" : "gain");
+            }
             else { c.why = "disagree"; reasons.put(card.key(), "disagree"); }
         }
     }
@@ -314,6 +348,17 @@ public final class ShadeInkState {
         if (c.appliedAt < 0 || uptime <= c.appliedAt) { if (c.appliedAt < 0) c.appliedAt = uptime; return c.applied; }
         long dt = uptime - c.appliedAt;
         c.appliedAt = uptime;
+        // A toe is a discrete curve slot, not a gain: it ramps one slot per TOE_STEP_MS through the
+        // weaker floors (identity -> F 0.045 -> ... -> target, and back), never one jump of the floor.
+        if (RegionalTone.isToe(c.target) || RegionalTone.isToe(c.applied)) {
+            if (!RegionalTone.isToe(c.applied) && c.applied != 1f) { c.applied = 1f; return c.applied; }
+            if (dt < TOE_STEP_MS) { c.appliedAt = uptime - dt; return c.applied; }
+            int cur = RegionalTone.isToe(c.applied) ? RegionalTone.toeSlot(-c.applied) : RegionalTone.TOE_SLOTS;
+            int to = RegionalTone.isToe(c.target) ? RegionalTone.toeSlot(-c.target) : RegionalTone.TOE_SLOTS;
+            cur += Integer.compare(to, cur);
+            c.applied = cur == to ? c.target : cur >= RegionalTone.TOE_SLOTS ? 1f : -RegionalTone.toeFloor(cur);
+            return c.applied;
+        }
         double from = Math.log(c.applied), to = Math.log(c.target);
         double k = Math.exp(-dt / (double) TAU_MS);
         double next = to + (from - to) * k;

@@ -604,6 +604,38 @@ public final class HeadsUpHooks {
         return new int[]{0, grid.top, Math.max(1, grid.right()), grid.bottom()};
     }
 
+    /**
+     * PR240 R3 logs: luminance and chromaticity of the backdrop per horizontal third of the viewport
+     * (top/mid/bottom): mean luma code, chroma (max - min of the mean sRGB code) and dominant hue
+     * (r/y/g/c/b/m, n when neutral). Numbers only, no content.
+     */
+    private static String regionTones(ToneGrid grid) {
+        if (grid == null || !grid.spatial()) return "none";
+        int[] r = inkMemoryRect(grid);
+        StringBuilder out = new StringBuilder();
+        String[] names = {"top", "mid", "bot"};
+        for (int i = 0; i < 3; i++) {
+            int y0 = r[1] + (r[3] - r[1]) * i / 3, y1 = r[1] + (r[3] - r[1]) * (i + 1) / 3;
+            ToneGrid.Region g = grid.region(new int[]{r[0], y0, r[2], y1});
+            if (out.length() > 0) out.append(' ');
+            out.append(names[i]).append(':');
+            if (g == null) { out.append('-'); continue; }
+            float mx = Math.max(g.r, Math.max(g.g, g.b)), mn = Math.min(g.r, Math.min(g.g, g.b));
+            out.append(String.format(java.util.Locale.ROOT, "y%.2f/c%.2f/", g.mean, mx - mn)).append(hue(g.r, g.g, g.b, mx - mn));
+        }
+        return out.toString();
+    }
+
+    private static char hue(float r, float g, float b, float chroma) {
+        if (chroma < .06f) return 'n';
+        float mx = Math.max(r, Math.max(g, b));
+        float h;
+        if (mx == r) h = ((g - b) / chroma + 6f) % 6f;
+        else if (mx == g) h = (b - r) / chroma + 2f;
+        else h = (r - g) / chroma + 4f;
+        return "rygcbm".charAt(Math.round(h) % 6);
+    }
+
     /** Votes of an evidence list (0 for the whole-capture fallback). */
     private static int inkUnits(List<io.github.igorcv88.oneuiliquidglass.glass.ShadeInkPolicy.Card> cards) {
         return cards.size() == 1 && cards.get(0).key() == 0 ? 0 : cards.size();
@@ -664,12 +696,13 @@ public final class HeadsUpHooks {
         }
         Probe.log(what, "generation=" + shadeOpens + " captured=" + grid.takenAt + " age=" + (now - grid.takenAt)
                 + " note=" + inkState.note() + " applied=" + (inkState.lightInk() == null ? "none" : inkState.lightInk() ? "light" : "dark")
-                + " floor=" + Foreground.textAlphaFloor + " allow=" + inkCorrectionAllowed() + " darken=" + INK_ALLOW_DARKEN
+                + " floor=" + Foreground.textAlphaFloor + " allow=" + inkCorrectionAllowed() + " darken=" + INK_ALLOW_DARKEN + " toe=" + inkState.toeAvailable()
                 + " plan=" + inkState.planReason() + " revisions=" + inkState.revisions() + " exceptions=" + inkState.exceptions()
                 + " baseline=" + (inkState.baseline() == null ? "none" : inkState.baseline().id())
                 + " delta=[" + (inkState.lastDelta() == null ? "none" : inkState.lastDelta().describe()) + "]"
                 + " evidence=[" + inkPopulation + "] scene=[" + (inkScene == null ? "none"
                         : inkScene.describe(ShadeInkEvidence.inks(ShadeTone.lightText(), Float.NaN, Float.NaN)[ShadeTone.lightText() ? 0 : 1])) + "]"
+                + " tones=[" + regionTones(grid) + "]"
                 + " fresh=" + inkState.freshReason() + " memory=[" + inkMemoryNote + "] hold=[" + inkState.holdNote() + "]"
                 + " endorsed=" + (inkState.endorsed() == null ? "none" : inkState.endorsed() ? "light" : "dark")
                 + " cause=" + (cause == null ? "-" : cause)
@@ -2956,6 +2989,7 @@ public final class HeadsUpHooks {
         io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline whole =
                 io.github.igorcv88.oneuiliquidglass.glass.ShadeBackdropBaseline.sample(grid, inkMemoryRect(grid));
         inkScene = whole.scene();
+        inkState.setToeAvailable(inkCorrectionAllowed() && Tuning.get().sfShadeTonemapToe);
         boolean changed = inkState.offer(shadeOpens, cards, inks[0], inks[1], grid.takenAt, lattice, inkScene,
                 reliable, inkCorrectionAllowed(), INK_ALLOW_DARKEN);
         if (inkState.endorsedAt() == grid.takenAt) {
@@ -4235,13 +4269,23 @@ public final class HeadsUpHooks {
                 try { compBridge.setRegionalGain(target); }
                 catch (ReflectiveOperationException | RuntimeException e) { Probe.error("SHADE_INK_GAIN_FAILED", e); }
             }
-            if ((was == 1f) != (target == 1f)) {
+            boolean toeStep = io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.isToe(was)
+                    || io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.isToe(target);
+            if ((was == 1f) != (target == 1f) || toeStep) {
                 View v = background.get();
                 Probe.log("SHADE_INK_CORRECTION", "viewId=" + Integer.toHexString(v == null ? 0 : System.identityHashCode(v))
                         + " generation=" + shadeOpens + " from=" + fmt3(was) + " to=" + fmt3(target)
-                        + " slot=" + io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.fineSlot(target)
+                        + " slot=" + (Tuning.get().sfShadeTonemapToe ? io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.slot3(target)
+                                : io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.fineSlot(target))
+                        + " curve=" + curve(target)
                         + " path=" + (compositorPath ? "compositor" : "none"));
             }
+        }
+
+        /** gain:x / toe:F (linear floor) / identity, for SHADE_INK_CORRECTION. */
+        private String curve(float g) {
+            if (io.github.igorcv88.oneuiliquidglass.glass.RegionalTone.isToe(g)) return "toe:" + fmt3(-g) + "/K" + fmt3(-3f * g);
+            return g == 1f ? "identity" : "gain:" + fmt3(g);
         }
 
         private void resetRegionalTone() {

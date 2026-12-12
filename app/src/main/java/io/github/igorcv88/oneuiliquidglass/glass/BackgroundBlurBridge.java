@@ -104,9 +104,12 @@ public final class BackgroundBlurBridge implements Backdrop {
      * Encoded into the TR corner radius's FP16-safe band [0.25..0.875] when compiled; no-op on optics 29.
      */
     public void setRegionalGain(float gain) throws ReflectiveOperationException {
-        // PR239 WP3: only the fine transport (sf.clear tm:2) carries a gain; it is exactly 1 otherwise.
-        float clamped = Float.isFinite(gain) ? Math.max(RegionalTone.FINE_MIN, Math.min(RegionalTone.FINE_MAX, gain)) : 1f;
-        if (clamped == regionalGain || RegionalTone.fineSlot(clamped) == RegionalTone.fineSlot(regionalGain)) {
+        // PR239 WP3: only the fine transport (sf.clear tm:2/3) carries a gain; it is exactly 1 otherwise.
+        // PR240 R3: a toe (-F) is kept only when the compositor decodes it (tm:3); otherwise identity.
+        float clamped;
+        if (RegionalTone.isToe(gain)) clamped = Tuning.get().sfShadeTonemapToe ? -RegionalTone.toeFloor(RegionalTone.toeSlot(-gain)) : 1f;
+        else clamped = Float.isFinite(gain) ? Math.max(RegionalTone.FINE_MIN, Math.min(RegionalTone.FINE_MAX, gain)) : 1f;
+        if (clamped == regionalGain || (RegionalTone.isToe(clamped) == RegionalTone.isToe(regionalGain) && slot(clamped) == slot(regionalGain))) {
             regionalGain = clamped;
             return;
         }
@@ -117,6 +120,8 @@ public final class BackgroundBlurBridge implements Backdrop {
     }
 
     public float regionalGain() { return regionalGain; }
+
+    private static int slot(float g) { return RegionalTone.isToe(g) ? RegionalTone.slot3(g) : RegionalTone.fineSlot(g); }
     private BackgroundBlurBridge(Drawable d, boolean lensMode) throws ReflectiveOperationException {
         drawable = d;
         this.lensMode = lensMode;
@@ -301,7 +306,8 @@ public final class BackgroundBlurBridge implements Backdrop {
             tl = SemBlurBridge.cornerTag(tl, profile); tr = SemBlurBridge.cornerTag(tr, profile);
             bl = SemBlurBridge.cornerTag(bl, profile); br = SemBlurBridge.cornerTag(br, profile);
             if (refract && t.sfShadeTonemapFine && !pill && !nowBar) {
-                tr = RegionalTone.encodeGainRadiusFine(tl, regionalGain);
+                tr = t.sfShadeTonemapToe ? RegionalTone.encodeRadius3(tl, regionalGain)
+                        : RegionalTone.encodeGainRadiusFine(tl, regionalGain);
             }
             boolean profileEncoded = false;
             if (nowBar && profile == 1 && t.sfOptics >= 15
