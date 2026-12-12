@@ -1,10 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# OneUILiquidGlass — Shade contrast after #239: final physical validation (one build, three stages).
+# OneUILiquidGlass — Shade contrast (PR240): final physical validation (one build, three stages).
 #
-# Termux, root (su). Manual: Enter starts and ends each stage, 'p' + Enter skips it, 'c' + Enter inside a
-# stage takes one screenshot (at most 2 per stage). Same three stages as R2: HOME (launcher), SOUND
-# (SoundCloud with the player), GOV (gov.br). An optional fourth, EXTREME, opens a local page that
-# alternates black and white every 4 s under the open shade (the real extreme-change test).
+# Termux, root (su). Manual: Enter starts each stage, 'p' + Enter skips it. Inside a stage: Enter
+# BEFORE EACH OPENING of the shade (writes an opening marker, so every generation is attributed to one
+# opening of one stage), 'c' + Enter takes one screenshot (at most 2 per stage), 'f' + Enter ends the
+# stage. Same three contrast stages as R2: HOME (launcher), SOUND (SoundCloud with the player), GOV
+# (gov.br, mixed light/dark backdrop). An optional fourth, EXTREME, opens a local page that alternates
+# black and white every 4 s under the open shade (the extreme-change test; not required).
 #
 # R2 method (validated): no background logcat (it failed in R1), no 'logcat -c', no compositor or
 # SystemUI restart, no optical property changed. Each stage writes a BEGIN and an END marker to the
@@ -69,6 +71,13 @@ identity() {
     } > "$1"
 }
 
+open_mark() {
+    # $1 stage, $2 opening number: written before the user pulls the shade.
+    u="$(uptime_s)"
+    echo "OPEN $1 #$2 boottime=$u wall=$(date -Iseconds)" >> "$OUT/marks.txt"
+    root "log -t OULG_MARK 'OULG_OPEN $1 #$2 $TS boottime=$u'" 2>/dev/null
+}
+
 mark() {
     # $1 BEGIN|END, $2 stage. The marker goes to the same buffer the dump reads.
     u="$(uptime_s)"
@@ -94,28 +103,42 @@ extract() {
 }
 
 summary() {
-    # $1 stage: per generation, compact counts from the stage's own lines (no notification text).
+    # $1 stage: per generation, compact facts from the stage's own lines (no notification text):
+    # the opening marker it belongs to, the APPLIED ink of each decision (candidate= is what the
+    # policy would pick from that sample, not what is drawn), plan reason, evidence population, the
+    # projection error per row once the stack was still, and the correction reasons seen.
     f="$OUT/$1/oulg.txt"
     {
         echo "== $1"
         awk '
-            /event=SHADE_OPEN_BEGIN/ { match($0, /generation=[0-9]+/); g = substr($0, RSTART + 11, RLENGTH - 11); gens[g] = 1 }
+            function gen() { match($0, /generation=[0-9]+/); return substr($0, RSTART + 11, RLENGTH - 11) }
+            function val(k,   r) { if (match($0, " " k "=[^ ]+")) { r = substr($0, RSTART + length(k) + 2, RLENGTH - length(k) - 2); return r } return "-" }
+            /OULG_OPEN / { match($0, /OULG_OPEN [A-Z]+ #[0-9]+/); opening = substr($0, RSTART + 10, RLENGTH - 10) }
+            /event=SHADE_OPEN_BEGIN/ { g = gen(); if (!(g in gens)) order[++ng] = g; gens[g] = 1; at[g] = opening }
             /event=SHADE_INK_DECISION/ {
-                match($0, /generation=[0-9]+/); g = substr($0, RSTART + 11, RLENGTH - 11)
-                dec[g]++
-                match($0, / ink=[a-z]+/); ink = substr($0, RSTART + 5, RLENGTH - 5)
-                match($0, /cause=[^ ]+/); cause = substr($0, RSTART + 6, RLENGTH - 6)
-                match($0, /tFromOpen=-?[0-9]+/); tf = substr($0, RSTART + 10, RLENGTH - 10)
-                match($0, /earlyDraws=[0-9]+/); ed = substr($0, RSTART + 11, RLENGTH - 11)
-                seq[g] = seq[g] " " ink "@" tf "ms(" cause ",early=" ed ")"
-                if (cause !~ /^opening/) rev[g]++
+                g = gen(); dec[g]++
+                if (match($0, /evidence=\[.*\] cause=/)) ev[g] = substr($0, RSTART + 10, RLENGTH - 18)
+                seq[g] = seq[g] " " val("applied") "@" val("tFromOpen") "ms(" val("cause") ",plan=" val("plan") ",early=" val("earlyDraws") ")"
+                if (val("cause") !~ /^opening/) rev[g]++
             }
-            /event=SHADE_INK_CORRECTION/ && !/ to=1\.000/ { match($0, /generation=[0-9]+/); g = substr($0, RSTART + 11, RLENGTH - 11); corr[g]++ }
-            /event=SHADE_INK_SAMPLE/ && /revision:pending/ { match($0, /generation=[0-9]+/); g = substr($0, RSTART + 11, RLENGTH - 11); pend[g]++ }
+            /event=SHADE_INK_SAMPLE/ {
+                g = gen(); smp[g]++
+                if (/revision:pending/) pend[g]++
+                last[g] = "applied=" val("applied") " candidate=" val("candidate") " note=" val("note") " revisions=" val("revisions") " exceptions=" val("exceptions")
+                n = split($0, parts, /\//)
+                for (i = 1; i <= n; i++) if (parts[i] ~ /^(unreachable|legible|gain|noDarken|noSample|notMeasured|disagree|waitingSecond|transport|revisionPending|unreliable|imperceptible|committed:[a-zA-Z]+)/) { sub(/[];].*$/, "", parts[i]); why[g, parts[i]]++; whys[g] = 1 }
+            }
+            /event=SHADE_STACK_PROJECTION/ { g = gen(); proj[g] = val("worstDy") }
+            /event=SHADE_INK_CORRECTION/ && !/ to=1\.000/ { corr[gen()]++ }
             END {
-                for (g in gens) printf "gen=%s decisions=%d revisions=%d pendingSamples=%d correctionsEntered=%d seq=%s\n",
-                    g, dec[g], rev[g], pend[g], corr[g], seq[g]
-            }' "$f" | sort
+                for (j = 1; j <= ng; j++) {
+                    g = order[j]
+                    r = ""
+                    for (k in why) { split(k, kk, SUBSEP); if (kk[1] == g) r = r " " kk[2] "=" why[k] }
+                    printf "gen=%s opening=%s decisions=%d revisions=%d samples=%d pendingSamples=%d correctionsEntered=%d projWorstDy=%s\n  seq=%s\n  evidence=%s\n  last: %s\n  reasons:%s\n",
+                        g, at[g] == "" ? "?" : at[g], dec[g], rev[g], smp[g], pend[g], corr[g], (g in proj) ? proj[g] : "-", seq[g], ev[g], last[g], r
+                }
+            }' "$f"
         echo "panelDim!=0: $(grep -c 'panelDim=0\.[0-9]*[1-9]' "$f")"
         echo "MEDIA_INK changes: $(grep -c 'event=MEDIA_INK' "$f")"
     } >> "$OUT/summary.txt"
@@ -138,9 +161,10 @@ stage() {
     mkdir -p "$OUT/$1"
     identity "$OUT/$1/identity-begin.txt"
     mark BEGIN "$1"
-    n=0
+    n=0; o=0
+    echo "  Before EACH opening of the shade press [Enter] (opening marker). 'c' + [Enter] screenshot, 'f' + [Enter] end."
     while :; do
-        printf "  %s running ... c + [Enter] screenshot (%d/%d), [Enter] end > " "$1" "$n" "$SNAP_MAX"
+        printf "  %s: openings marked %d | [Enter] next opening, c screenshot (%d/%d), f end > " "$1" "$o" "$n" "$SNAP_MAX"
         read -r a
         case "$a" in
             c|C)
@@ -149,7 +173,11 @@ stage() {
                 echo "screenshot $n boottime=$(uptime_s) wall=$(date -Iseconds)" >> "$OUT/$1/screens.txt"
                 root "screencap -p '$OUT/$1/screen-$n.png'" 2>/dev/null
                 echo "  screenshot $n saved" ;;
-            *) break ;;
+            f|F) break ;;
+            *)
+                o=$((o + 1))
+                open_mark "$1" "$o"
+                echo "  opening #$o marked: pull the shade now, hold ~3 s, close." ;;
         esac
     done
     mark END "$1"
@@ -172,14 +200,16 @@ echo "debug.oulg.trace=1 for the stages (restored on exit)."
 
 cat <<'EOF'
 
-Protocol, for each stage: with the app already in front, open the shade three times, keep it still
-about 3 s each time, close it. Do not switch apps while the shade is moving. Take a screenshot ('c')
-of anything wrong (wrong ink, a dark veil/penumbra in the middle of the cards, a flip after opening,
-the player's title/controls changing colour). Expected (these references, not rules per app):
-  HOME  : white text from the first appearance; no material correction.
+Protocol, for each stage: with the app already in front, press [Enter], open the shade, keep it still
+about 3 s, close it; three openings per stage ([Enter] before each one). Then 'f' + [Enter]. Do not
+switch apps while the shade is moving. Take a screenshot ('c') of anything wrong (wrong ink, a dark
+veil/penumbra in the middle of the cards, a flip after opening, the player's title/controls changing
+colour). Expected (references, not rules per app):
+  HOME  : white text from the first appearance; native glass; no correction.
   SOUND : white text from the first appearance on every opening; no penumbra; the player unchanged.
           On the last opening expand a group.
-  GOV   : black text; light cards untouched; at most a subtle lift on the dark card. Scroll the stack once.
+  GOV   : black text from the first appearance (no flip), light cards untouched; a dark area may stay
+          below 3:1 where no subtle lift reaches (logged as "unreachable"). Scroll the stack once.
 EOF
 
 stage HOME "Launcher (home screen with the reference wallpaper)."
