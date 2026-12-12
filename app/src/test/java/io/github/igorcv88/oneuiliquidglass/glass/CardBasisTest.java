@@ -122,4 +122,48 @@ public class CardBasisTest {
         org.junit.Assert.assertEquals(tops[0], band[0]);
         org.junit.Assert.assertEquals(tops[3] + h[3], band[1]);
     }
+
+    // ---- PR240: the native walk at rest (R2 gen 14 SHADE_STACK_GEOMETRY) ----
+
+    static final int[] R2_HEIGHTS = {450, 216, 231, 216, 231, 231};
+    static final boolean[] R2_MEDIA = {true, false, false, false, false, false};
+
+    @Test public void nativeWalkReproducesTheR2RestingRowsPerRow() {
+        // Inset 4 before the first row, gap 24, section gap 36 where the media section ends.
+        CardBasis.Rest rest = new CardBasis.Rest(0, 386, 4, 24, 36);
+        boolean[] begins = {false, true, false, false, false, false};
+        int[] tops = new int[6];
+        CardBasis.restingRowTops(rest, begins, R2_HEIGHTS, 6, tops);
+        assertArrayEquals(new int[]{390, 900, 1140, 1395, 1635, 1890}, tops);
+        int[] band = CardBasis.restingStackBand(rest, begins, R2_HEIGHTS, R2_MEDIA, 6, 3120);
+        assertArrayEquals(new int[]{900, 1890 + 231}, band);
+    }
+
+    @Test public void legacyWalkIsTheMeasuredFortyPixelError() {
+        // The walk without the native inset and section gap: every text row 40 px above its rest.
+        int[] tops = new int[6];
+        CardBasis.restingRowTops(0, 386, 24, R2_HEIGHTS, 6, tops);
+        int[] rest = {390, 900, 1140, 1395, 1635, 1890};
+        assertEquals(-4, tops[0] - rest[0]);
+        for (int i = 1; i < 6; i++) assertEquals(-40, tops[i] - rest[i]);
+        // The legacy API is unchanged.
+        assertArrayEquals(CardBasis.restingStackBand(0, 386, 24, R2_HEIGHTS, R2_MEDIA, 6, 3120),
+                CardBasis.restingStackBand(new CardBasis.Rest(0, 386, 0, 24, 0), null, R2_HEIGHTS, R2_MEDIA, 6, 3120));
+    }
+
+    @Test public void sectionGapOnlyAtABoundaryAfterARowWithHeight() {
+        CardBasis.Rest rest = new CardBasis.Rest(100, 0, 0, 10, 50);
+        int[] tops = new int[3];
+        // The first row never takes the section gap; a zero-height row keeps the cursor.
+        CardBasis.restingRowTops(rest, new boolean[]{true, true, false}, new int[]{0, 20, 30}, 3, tops);
+        assertArrayEquals(new int[]{100, 100, 130}, tops);
+        CardBasis.restingRowTops(rest, new boolean[]{false, false, true}, new int[]{20, 30, 40}, 3, tops);
+        assertArrayEquals(new int[]{100, 130, 220}, tops);
+    }
+
+    @Test public void offscreenRowsAreNotVisibleAndPartialOnesAreClipped() {
+        assertEquals(null, CardBasis.visible(new int[]{0, 3200, 100, 3400}, 0, 3120));
+        assertEquals(null, CardBasis.visible(new int[]{0, -300, 100, -10}, 0, 3120));
+        assertArrayEquals(new int[]{0, 3000, 100, 3120}, CardBasis.visible(new int[]{0, 3000, 100, 3300}, 0, 3120));
+    }
 }
