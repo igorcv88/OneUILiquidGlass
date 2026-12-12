@@ -43,6 +43,9 @@ Not changed: the depart thresholds, the correction budget (×1.35), the eligibil
 
 ### Black ink over a dark area (GOV): what a correction can and cannot do
 
+*Superseded by PR240 R3 (shadow toe, below): the owner asked for a treatment of GOV's dark cards; the
+analysis of the multiplicative lift here still holds.*
+
 For opaque near-black ink (#1d1d1d, Y ≈ 0.012) the contrast is `(Y + 0.05) / 0.062`. A multiplicative lift
 `g` on the body moves `Y` to `gY`. From 2.34:1 (Y ≈ 0.095) the ×1.35 budget reaches ≈ 2.9:1 (2.81 for pure black); from 1.5:1
 (Y ≈ 0.043) ≈ 1.7:1 (`multiplicativeLiftCannotRescueDeepBlackInkDeficits`). Reaching 3:1 from 1.5:1 needs
@@ -55,6 +58,9 @@ stable foreground choice for that card, which is a design alternative to validat
 any implementation, not a default.
 
 ## PR240 addendum 2 — polarity between successive openings
+
+*Superseded by PR240 R3 (below): the symmetric robust departure and the memory that could keep
+black are gone; the rest of this section is the history of that choice.*
 
 Report: the same paused video scene opened twice with the build before this change gave white ink
 on one opening and black on the next (white is the reference). No log of those openings was
@@ -90,20 +96,76 @@ Limit: between ~2.6 and ~2.75:1 (white typical) a single opening is still a real
 opening over the scene decides and the memory holds it while the scene is equivalent. Black there is
 not wrong by the rules (most cards are below 3:1 with white), only not the reference.
 
+## PR240 R3 — asymmetric polarity, shadow toe, section gap
+
+Evidence: the repeat collection (21 openings, generations 8-28). With the symmetric robust rule and
+its memory, 12 of 21 first decisions were not the reference: REPEAT 8-13 black (reference white),
+GOV 15-17 white (reference black), CONTROLS 22, 23, 28 black (reference white). Every resting
+projection was off by `worstDy=36` px.
+
+| Cause | Change | Tests |
+|---|---|---|
+| A symmetric rule: either ink could "depart" from the other on a severe-share majority, so a mid scene (REPEAT, CONTROLS: whole-viewport luma ≤ 0.46) where white is at 1.7-3.3:1 on most cards went black | **Asymmetric admission** (`ShadeInkPolicy.admission`). The native ink is the default everywhere, colourful/mid/heterogeneous scenes included. The other ink is admitted only on positive evidence, all of: (a) **scene**: ≥ 50 % of the whole-viewport lattice cells (24, CIE L*) are where the native ink is below 3:1 (for white: cells above L*≈62); (b) **cards**: ≥ 1/3 of known cards are catastrophic with the native ink (≤ 1.5:1) and read with the other (≥ 3:1); (c) **depth**: the other ink's mean deficit is smaller; (d) **robust**: (a)-(c) hold with every cell and card moved ±4 L* and, with ≥ 5 known cards, without any one of them. No halving veto; luminance only (chroma is never a veto). Reasons: `admit`, `native:<scene|cards|deeper|notRobust(...)>` | `ShadeR3ReplayTest` (the 21 cases rebuilt from the logged scores: the previous policy fails 12, the new one passes all 21; resting evidence endorses the same ink; CONTROLS at rest kept white by the scene), `admissionNeedsSceneCardsAndDepth`, `sixToThreeAndFiveToFourOverALightSceneAreAdmittedWithoutHalving`, `numericallyBetterBlackOverAMidSceneIsNotAdmitted`, `aMidSceneNeverAdmitsBlackUnderSmallPerturbations`, `twoUniformSaturatedScenesAreJudgedByLuminanceNotChroma`, `blackNeedsAPredominantlyLightViewport`, `longStacksDecideLikeShortOnes` |
+| Memory could promote/keep black from an earlier opening | The fresh native decision is always computed first. The memory can only **keep** an ink the fresh decision did not choose when that ink is still *holdable* over this scene (scene ≥ 35 %, ≥ 1 catastrophic card, deficit condition); it never promotes black, and a white memory never blocks an admission. Black is stored only on positive robust endorsement at rest. Logged: `fresh=`, `memory=[...]`, `hold=[held/released/native/freshAgrees/none]`, `endorsed=` | `blackColouredMixedColouredIsDecidedByEachSceneWhateverTheOrder`, `memoryNeverPromotesBlackAndAWhiteMemoryNeverBlocksAnAdmission`, `aHeldBlackStaysOnlyWhileItIsStillHoldable`, `endorsementIsPositive`, `successiveOpeningsOfAMidVideoAreWhiteAndNeverFlip` |
+| `mGapHeight` reads 0 on the device while the real section gap after media is 36 px (60 total): every resting row below the media section 36 px high | The section gap is learnt from SystemUI's own laid-out rows when the stack is settled (`CardBasis.observeSections`: consistent steps, flags agreeing); the field is used when it is > 0, else the learnt gap, else 0 logged as `unknown`. When the pre-draw layout already holds resting-relative offsets they are used directly (`place=layout`), else the walk (`place=walk`). The section provider is used only when its flags agree with the layout (`mediaBoundary(providerMismatch)` otherwise). Logged: `section=<px>/<field|layout|unknown>/field<raw>` | `CardBasisTest`: `theZeroSectionGapIsTheThirtySixPixelErrorOfTheCollection` (rows 390/900/1140 fixture), `theSectionGapIsLearntFromTheLaidOutRowsWhateverTheProviderSays` (provider true/false/null, gap 0, collapsed layout → none), `theWalkWithTheLearntGapAndTheLayoutProjectionReachTheRestingRows` |
+
+Declared approximation of the replay: each card is rebuilt as two samples that give exactly its
+logged white and black scores, and the viewport lattice as uniform at the logged whole luma (the
+cells were not logged by that build; they are now: `scene=[... dist=dark/mid/light ...]`).
+
+### Shadow toe for dark cards under black ink (sf.clear tm:3)
+
+GOV's dark cards under black ink score 1.22-2.40:1 (body Y 0.011-0.070). The ×1.35 lift reaches 3:1
+only from Y ≈ 0.074, so none of them is reachable by the gain. R3 adds a **localized shadow toe** on
+the card body, chosen only when the gain cannot reach 3:1:
+
+* Curve in linear light: `f(Y) = Y + F·(1 − Y/K)²` below `K = 3F`, identity at and above K. C1 at K,
+  f(0) = F, slope from 1/3 (at black) to 1: monotonic, never clips, contrast inside the shadow kept at
+  ≥ 1/3 of the original. Five floors F = 0.125, 0.105, 0.085, 0.065, 0.045 (L* 42-25 at black).
+* Colour (`oulg_regional_toe`, mirrored by `RegionalTone.toeRgb`): the colour is scaled by
+  min(target/Y, 3, 1/max) and the remaining luminance is added as white (a convex mix: in gamut,
+  hue order kept, saturation reduced only in the deepest shadows). Pixels at or above K are returned
+  unchanged (no transfer round trip). Applied after dim and before the rim exactly where the gain was;
+  refraction, rim, alpha and the text are untouched (the text is not in the body texture).
+* Choice (`ShadeInkPolicy.correction`): eligible < 3:1, measured, dark ink only; the approved gain
+  first; if the gain budget does not reach 3:1, the **weakest** toe slot that does (`toe`); if none
+  does, identity (`unreachable:toe`). Two captures must agree (same or adjacent slot); the weaker is
+  kept. The toe ramps one slot per 40 ms from identity. Never on light ink, legible cards, resting
+  projections or the light cards of a mixed stack. No tint, no BodyLift, no dim.
+* Offline on GOV g15/g16 dark cards: six take F 0.105 (black point L*39), two F 0.085 (L*35); all
+  reach ≥ 3:1; the next weaker floor does not (`ShadeToeTest`).
+* Transport, versioned: `sf.clear tm:3` (`OULG_TONEMAP_PROTOCOL 3`, SF v0.56.0). Same TR band; slots
+  5-10 decode exactly as tm:2 (identity, lift); slots 0-4 (tm:2's darkening, which no module sends)
+  carry the toe as the negative varying −F. The module sends a toe only after reading tm:3; a tm:3
+  compositor no longer advertises tm:2 (a module able to darken can never reach the toe decode); a
+  tm:2 compositor never receives a toe. Host checks: ESSL 300 compile and link on both dumps, decode
+  and dispatch strings (`optics30_check.sh`), `hook_init_check` (`tm:3`, no `tm:2`).
+* Cost, stated plainly: a toe of F 0.105 turns the darkest part of a dark card into a dark grey
+  (≈ #5c5c5c at black); that is what 3:1 with black text costs on such a body. Mid-tones change little
+  (Y 0.2 → 0.214), highlights not at all. Whether that grey is acceptable is for the physical review.
+* Not covered: P3/HDR bodies are processed with the same sRGB transfer and BT.709 weights as tm:2
+  (the body is clamped to [0, 1] before the tone, so extended range never reaches the curve; P3
+  primaries are treated as their sRGB-encoded values). No render test on a GPU here (no EGL in this
+  container); the GLSL is compile/link checked and the Java mirror is exact by construction.
+
+Activation needs the new compositor: install SF v0.56.0 from the app and restart SurfaceFlinger
+yourself. Until then `tm:2` stays and every dark card is `unreachable`, as before.
+
 ## Thresholds and their units
 
 * `SEVERE` 3:1 (WCAG large text / non-text floor), `TARGET` 4.5:1 (reported only), `COVERAGE` 0.90 of a region's area.
-* Departure: severe share ≥ 0.5 (majority), alternative share × 2 < kept share, typical ×1.5 (+0.4 ln); robust to ±4 L* on every backdrop and to leaving out any one of ≥ 5 known cards (±8 L* for a remembered ink and to endorse a change).
+* R3 admission of the other ink: scene share ≥ 0.5 of 24 cells, catastrophic share ≥ 1/3 (native ≤ 1.5:1, other ≥ 3:1), smaller mean deficit, robust to ±4 L* and leave-one-out (≥ 5 cards). Hold (memory): scene ≥ 0.35, ≥ 1 catastrophic card, deficit condition. (The R2 departure rule is removed.)
 * Memory equivalence: mean |ΔL*| ≤ 6, ≤ 25 % of cells moved ≥ 12 L*, population within max(1, ⌈20 %⌉), age ≤ 10 min.
 * Backdrop change: CIE L*, cell changed at |ΔL*| ≥ 25 (L*50 → L*75 moves white from 4.5:1 to 2.0:1 and #1d1d1d from 3.8:1 to 8.6:1), ≥ 50 % of ≥ 8 comparable cells, |mean signed ΔL*| ≥ 12.5 (a scroll of a mixed page has no net direction).
 * Revision confirmation: 3 distinct captures, ≥ 500 ms of capture time.
+* Shadow toe (tm:3): F ∈ {0.125, 0.105, 0.085, 0.065, 0.045}, K = 3F, chroma scale ≤ 3, one slot per 40 ms, agreement within one slot.
 * Correction: lift ≤ ×1.35 linear, eligible < 3:1, accepted only if it reaches 3:1, deadband |ln g| < 0.03, agreement between two captures |ln| ≤ 0.10, conservative of the two.
 
 ## Known limits (not hidden)
 
 * The model reads the backdrop at cell resolution (~120 px) from the shared capture; it is not a per-glyph luminance and does not prove what SurfaceFlinger drew (no native probe in the default build).
 * A mixed extreme (black and white cards at once) has no single polarity that reads everywhere; the native one is kept and the residual is logged, never a per-card polarity.
-* Corrections are reachable only for dark ink on cards between ~2.2:1 and 3:1; a darker card keeps its deficit (`unreachable`).
+* With tm:2 corrections are reachable only for dark ink on cards between ~2.2:1 and 3:1; with tm:3 the toe reaches cards down to ~1.2:1 at the cost of a grey black point (above); a card no floor makes readable keeps its deficit (`unreachable:toe`).
 * The resting walk reads `mNotificationScrimPadding`, `mGapHeight` and `beginsSection` by their AOSP names; on a build where they differ the walk falls back to 0 / the media boundary and the log says so. Its accuracy is proven only per key by `SHADE_STACK_PROJECTION` on the device.
 * With a scrolled stack at the opening the resting walk ignores the scroll; the evidence switches to the rows' real places once the stack is still.
 * The memory lives in SystemUI's process (lost on its restart) and compares the scene at cell resolution only: two different scenes with the same coarse luminance count as equivalent, which is the intended behaviour (the ink depends on that luminance) but is not identity of content.
@@ -111,12 +173,16 @@ not wrong by the rules (most cards are below 3:1 with white), only not the refer
 
 ## Physical validation
 
-`tools/collect-shade-contrast-final.sh` (Termux, root): stages HOME, SOUND, GOV (three openings each, ~3 s,
-SOUND expands a group, GOV scrolls), REPEAT (a paused mid-tone scene opened six times; the summary
-prints the first-decision ink per opening and the number of changes) and an optional EXTREME stage (local page alternating black/white
-under the open shade). Enter before each opening writes an opening marker, so each generation is
-attributed to one opening of one stage; 'f' ends the stage. R2 method: markers in the log buffer, one `logcat -d` per stage, both markers and
-the dump's exit code checked, OULG tags only, Java trace restored on exit, no `logcat -c`, no restart, no
-optical property touched. A per-generation summary (opening marker, applied ink per decision,
-plan, evidence population, projection error, memory match/endorsed/stored ink, revisions, pending
-samples, corrections, correction reasons) is written to `summary.txt`.
+`tools/collect-shade-contrast-final.sh` (Termux, root), R3: stages HOME, SOUND (expand a group on the
+last opening), GOV_MIXED (scroll once), GOV_LIGHT, TIKTOK_PAUSED (one paused frame, six openings),
+TIKTOK_FRAMES (a different paused frame before each of four openings) and an optional EXTREME stage.
+Inside a stage all openings are done in the app without returning to Termux; they are numbered by
+their order in the log. A screenshot is armed from Termux and taken 8 s later. R2 method: markers in
+the log buffer, one `logcat -d` per stage, both markers and the dump's exit code checked, OULG tags
+only, Java trace restored on exit, no `logcat -c`, no restart, no optical property touched. Preflight
+reports `tm:3` and the SF build. `summary.txt` per generation: first-decision ink and the number of
+changes between openings, `fresh`, admission, hold, toe availability, scene (L* distribution),
+per-third tones (luma, chroma, hue), projection error with section source and placement, memory,
+correction reasons and curves (`gain:x` / `toe:F/K`).
+
+No physical validation of R3 has been done; the collection is pending.
