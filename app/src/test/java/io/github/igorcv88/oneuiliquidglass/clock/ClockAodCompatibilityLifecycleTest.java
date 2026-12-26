@@ -211,6 +211,46 @@ public class ClockAodCompatibilityLifecycleTest {
         assertEquals(hooksAfterFirst, registrar.activeCount());
     }
 
+    @Test public void disposedBindingRemovesPreDrawListenerAndDoesNotUndoNewGenerationVisualOffset() throws Exception {
+        ClassLoader loader1 = new ChildFirstClassLoader(fullCoreBytes());
+        Context ctx1 = pluginContext(loader1, 896810000L);
+        assertTrue(ClockHooks.bind(ctx1, loader1));
+        ClockHooks.Binding b1 = ClockHooks.currentBindingForTest();
+        assertNotNull(b1);
+
+        android.view.View sharedWindowView = new android.view.View(RuntimeEnvironment.getApplication());
+        b1.observe(sharedWindowView);
+        assertEquals(1, b1.observedCountForTest());
+
+        // Simulate a newer generation holding a visual shift in LockLayout.VISUAL.
+        android.view.View newOwner = new android.view.View(RuntimeEnvironment.getApplication());
+        newOwner.setTranslationY(-48f);
+        java.lang.reflect.Field visualField = LockLayout.class.getDeclaredField("VISUAL");
+        visualField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<android.view.View, Object> visualMap = (Map<android.view.View, Object>) visualField.get(null);
+        Class<?> visualRecord = Class.forName(LockLayout.class.getName() + "$Visual");
+        java.lang.reflect.Constructor<?> visualCtor = visualRecord.getDeclaredConstructor(float.class, float.class, float.class);
+        visualCtor.setAccessible(true);
+        visualMap.put(newOwner, visualCtor.newInstance(0f, -48f, -48f));
+        assertEquals(-48f, newOwner.getTranslationY(), 0.01f);
+
+        // Replace loader1 with loader2: b1.dispose() must remove its pre-draw listener and clear observed.
+        ClassLoader loader2 = new ChildFirstClassLoader(fullCoreBytes());
+        Context ctx2 = pluginContext(loader2, 896810000L);
+        assertTrue(ClockHooks.bind(ctx2, loader2));
+        assertTrue(b1.disposed);
+        assertEquals(0, b1.observedCountForTest());
+
+        // Even if b1's pre-draw callback were invoked directly or via dispatchOnPreDraw, it must be a no-op
+        // and MUST NOT restore or undo newOwner's LockLayout visual shift.
+        assertTrue(b1.reposition.onPreDraw());
+        sharedWindowView.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(-48f, newOwner.getTranslationY(), 0.01f);
+        assertTrue(visualMap.containsKey(newOwner));
+        LockLayout.restoreVisual(newOwner);
+    }
+
     @Test public void statusTransportAndClockSheetDistinguishMissingStaleFallbackUnconfirmedAndConfirmed() {
         assertEquals("missing", ClockStatus.classify(null, -1L, 896810000L, false, 0L));
         assertEquals("stale", ClockStatus.classify(ClockStatus.STATE_BOUND, 896703000L, 896810000L, true, 1234L));

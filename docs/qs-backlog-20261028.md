@@ -6,7 +6,8 @@
 - 🔧 **P0.2 Preflight, diagnóstico e rollback transacional:** eliminados retornos silenciosos em `ClockHooks`, preflight obrigatório antes do registro de hooks, rollback integral em falha parcial e isolamento por capacidade opcional.
 - 🔧 **P0.3 Lifecycle e recuperação:** suporte a desconexão, reconexão no mesmo `ClassLoader`, substituição de `ClassLoader` com `dispose()` da geração anterior sem duplicação de hooks e proteção `ownsClockBody() -> canDrawGlass()` contra supressão de blur OEM sem caminho válido de desenho.
 - 🔧 **P1 Observabilidade no painel (`ClockSheet` / `ClockStatus`):** versão do AOD, compatibilidade por capacidade, motivo de fallback, diferenciação de relatório ausente/obsoleto/vinculado sem draw/confirmado, isolado da SystemUI frente ao Dressroom.
-- ☐ **Validação física no Galaxy S25 Ultra (DZIF, AOD `8.9.68.10`, sem downgrade):** comprovar restauração visual do vidro com refração, `CLOCK_LOADER_RESOLVED` (`896810000`), `CLOCK_DRAW_COMMIT`, profundidade, fonte adaptativa, data, Dressroom, toggle OFF/ON e reinício isolado da SystemUI.
+- ✅ **Validação física no Galaxy S25 Ultra (DZIF, AOD `8.9.68.10`, sem downgrade):** aprovada pelo dono no PR #256 (`00fda3758a`).
+- 🔧 **Review P2 (cleanup de `ViewTreeObserver` em `Binding.dispose()`):** listeners de pré-desenho e attach removidos no descarte da geração antiga e callbacks inativos bloqueados de alterar `LockLayout`.
 - ☐ **Validação física em AOD `8.9.67.3` (`896703000`):** coberta em host por fixtures de contrato/lifecycle; sem reteste físico no aparelho atual (não fazer downgrade).
 
 ## Checklist vigente — 30/10/2026, após merge do PR #111

@@ -1051,6 +1051,7 @@ public final class ClockHooks {
             active = false;
             updateRecorderHooks(false);
             Runnable cleanup = () -> {
+                restoreOwnedVisuals();
                 pathBlur.clear();
                 SamsungClockBlur.reconcile(null);
                 GLYPHS.values().forEach(Glyph::clearOptics);
@@ -1081,6 +1082,7 @@ public final class ClockHooks {
                 ClockDate.disposeInflate(abs);
             }
             Runnable cleanup = () -> {
+                clearObservers();
                 pathBlur.clear();
                 SamsungClockBlur.reconcile(null);
                 GLYPHS.values().forEach(Glyph::clearOptics);
@@ -1635,17 +1637,20 @@ public final class ClockHooks {
          * touched. An unchanged slot costs one matrix comparison.
          */
         private final Map<View, KeyguardManager> visualOwners = new WeakHashMap<>();
+        private final Map<View, View.OnAttachStateChangeListener> attachListeners = new WeakHashMap<>();
 
         private void trackVisualOwner(View owner) {
-            if (editorProcess || owner.getClass() != horizontal) return;
+            if (disposed || editorProcess || owner.getClass() != horizontal) return;
             if (!visualOwners.containsKey(owner)) {
                 KeyguardManager lock = owner.getContext().getSystemService(KeyguardManager.class);
                 if (lock == null) return;
                 visualOwners.put(owner, lock);
-                owner.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                    @Override public void onViewAttachedToWindow(View v) { observe(v); }
-                    @Override public void onViewDetachedFromWindow(View v) { LockLayout.restoreVisual(v); }
-                });
+                View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View v) { if (!disposed) observe(v); }
+                    @Override public void onViewDetachedFromWindow(View v) { if (!disposed) LockLayout.restoreVisual(v); }
+                };
+                attachListeners.put(owner, listener);
+                owner.addOnAttachStateChangeListener(listener);
                 if (owner.isAttachedToWindow()) observe(owner);
             }
         }
@@ -1653,9 +1658,10 @@ public final class ClockHooks {
         /** Resolve the clock's live layout before the display list is recorded. */
         /** True when a clock's geometry was corrected and this frame must not be drawn. */
         private boolean alignVisualOwners() throws ReflectiveOperationException {
+            if (disposed || !active) return false;
             boolean corrected = false;
             java.util.Set<View> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-            if (active && enabled(ProductFlags.CLOCK_DEPTH)) {
+            if (enabled(ProductFlags.CLOCK_DEPTH)) {
                 boolean align = LockLayout.iconHidden() && LockLayout.fraction() > 0f;
                 for (Map.Entry<View, KeyguardManager> entry : visualOwners.entrySet()) {
                     View owner = entry.getKey();
@@ -1726,6 +1732,7 @@ public final class ClockHooks {
         }
 
         final android.view.ViewTreeObserver.OnPreDrawListener reposition = () -> {
+            if (disposed || !active) return true;
             try {
                 reconcilePathBody();
                 // Round 12: the wrong heights are never drawn; the corrected layout is (one traversal).
@@ -1763,11 +1770,46 @@ public final class ClockHooks {
         };
         private final Map<android.view.ViewTreeObserver, Boolean> observed = new WeakHashMap<>();
 
-        private void observe(View view) {
+        void observe(View view) {
+            if (disposed || view == null) return;
             android.view.ViewTreeObserver observer = view.getViewTreeObserver();
             if (!observer.isAlive() || observed.containsKey(observer)) return;
             observer.addOnPreDrawListener(reposition);
             observed.put(observer, Boolean.TRUE);
+        }
+
+        private void restoreOwnedVisuals() {
+            for (View owner : new ArrayList<>(visualOwners.keySet())) {
+                if (owner != null) LockLayout.restoreVisual(owner);
+            }
+        }
+
+        private void clearObservers() {
+            for (android.view.ViewTreeObserver observer : new ArrayList<>(observed.keySet())) {
+                if (observer != null && observer.isAlive()) {
+                    try {
+                        observer.removeOnPreDrawListener(reposition);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+            observed.clear();
+            for (Map.Entry<View, View.OnAttachStateChangeListener> entry : new ArrayList<>(attachListeners.entrySet())) {
+                View owner = entry.getKey();
+                if (owner != null) {
+                    try {
+                        owner.removeOnAttachStateChangeListener(entry.getValue());
+                    } catch (RuntimeException ignored) {
+                    }
+                    LockLayout.restoreVisual(owner);
+                }
+            }
+            attachListeners.clear();
+            visualOwners.clear();
+        }
+
+        int observedCountForTest() {
+            return observed.size();
         }
 
         private Shader material(Draw draw, Paint paint, Path outline) throws ReflectiveOperationException {
