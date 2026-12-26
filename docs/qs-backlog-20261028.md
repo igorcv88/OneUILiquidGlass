@@ -10,7 +10,8 @@
   - Monitoramento cromático em tempo real enquanto o QS está aberto (`P3DisplayProbe.activeColorMode` na cadência `ShadeColorReconcile` de 33 ms + `BackdropEvents` kick + `Display.registerHdrSdrRatioChangedListener` na API 34+) com invalidação seletiva apenas do nó da grade central (`invalidateCentralGridNodes`).
   - Instrumentação: `QS_CENTRAL_CHROMA_ROUTE` e `QS_CENTRAL_OPTICS_DRAWN` (rota cromática efetiva, programa AGSL, exposição, `under`, parâmetros ópticos e estado `centerRegionSuppressed`).
   - **Refração espacial real:** ausente na grade central enquanto a região SF Profile 3 permanecer suprimida (0 px de deslocamento de backdrop no caminho APK-only). A recuperação é estritamente de iluminação óptica, bisel, contorno, Fresnel e profundidade pré-multiplicada/HDR.
-- ☐ **Validação física no Galaxy S25 Ultra DZIF:** sRGB SDR, Display P3 SDR, HDR real, Instagram/troca de espaço de cor com QS aberto, lockscreen com wallpapers rotativos, abertura/expansão lenta/reversão/repouso/fechamento, ausência de clarão e preservação das superfícies aprovadas.
+- ✅ **Validação física no Galaxy S25 Ultra DZIF (`0.1.135-pr257+g48b7ffda20`, PID `20921`):** grade central aprovada pelo dono em sRGB SDR (`mode=7`, `program=SOURCE`) e Display P3 SDR (`mode=9`, `program=HDR_EDGE_SOURCE`, `exposure=1.0`, `measuredUnder=true`, `centerRegionSuppressed=true`, `centerBridgeActive=false`), incluindo transição automática `mode=9 -> mode=7` em wallpapers rotativos da lockscreen.
+- ☐ **Pendências físicas restantes:** captura com HDR real (`hdrRatio > 1.01`, não atingido nesta coleta) e troca de espaço de cor em Instagram com QS aberto; assimetria Wi-Fi/Bluetooth observada fora da grade central (cápsulas superiores mantidas deliberadamente fora do escopo deste PR).
 
 ## Atualização — 26/12/2026: Relógio da lockscreen (AOD `8.9.68.10` / `896810000`)
 
