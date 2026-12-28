@@ -422,6 +422,12 @@ public final class ShadeInkPolicy {
         return needed;
     }
 
+    /** Whether {@code ink}'s main text does not read ({@link #RESCUE}) on some notification. */
+    static boolean unreadable(List<Card> cards, Ink ink) {
+        for (CardResult r : evaluate(cards, ink).cards) if (r.known() && r.key() != 0 && r.main() <= RESCUE) return true;
+        return false;
+    }
+
     /** The admission of {@code other} against {@code nat} (see {@link #CATASTROPHIC} and {@link #RESCUE}). */
     public static Admission admission(List<Card> cards, Ink nat, Ink other, Scene scene) {
         Admission a = strictAdmission(cards, nat, other, scene);

@@ -321,6 +321,23 @@ public class ShadeInkStateTest {
      * A lighter video, some cards at white ~2:1 and all readable in black: the text may turn black, and
      * an equivalent next opening keeps it (the hold's slack), so it does not alternate.
      */
+    /** Rows scrolled over bright, then dark parts of one still backdrop: the text follows both ways. */
+    @Test public void aRescueIsUndoneWithoutABackdropChange() {
+        List<ShadeInkPolicy.Card> bright = new ArrayList<>(), dark = new ArrayList<>();
+        for (int k = 1; k <= 5; k++) {
+            bright.add(ShadeInkPolicyTest.card(k, .85f, true));
+            dark.add(ShadeInkPolicyTest.card(k, .01f, true));
+        }
+        ShadeInkState s = opened(dark, .14f, 0);
+        long t = 0;
+        for (int i = 0; i < 5; i++) offer(s, bright, t += 250, .14f);
+        assertFalse(s.lightInk());
+        assertFalse("one sample is not enough", offer(s, dark, t += 250, .14f));
+        for (int i = 0; i < 3; i++) offer(s, dark, t += 250, .14f);
+        assertTrue(s.lightInk());
+        assertEquals(2, s.revisions());
+    }
+
     @Test public void successiveOpeningsOfALighterVideoDoNotAlternate() {
         for (float base : new float[]{.66f, .70f, .74f}) {
             for (int seed = 1; seed <= 3; seed++) {

@@ -147,7 +147,12 @@ public final class ShadeInkState {
         }
         // A rescue needs no extreme change behind the shade: the applied ink does not read and the
         // other does; it is confirmed like any revision, and before the panel is darkened.
-        if (wantsOther && ("rescue".equals(d.reason()) || delta != null && delta.extreme())) {
+        // The way back is the same: rows scrolled over a dark part of a still backdrop leave a black
+        // text that no longer reads and is no longer holdable.
+        boolean unread = wantsOther && ("rescue".equals(d.reason()) || ink != nativeLight
+                && ShadeInkPolicy.unreadable(evidence, ink ? light : dark)
+                && !ShadeInkPolicy.holdable(evidence, nativeLight ? light : dark, nativeLight ? dark : light, scene).admitted());
+        if (unread || wantsOther && delta != null && delta.extreme()) {
             if (pendingSince < 0 || pendingLight != d.lightInk()) {
                 pendingSince = captured; pendingCount = 1; pendingLight = d.lightInk();
                 note = "revision:pending";
