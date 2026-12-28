@@ -9,8 +9,9 @@
   - captura indisponível (conteúdo seguro ou falha) mantinha a última cor sem limite;
   - cinco falhas seguidas de captura desligavam a captura até reiniciar a SystemUI.
 - 🔧 **Correção (APK-only):** croma entra na comparação; confirmação em 90 ms (ainda duas capturas consistentes) após troca de tarefa ou quando a cor sumiu do fundo, com transição de 120 ms; limite de 900 ms para fundo que nunca se repete; captura recusada solta a cor para neutro (mantém luminância e tinta do texto), na hora se a recusa for por conteúdo seguro, e uma troca de tarefa com a central aberta retoma a captura sem esperar os 3 s; falhas passam a pausar a captura (3 s a 60 s) em vez de desligá-la.
-- ❌ **Teste do dono em 28/12 com o PR #259:** "segue com a mesma superfície". Causa em aberto; falta confirmar por log o build carregado (`MODULE_IDENTITY`) e se a captura é recusada.
-- ☐ **Validação física:** repetir o vídeo (app saturado → fechar com a central aberta), fundo branco após laranja, e Pasta Segura. Teste do dono em 28/12, antes da correção: a abertura amarela é capturada e a cor nunca sai no app da Pasta Segura; sai ao trocar para app fora dela. Coerente com splash capturável e janela do app segura, ainda sem log: confirmar por `CAPTURE_SECURE`, `CAPTURE_PAUSED` ou `CAPTURE_FAILED` no log. Se a captura for recusada, o cartão fica neutro: a cor real desse app não é legível.
+- ✅ **Validação física (PR #259):** o dono confirmou no Galaxy a cor presa como resolvida e testada. Um teste anterior no mesmo dia tinha falhado ("segue com a mesma superfície"); a correção não mudou entre os dois, e sem log não se sabe por quê (módulo antigo ainda carregado é uma possibilidade).
+- **Sem prova por log:** que a janela do app da Pasta Segura seja recusada como conteúdo seguro continua inferência. Se a cor voltar a prender, conferir `MODULE_IDENTITY` e `CAPTURE_SECURE`/`CAPTURE_PAUSED`/`CAPTURE_FAILED`.
+- **Limite conhecido:** com captura recusada o cartão fica neutro e a tinta do texto continua a da última leitura válida.
 
 ## Atualização — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 
