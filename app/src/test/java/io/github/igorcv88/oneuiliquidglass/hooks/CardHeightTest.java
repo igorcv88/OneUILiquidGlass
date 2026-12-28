@@ -164,6 +164,25 @@ public class CardHeightTest {
         assertEquals(0, c.mExpandedChild.getPaddingTop());
     }
 
+    static class NotificationChildrenContainer extends FrameLayout {
+        NotificationChildrenContainer(Context c) { super(c); }
+    }
+
+    /** "More notifications" open: each child has its own card, and joins the group at any time. */
+    @Test public void groupChildrenMatchWhetherMeasuredBeforeOrAfterJoining() {
+        NotificationChildrenContainer group = new NotificationChildrenContainer(context);
+        Row early = new Row(context), late = new Row(context);
+        content(early, template(216, Gravity.TOP, 40), null);
+        pass(early);
+        Content updated = content(late, template(216, Gravity.TOP, 40), null);
+        group.addView(early, new FrameLayout.LayoutParams(-1, -2));
+        group.addView(late, new FrameLayout.LayoutParams(-1, -2));
+        updated.requestLayout();
+        pass(group);
+        assertEquals(MIN, early.getHeight());
+        assertEquals(MIN, late.getHeight());
+    }
+
     @Test public void groupSummaryAndUnknownRowStayNative() {
         Row row = new Row(context);
         row.mIsSummaryWithChildren = true;
