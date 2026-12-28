@@ -12,6 +12,7 @@
   - `IxWindows.overlay`: o `WindowManager` recebe uma cópia dos atributos (sem blur-behind enquanto a camada do diálogo desenha o externo; com o dim da folha). O objeto do app não é escrito.
   - `IxLook.cardRegion` = `ix.blur` limitado a 10..150.
   - Janela alargada: barras do sistema transparentes. A faixa preta de 128 px na captura Material é atribuída ao fundo da barra de status por inferência.
+- **Animação (🔧, `IxMotion`):** o dono usa 0,33x no sistema e o Compose aplica essa escala a todo o InstallerX (mola de 380 ms da folha em ~125 ms). Só a leitura feita pelo processo do InstallerX passa a 1x; 0 (animações desligadas) e escalas ≥ 1 ficam como estão. Vale para todas as telas do app; as animações de janela do sistema não mudam.
 - **Limites:** diálogos secundários e pop-ups Miuix seguem nativos; o dim da folha não acompanha arraste nem fechamento; sem a lente `ix` vale o caminho AGSL de borda.
 - **Prova física:** ☐ nenhuma. Sem mudança em `sfhook/`: não exige recompilar a lente.
 
