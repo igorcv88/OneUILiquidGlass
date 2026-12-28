@@ -81,6 +81,20 @@ public class IxSheetTest {
         assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, 0xff002e69, true, true));
     }
 
+    @Test public void theActionRowIsTheLowestOneWhateverPaddingItsParentHas() {
+        Object row = new Object(), content = new Object(), other = new Object();
+        // InstallPrepareContent on the device: a clickable row of the content, then Cancel and Reinstall.
+        java.util.List<int[]> rects = java.util.Arrays.asList(new int[]{48, 740, 1392, 900},
+                new int[]{48, 1006, 696, 1132}, new int[]{744, 1006, 1392, 1132});
+        assertEquals(java.util.Arrays.asList(1, 2),
+                IxSheet.actionRow(rects, java.util.Arrays.asList(content, row, row)));
+        // InstallSuccessContent: "open LSPosed" is a row of its own above, and keeps its film.
+        assertEquals(java.util.Arrays.asList(1),
+                IxSheet.actionRow(rects.subList(0, 2), java.util.Arrays.asList(other, row)));
+        assertEquals(java.util.Collections.emptyList(),
+                IxSheet.actionRow(new java.util.ArrayList<>(), new java.util.ArrayList<>()));
+    }
+
     @Test public void theSheetsTwoActionsShareOneDividerAndOneVerticalLine() {
         // Cancel and Reinstall of the 1440 px capture (density 3), in the sheet's coordinates.
         int[][] row = {{48, 1006, 696, 1132}, {744, 1006, 1392, 1132}};

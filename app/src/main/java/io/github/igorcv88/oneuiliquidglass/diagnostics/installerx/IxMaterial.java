@@ -144,14 +144,24 @@ final class IxMaterial {
     }
 
     /**
-     * Whether this surface is one of the sheet's actions: the shape and the bottom group the Material
-     * dialog's actions are found by. Rows and cards elsewhere keep their film.
+     * Whether this surface is one of the sheet's actions: the shape of the Material dialog's, in the
+     * sheet's bottom row (IxSheet.actionRow). Rows and cards elsewhere keep their film.
      */
     private boolean action(ComposeAbi a, Object ln, float w, float h, float d) {
         if (!clickable(a, ln) || !IxSurface.action(w, h, lastWidth, d)) return false;
-        List<Object> group = new ArrayList<>();
-        actionGroup(a, layout, plateCoord(a), lastWidth, d, group);
-        return group.contains(ln);
+        List<Object> row = new ArrayList<>();
+        sheetActions(a, layout, plateCoord(a), lastWidth, d, row);
+        return row.contains(ln);
+    }
+
+    /** The rects of the sheet's action row; members receives their layout nodes, in the same order. */
+    private List<int[]> sheetActions(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> members) {
+        List<Object> nodes = new ArrayList<>(), parents = new ArrayList<>();
+        List<int[]> rects = new ArrayList<>(), row = new ArrayList<>();
+        collectActions(a, container, coord, w, d, nodes, rects);
+        for (Object n : nodes) parents.add(a.parent(n));
+        for (int i : IxSheet.actionRow(rects, parents)) { row.add(rects.get(i)); members.add(nodes.get(i)); }
+        return row;
     }
 
     private Object plateCoord(ComposeAbi a) { return a.modCoordinator(target); }
@@ -159,7 +169,7 @@ final class IxMaterial {
     /** The separators of the sheet's engraved actions, as they are laid out now. */
     private float[] sheetLines(ComposeAbi a, Object container, Object coord, float w, float d) {
         List<Object> nodes = new ArrayList<>();
-        List<int[]> rects = new ArrayList<>(actionGroup(a, container, coord, w, d, nodes));
+        List<int[]> rects = sheetActions(a, container, coord, w, d, nodes);
         for (int i = nodes.size() - 1; i >= 0; i--) if (!engravedNodes.contains(nodes.get(i))) rects.remove(i);
         return IxSurface.separators(rects.toArray(new int[0][]), d, w);
     }
@@ -492,19 +502,8 @@ final class IxMaterial {
         canvas.drawLines(lines, separator);
     }
 
-    /**
-     * Clickable action-shaped nodes under the plate, restricted to the one group that tightly wraps
-     * the lowest action (the dialog's button column): list rows or chips elsewhere in the content are
-     * never mistaken for actions. Rects are relative to the plate's draw origin.
-     */
-    private List<int[]> actionGroup(ComposeAbi a, Object container, Object coord, float w, float d) {
-        return actionGroup(a, container, coord, w, d, null);
-    }
-
-    /** members, when given, receives the layout nodes of the returned rects, in their order. */
-    private List<int[]> actionGroup(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> members) {
-        List<Object> nodes = new ArrayList<>();
-        List<int[]> rects = new ArrayList<>();
+    /** Clickable action-shaped nodes under the plate, with their rects relative to its draw origin. */
+    private void collectActions(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> nodes, List<int[]> rects) {
         long origin = offset(a, coord);
         ArrayDeque<Object> q = new ArrayDeque<>(a.children(container));
         for (int i = 0; !q.isEmpty() && i < 600; i++) {
@@ -520,6 +519,18 @@ final class IxMaterial {
             }
             q.addAll(a.children(n));
         }
+    }
+
+    /**
+     * Clickable action-shaped nodes under the plate, restricted to the one group that tightly wraps
+     * the lowest action (the dialog's button column): list rows or chips elsewhere in the content are
+     * never mistaken for actions. Rects are relative to the plate's draw origin.
+     */
+    private List<int[]> actionGroup(ComposeAbi a, Object container, Object coord, float w, float d) {
+        List<Object> nodes = new ArrayList<>();
+        List<int[]> rects = new ArrayList<>();
+        long origin = offset(a, coord);
+        collectActions(a, container, coord, w, d, nodes, rects);
         if (rects.isEmpty()) return Collections.emptyList();
         int last = 0;
         for (int i = 1; i < rects.size(); i++) if (rects.get(i)[3] > rects.get(last)[3]) last = i;
@@ -534,23 +545,18 @@ final class IxMaterial {
             int[] size = a.size(outer);
             int gx = (int) (at >> 32) - (int) (origin >> 32), gy = (int) at - (int) origin;
             List<int[]> inside = new ArrayList<>();
-            List<Object> in = new ArrayList<>();
             int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE, left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
             for (int i = 0; i < nodes.size(); i++) {
                 if (!descendant(a, nodes.get(i), g)) continue;
                 int[] r = rects.get(i);
                 inside.add(r);
-                in.add(nodes.get(i));
                 top = Math.min(top, r[1]); bottom = Math.max(bottom, r[3]);
                 left = Math.min(left, r[0]); right = Math.max(right, r[2]);
             }
             boolean tight = Math.abs(gy - top) <= slack && Math.abs(gy + size[1] - bottom) <= slack
                     && gx >= left - slack && gx + size[0] <= right + slack;
             if (!tight) break;
-            if (inside.size() >= best.size()) {
-                best = inside;
-                if (members != null) { members.clear(); members.addAll(in); }
-            }
+            if (inside.size() >= best.size()) best = inside;
         }
         return best;
     }

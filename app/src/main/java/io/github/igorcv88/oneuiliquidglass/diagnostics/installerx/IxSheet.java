@@ -62,6 +62,20 @@ final class IxSheet {
         return (button ? BUTTON_FILM : CARD_FILM) << 24 | (dark ? IxInk.DARK_RGB : IxInk.LIGHT_RGB);
     }
 
+    /**
+     * The sheet's action row among its action-shaped clickables: the lowest one and those beside it in
+     * the same parent. The parent's own box says nothing here: Miuix pads the row by 24 dp above and
+     * below (and by the navigation bar), so it never wraps its buttons as the Material column does.
+     */
+    static java.util.List<Integer> actionRow(java.util.List<int[]> rects, java.util.List<?> parents) {
+        java.util.List<Integer> row = new java.util.ArrayList<>();
+        int last = -1;
+        for (int i = 0; i < rects.size(); i++) if (last < 0 || rects.get(i)[3] > rects.get(last)[3]) last = i;
+        for (int i = 0; i < rects.size(); i++)
+            if (parents.get(i) == parents.get(last) && Math.abs(rects.get(i)[1] - rects.get(last)[1]) <= 1) row.add(i);
+        return row;
+    }
+
     /** Share of the ink an action's label is drawn with: the Material dialog's (secondary text), and disabled. */
     static final float ACTION_INK = IxInk.SECONDARY_ALPHA, ACTION_DISABLED = 0.38f;
 

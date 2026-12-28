@@ -2,7 +2,7 @@
 
 ## Atualização — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 
-- 🔧 **Vidro na folha de instalação Miuix (`IxSheet`, `IxMaterial`):** a superfície da folha é um `drawRect` opaco com cantos recortados depois por shader; os ganchos só cobriam `drawRoundRect`/`drawPath`, por isso ela ficava nativa. Agora é reconhecida pela geometria e recebe a mesma região do diálogo Material (lente `ix`), película, tinta de texto e ícones, e escurecimento do sistema no lugar do próprio.
+- ✅ (28/12, APK `8395e32`, tema escuro, etapa de preparação) **Vidro na folha de instalação Miuix (`IxSheet`, `IxMaterial`):** a superfície da folha é um `drawRect` opaco com cantos recortados depois por shader; os ganchos só cobriam `drawRoundRect`/`drawPath`, por isso ela ficava nativa. Agora é reconhecida pela geometria e recebe a mesma região do diálogo Material (lente `ix`), película, tinta de texto e ícones, e escurecimento do sistema no lugar do próprio.
 - 🔧 **Blur excessivo no cartão Material (`IxLook`, `IxWindows`):** a região do cartão somava o blur externo ao seu (`cardOver`, em quadratura) e o blur-behind do app desfocava antes o fundo que ela amostra. O cartão usa só `ix.blur`; o blur externo é desenhado pela camada do diálogo.
 - 🔧 **Botões da folha Miuix gravados no vidro (`IxMaterial.action/engrave`):** mesmo padrão do diálogo Material, sem preenchimento e com as linhas divisórias dele.
 - 🔧 **Animações do InstallerX em 1x (`IxMotion`):** a escala reduzida do sistema (0,33x) não vale mais dentro do app.

@@ -14,7 +14,7 @@
   - Janela alargada: barras do sistema transparentes. A faixa preta de 128 px na captura Material é atribuída ao fundo da barra de status por inferência.
 - **Animação (🔧, `IxMotion`):** o dono usa 0,33x no sistema e o Compose aplica essa escala a todo o InstallerX (mola de 380 ms da folha em ~125 ms). Só a leitura feita pelo processo do InstallerX passa a 1x; 0 (animações desligadas) e escalas ≥ 1 ficam como estão. Vale para todas as telas do app; as animações de janela do sistema não mudam.
 - **Limites:** diálogos secundários e pop-ups Miuix seguem nativos; o dim da folha não acompanha arraste nem fechamento; sem a lente `ix` vale o caminho AGSL de borda.
-- **Prova física:** ☐ nenhuma. Sem mudança em `sfhook/`: não exige recompilar a lente.
+- **Prova física (28/12, captura e log do dono, APK `8395e32`, InstallerX 26.09):** ✅ vidro na folha Miuix em tema escuro (`IX_SHEET found=1`, `failed=false`). ❌ Botões gravados: `actions=0`. A regra de grupo do Material exige que o pai envolva os botões com folga de 8 dp, e a linha do Miuix tem 24 dp de padding; agora vale a linha mais baixa do mesmo pai (`IxSheet.actionRow`, 🔧). `IX_MOTION system=0.35 used=1`: leitura trocada; ☐ velocidade ainda não avaliada pelo dono. ☐ Demais itens do backlog. Sem mudança em `sfhook/`: não exige recompilar a lente.
 
 ## Continuidade prioritária — 26/12/2026: compatibilidade do relógio com AOD 8.9.68.10 (`896810000`), lifecycle e observabilidade
 
