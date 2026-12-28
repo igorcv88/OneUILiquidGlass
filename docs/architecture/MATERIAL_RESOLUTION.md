@@ -397,6 +397,7 @@ O bloqueio em repouso e o despertar não mudam: com o painel sem blur, a barra 1
 
 - O fundo é o papel de parede borrado, e não um app. Mesmo material, conteúdo diferente atrás.
 - Um puxão que não chega a abrir troca a superfície enquanto o painel estiver engatado e a devolve ao soltar.
+- A superfície troca com o painel ainda quase nítido. Desde 28/12/2026 a região do cartão completa o desfoque até o painel alcançar o do bloqueio (`LockedPullBlur`).
 - O bouncer também engata o blur do painel. Os cartões sob ele tomam a superfície da central, cobertos pelo bouncer.
 
 ## 13. Rodada 12: o blur de relógio do Samsung sob o vidro do módulo (capturas R10 e R11)

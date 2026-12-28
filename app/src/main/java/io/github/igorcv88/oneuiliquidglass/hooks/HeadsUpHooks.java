@@ -2542,6 +2542,7 @@ public final class HeadsUpHooks {
             shadePanel(panelAppliedRadius, tuning.panelBlurCap,
                     panelDim && dim > 0f && opening != null && opening.cardsDimmed(dimLevel) ? dim : 0f,
                     barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded));
+            if (shadeOverLock()) lockedPullFrame();
             if (Probe.trace) {
                 String diag = "shade=" + shade + " bar=" + barState + " nativeRadius=" + panelOwnRadius + " appliedRadius=" + panelAppliedRadius
                         + " nativeAdjustment=" + (panelOwnAdjustment == null ? "none" : panelOwnAdjustment.toString())
@@ -2786,6 +2787,20 @@ public final class HeadsUpHooks {
             try { st.compBridge.followDeparture(panelPx); }
             catch (ReflectiveOperationException | RuntimeException e) { Probe.error("SHADE_DEPARTURE_RADIUS_FAILED", e); }
             v.invalidate();
+        }
+    }
+    /** The radius the panel opens to, as applied (panelblurcap over the firmware's own). */
+    private int panelFullRadius() {
+        return io.github.igorcv88.oneuiliquidglass.glass.PanelBlurPolicy.radius(nativeFullRadius(), Tuning.get().panelBlurCap);
+    }
+    /** The panel's blur moved over the lock screen: the cards' own blur makes up the rest in this frame (LockedPullBlur). */
+    private void lockedPullFrame() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { main.post(this::lockedPullFrame); return; }
+        for (State st : stateSnapshot()) {
+            View v = st.background.get();
+            if (v == null || st.compBridge == null) continue;
+            try { if (st.compBridge.followLockedPull()) v.invalidate(); }
+            catch (ReflectiveOperationException | RuntimeException e) { Probe.error("LOCKED_PULL_BLUR_FAILED", e); }
         }
     }
     /** The panel's blur settled or unsettled, or its dim changed: unlocked-shade cards follow it now. */
@@ -6259,7 +6274,13 @@ public final class HeadsUpHooks {
             boolean unlockedShade = !pill && barState != null && barState == Eligibility.BAR_SHADE
                     && Boolean.TRUE.equals(shadeExpanded) && !Boolean.TRUE.equals(Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"));
             if (compBridge != null) {
-                try { compBridge.setUnlockedShade(unlockedShade); compBridge.setOptics(kgSurface, lens); }
+                boolean pull = !pill && !lens && shadeOverLock() && io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
+                        "surface." + MaterialResolver.configKey(MaterialResolver.Surface.KEYGUARD) + ".feature.lens.enabled");
+                try {
+                    compBridge.setUnlockedShade(unlockedShade);
+                    compBridge.setLockedPull(pull, panelFullRadius());
+                    compBridge.setOptics(kgSurface, lens);
+                }
                 catch (ReflectiveOperationException | RuntimeException e) { Probe.error("BLUR_DRAWABLE_LENS_FAILED", e); }
                 return;
             }
