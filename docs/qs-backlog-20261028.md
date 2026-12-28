@@ -1,5 +1,9 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 28/12/2026: central desbloqueada, refração e contraste
+
+- 🔧 ☐ **Central desbloqueada: refração visível e escurecimento só no painel (28/12):** optics 32 (`srband` 1,0, `sramp` 0,45), cartão a 10 px, troca da tinta antes de escurecer (`ShadeInkPolicy.RESCUE`), escurecimento automático do painel como último recurso (`ShadeNeedDim`), medido sob o texto das notificações. Conferir no aparelho: fundo laranja, branco, preto e misto; abertura, fechamento e gesto lateral para o QS sem degrau de brilho entre cartão e painel.
+
 ## Atualização — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 
 - ✅ (28/12, APK `8395e32`, tema escuro, etapa de preparação) **Vidro na folha de instalação Miuix (`IxSheet`, `IxMaterial`):** a superfície da folha é um `drawRect` opaco com cantos recortados depois por shader; os ganchos só cobriam `drawRoundRect`/`drawPath`, por isso ela ficava nativa. Agora é reconhecida pela geometria e recebe a mesma região do diálogo Material (lente `ix`), película, tinta de texto e ícones, e escurecimento do sistema no lugar do próprio.

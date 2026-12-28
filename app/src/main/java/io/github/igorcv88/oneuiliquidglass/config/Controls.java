@@ -529,8 +529,9 @@ public final class Controls {
                 .help("Como a central protege o texto sobre apps claros ou escuros.")
                 .show(DIDACTIC, Channel.VEIL));
         put(c("paneldim", "Escurecer o painel").fmt(Format.PERCENT_1).in(COLOR, Tier.STANDARD).on(SH)
-                .hint("Sobre apps claros, no tema escuro")
-                .help("Escurece o fundo da central aberta sobre um app claro no tema escuro.")
+                .hint("Mínimo fixo; 0 = só em último caso")
+                .help("Escurecimento fixo do fundo da central com texto claro. Em 0, o fundo só escurece quando trocar"
+                        + " a cor do texto não basta para ler todas as notificações.")
                 .show(FAITH, Channel.PANEL_DIM));
         put(c("paneldimramp", "Entrada do escurecimento").fmt(Format.MS).in(COLOR, ADV).on(SH)
                 .help("Tempo em que o escurecimento do painel entra depois da decisão de contraste."
@@ -1121,7 +1122,7 @@ public final class Controls {
                         + " vigor com o Material refrativo do compositor compilado (sf.clear sr:1)."));
         put(c("shaderefractradius", "Blur da região refrativa").fmt(Format.PX).in(GLASS, ADV).on(SH).step(1)
                 .help("Blur que a região de cada cartão refrativo pede ao compositor. 0: automático (no filtro"
-                        + " nativo, o mesmo raio do painel; no de disco, 12 px). Abaixo de 10 px o compositor"
+                        + " nativo, 10 px sobre o blur do painel; no de disco, 12 px). Abaixo de 10 px o compositor"
                         + " mistura a imagem nítida e a refração não é aplicada."));
         put(c("shaderefractdiag", "Diagnóstico da refração").fmt(Format.TOGGLE).in(TECH, TEC).on(SH)
                 .help("Diagnóstico reversível: os cartões refrativos mostram a banda (vermelho), a grade da"

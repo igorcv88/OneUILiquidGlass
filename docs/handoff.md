@@ -2,6 +2,21 @@
 
 > Regras permanentes para agentes: [`AGENTS.md`](../AGENTS.md). Este arquivo é histórico datado; em conflito, vale o `AGENTS.md` e o código atual.
 
+## Continuidade prioritária — 28/12/2026: central desbloqueada, refração visível e escurecimento só no painel
+
+- **Relato (capturas do dono):** véu cinza em todos os cartões da central, refração invisível, bordas apagadas.
+- **Causa do véu (código mais medição):** no laranja, painel 237/120/58 → campo de contraste por cartão (joelho em L 0,16) 210/105/50 → 4 % de preto do APK = 202/101/48, o valor da captura. O campo só roda na rota refrativa, portanto a refração já estava ativa.
+- **Causa da refração invisível:** deslocamento de ~19–22 px sob dois desfoques em cascata; o raio "igual ao do painel" dá ao cartão 1,4× o blur do painel (`shade-card-radius.md`).
+- **Decisões do dono (28/12):** nenhum escurecimento próprio nas notificações; primeiro troca a cor do texto; o fundo só escurece quando a troca não resolve; o contraste é medido na área das notificações, não na central inteira; `paneldim` em 0 significa só esse último caso.
+- **Implementado (🔧):**
+  - Optics 32 (lente v0.69.0): `sf.srband` 1,0 e `sf.sramp` 0,45 por padrão; `shadecardradius` e o raio automático em 10 px. Curvas do shader inalteradas.
+  - `ShadeInkPolicy.RESCUE`: com o texto nativo a 2,0:1 ou menos em alguma notificação e a outra tinta a 3:1 ou mais em todas, troca a tinta. A cena da regra anterior passa a ser a área da pilha; a memória entre aberturas segue comparando a tela inteira.
+  - `ShadeNeedDim`: se nenhuma tinta única resolve, preto no painel até o texto branco chegar a ~3:1 na notificação que mais precisa. O cartão refrativo repete o mesmo nível, porque sua região substitui a cor do painel; sem isso ficaria mais claro que o fundo e ilegível. Some conforme o QS ocupa o painel. Uma amostra isolada não o liga; mudanças levam 450 ms.
+  - `RegionalTone.FIELD_DIM` não é mais enviado; o preto de 4 % saiu dos cartões refrativos (mídia mantida).
+- **Limites:** cena mista (notificações sobre branco e sobre preto ao mesmo tempo) ainda escurece o painel inteiro, porque a tinta é uma só. Valores salvos vencem os novos padrões.
+- **Não alterado:** o clareamento em fundo escuro (17/21/28 → 33/39/50) é compatível com `shadebodylift` perto de 1; inferência, valor salvo não lido. O contorno duplo não foi atribuído.
+- **☐ Sem prova física:** nada deste bloco foi visto no Galaxy.
+
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 
 - **Relato (capturas do dono):** o modal de instalação Miuix fica opaco; o Material recebe vidro, mas com blur que esconde refração e dispersão.

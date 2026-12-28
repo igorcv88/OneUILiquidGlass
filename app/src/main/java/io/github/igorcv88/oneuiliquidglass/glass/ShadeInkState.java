@@ -145,7 +145,9 @@ public final class ShadeInkState {
                 endorsed = nativeLight; endorsedAt = captured;
             }
         }
-        if (wantsOther && delta != null && delta.extreme()) {
+        // A rescue needs no extreme change behind the shade: the applied ink does not read and the
+        // other does; it is confirmed like any revision, and before the panel is darkened.
+        if (wantsOther && ("rescue".equals(d.reason()) || delta != null && delta.extreme())) {
             if (pendingSince < 0 || pendingLight != d.lightInk()) {
                 pendingSince = captured; pendingCount = 1; pendingLight = d.lightInk();
                 note = "revision:pending";

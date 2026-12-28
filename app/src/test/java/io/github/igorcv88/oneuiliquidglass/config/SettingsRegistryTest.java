@@ -198,7 +198,7 @@ public class SettingsRegistryTest {
             {"shadelightglass", "0.18"},
             {"livedarkfill", "0"},
             {"headertone", "0"},
-            {"paneldim", "0.08"},
+            {"paneldim", "0"},
             {"panelblurcap", "70"},
             {"headergap", "7"},
             {"sf.core", "56"},

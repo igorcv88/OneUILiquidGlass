@@ -636,7 +636,10 @@ struct oulg_profile { float core; int taps; float ramp; float sat; float tone; f
 //     Bar expand/collapse/expanded geometry envelope (h in [41, 650], aspect in (1.25, 5.5),
 //     r in (39, h)) so RenderThread fractional scaling never falls back to profile-1 integer-pixel
 //     matching and flashes during collapse.
-#define OULG_OPTICS_VERSION "31"
+// 32: defaults only. The shade field's srband is 1.0 and sramp 0.45 (were 0.60 and 0.30): the
+//     displacement was smaller than the blur it moved and could not be seen. With explicit
+//     srband/sramp the generated GLSL is that of 31.
+#define OULG_OPTICS_VERSION "32"
 static const struct oulg_profile OULG_PROFILES_DEFAULT[OULG_PROFILES] = {
     {OULG_CORE_DEFAULT, OULG_HU_TAPS_DEFAULT, OULG_HU_RAMP_DEFAULT, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 1.0f, 0.0f, 1.0f,
      OULG_HU_BLOOM_DEFAULT, 0.0f, 0.0f, OULG_HU_BODYLENS_DEFAULT, 1.0f, OULG_HU_EDGE_DEFAULT,
@@ -1022,7 +1025,7 @@ static const struct oulg_clear OULG_CLEAR_DEFAULT = {
     0.04f, 0.85f, 0.0f, 0.0f, 1.0f, 0.5f,
     {2.0f, 2.0f}, 1.05f, 0.0f, 0.0f,
     1.0f, {0.30f, 0.0f}, 0.75f, 0, 0.0f,
-    0, 0.60f, 0.30f, 0.03f, 24.0f, 44.0f, 0.08f, 0.0f, 0, 2.0f, 0.5f, 0, 0,
+    0, 1.0f, 0.45f, 0.03f, 24.0f, 44.0f, 0.08f, 0.0f, 0, 2.0f, 0.5f, 0, 0,
     0.0f, 96.0f, 0.08f, 12, 0,
     0, 0, 0.0f,
     0, 0.25f, 0.85f, 0.30f, 0.08f, 0.35f, 1.15f, 0.50f, 16.0f,

@@ -123,7 +123,7 @@ O interruptor `sfrefract` **não comprova** que o binário nativo foi carregado:
 | `shadescaleveil` | 115 | inteiro 0–255 | Véu de fallback quando shade card é escalado |
 | `shadelocal` | 0 | booleano | Mede a faixa de cada card no lugar do fundo inteiro |
 | `lockedshadetone` | 1 | booleano | Central sobre o bloqueio: os cartões usam o mesmo tom medido da central desbloqueada, a partir do próprio fundo (0 restaura o material nativo) |
-| `paneldim` | 0.08 | 0–0.4 | Escurecimento do painel sobre app claro, no tema escuro |
+| `paneldim` | 0 | 0–0.4 | Escurecimento fixo mínimo do fundo da central; acima dele, `ShadeNeedDim` acrescenta só o que falta quando a troca da tinta não resolve |
 | `shadehdr` | 1 | 0/1 | R5: com HDR na tela, o modelo de contraste da central considera o escurecimento SDR (1/hdrSdrRatio); ao vivo |
 | `paneldimramp` | 240 | inteiro 0–600 ms | R5: entrada do escurecimento do painel após a decisão (smoothstep); 0 = degrau anterior; ao vivo |
 | `panelblurcap` | 70 | inteiro -1–400 px | Limite do raio de desfoque do fundo da central; -1 mantém o raio nativo da Samsung |
@@ -232,12 +232,12 @@ Observar que as propriedades `lightglass` e `shadelightglass` se aplicam a super
 | `sf.kcsat` | 1 | Clear Glass bloqueio: saturação do corpo (0.9–1.3) |
 | `sf.kccool` | 0.50 | Clear Glass bloqueio: matiz fria, mesmo significado de `sf.kgcool` (0–2) |
 | `shaderefract` | 0 | Central desbloqueada: refração do compositor nos cartões (experimental; só com sf.clear sr:1) |
-| `shaderefractradius` | 0 | Central desbloqueada refrativa: raio da região de blur em px (0–40; 0 = automático: no filtro nativo o raio do painel, no filtro de disco 12; 1–9 sobem para 10, abaixo de 10 o RenderEngine mistura a imagem nítida) |
-| `shadecardradius` | -1 | Central desbloqueada refrativa com a supressão de estruturas compilada (sf.clear st:1): raio da região de blur de cada cartão em px (-1–60; -1 = igual ao painel; abaixo de 10 sobe para 10). O cartão desfoca de novo a imagem já desfocada do painel; ao vivo |
+| `shaderefractradius` | 0 | Central desbloqueada refrativa: raio da região de blur em px (0–40; 0 = automático: no filtro nativo 10 sobre o blur do painel, no filtro de disco 12; 1–9 sobem para 10, abaixo de 10 o RenderEngine mistura a imagem nítida) |
+| `shadecardradius` | 10 | Central desbloqueada refrativa com a supressão de estruturas compilada (sf.clear st:1): raio da região de blur de cada cartão em px (-1–60; -1 = igual ao painel; abaixo de 10 sobe para 10). O cartão desfoca de novo a imagem já desfocada do painel; ao vivo |
 | `shaderefractdiag` | 0 | Central desbloqueada refrativa: modo diagnóstico reversível (cartões refrativos mostram banda, grade da textura amostrada e deslocamento; só com sf.clear o≥27 e sf.srdiag=1) |
 | `sf.shaderefract` | 0 | Central desbloqueada: perfil 2 como material refrativo (0 desligado, GLSL idêntico ao optics 25; 1 ligado) |
-| `sf.srband` | 0.60 | Central refrativa: largura da banda de refração (fração do raio do canto, 0.42–1) |
-| `sf.sramp` | 0.30 | Central refrativa: amplitude da refração da borda (0–0.5, limitada a (0.75 − corpo)/1.5) |
+| `sf.srband` | 1.0 | Central refrativa: largura da banda de refração (fração do raio do canto, 0.42–1) |
+| `sf.sramp` | 0.45 | Central refrativa: amplitude da refração da borda (0–0.5, limitada a (0.75 − corpo)/1.5) |
 | `sf.srbody` | 0.03 | Central refrativa: refração do corpo, domo paraxial (0–0.15) |
 | `sf.sredge` | 24 | Central refrativa: blur adicional no contorno em px (0–64, no máximo o do miolo) |
 | `sf.srcore` | 44 | Central refrativa: blur adicional depois da banda em px (0–64) |
