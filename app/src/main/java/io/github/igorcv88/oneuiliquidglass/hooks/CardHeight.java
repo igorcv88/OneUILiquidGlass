@@ -1,18 +1,28 @@
 package io.github.igorcv88.oneuiliquidglass.hooks;
 
 /**
- * Policy for the minimum height of a notification card (debug.oulg.cardminheight, in dp). Samsung's
- * corner radius is constant (about half of the 216 px single-row card), so a short card is a capsule
- * while one with an action row keeps straight sides. Raising the short ones gives every card the
- * second shape without touching the radius. No Android dependency; {@link CardHeightHooks} applies it.
+ * Policy for the shape of a notification card: minimum height (debug.oulg.cardminheight) and corner
+ * radius (debug.oulg.cardradius), in dp. Samsung's radius is half of the 216 px single-row card, which
+ * makes it a capsule. The defaults (240 and 81 px at density 3) keep the owner's reference proportion,
+ * radius/height 0.34; height alone needs 312 px for it, which was rejected on the device as too tall.
+ * No Android dependency; {@link CardHeightHooks} and {@link CardRadiusHooks} apply it.
  */
 public final class CardHeight {
     private CardHeight() {}
     public static final float MAX_DP = 120f;
-    /** Text lines a collapsed card may show; with the title they fit the default minimum height. */
+    /** Text lines a collapsed card may show; the title is one more. */
     public static final int LINES = 3;
     /** Height an expanded card keeps above the collapsed one, at most (see {@link #expanded}). */
     public static final float STEP_DP = 2.5f;
+
+    /** Below this the compositor tag, and with it the lens, is lost (SemBlurBridge.reliableTag). */
+    public static final float MIN_RADIUS_DP = 16f;
+
+    /** The radius to use: never above the native one; 0 or an unknown density keeps it. */
+    public static float radius(float nativePx, float dp, float density) {
+        if (!(dp > 0f) || !(density > 0f)) return nativePx;
+        return Math.min(nativePx, Math.round(Math.max(MIN_RADIUS_DP, dp) * density));
+    }
 
     public static int px(float dp, float density) {
         if (!(dp > 0f) || !(density > 0f)) return 0;

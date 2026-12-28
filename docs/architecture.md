@@ -810,9 +810,9 @@ A layout-only refinement, independent of the glass: in expanded notifications th
   - **Bug 2: the measured gap was negative.** The header view is 180 px tall (it spans the icon), so its bottom sits below the title. `HEADER_GAP_MEASURE` now measures from the bottom of `notification_top_line`.
 - **Diagnostics.** With `debug.oulg.trace=1`, each newly resolved expanded child logs `HEADER_GAP_TREE`, one line per view with class, id, visibility, top, height, top margin and top padding. Use it when the outcome is `structure`, `noHeader` or `noTitle`. Each outcome change also logs `HEADER_GAP_MEASURE` after the next layout: the bottom of the header and the top of the title in window coordinates, `gapPx` between them, and the title's line count.
 
-## Minimum card height (2026-12-28)
+## Card shape: height and radius (2026-12-28)
 
-`CardHeightHooks` raises short cards to `debug.oulg.cardminheight` dp (default 104, 0 native, at most 120). Samsung's corner radius is constant, so the 216 px card was a capsule. The policy is in `CardHeight`.
+`CardHeightHooks` raises short cards to `debug.oulg.cardminheight` dp (default 80, 0 native, at most 120). `CardRadiusHooks` lowers `RoundableState.maxRadius` to `debug.oulg.cardradius` dp (default 27, 0 native); outline, clip and `mCornerRadii` derive from it, and the glass and tag from `mCornerRadii`. Samsung's radius is half of the 216 px card, which was a capsule. Height alone needed 312 px for the same proportion and was rejected on the device. The policy is in `CardHeight`.
 
 - **Order.** It is the outermost hook on `NotificationContentView.onMeasure`. Its before step puts the native padding and text line back, so the firmware measures its own layout under its own caps; its after step raises the children and the content view in the same measure. Row, background and blur region take their height from there.
 - **Text.** The collapsed platform template holds the whole string but draws one line of fixed height. The text takes up to three lines when they fit; a template that clips them keeps its native line (`lines=refused`).

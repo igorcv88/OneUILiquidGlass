@@ -197,6 +197,7 @@ final class ControlTitles {
             case "Prisma do contorno": return R.string.control_title_67ece31d5b8e;
             case "Proteção de contraste": return R.string.control_title_0f2fb98bb549;
             case "Proteção de legibilidade": return R.string.control_title_a8ebe8225ed9;
+            case "Raio dos cantos dos cartões": return R.string.control_title_5bd0172b8ab8;
             case "Rampa do bloqueio": return R.string.control_title_026dacd8a19a;
             case "Rampa do pop-up": return R.string.control_title_9d05336f2639;
             case "Reflexo": return R.string.control_title_02158a0292f3;

@@ -11,6 +11,7 @@ final class ControlDescriptions {
             case "backdrop": return R.string.control_description_backdrop;
             case "blur": return R.string.control_description_blur;
             case "cardminheight": return R.string.control_description_cardminheight;
+            case "cardradius": return R.string.control_description_cardradius;
             case "disp": return R.string.control_description_disp;
             case "edgepremul": return R.string.control_description_edgepremul;
             case "energycharging": return R.string.control_description_energycharging;

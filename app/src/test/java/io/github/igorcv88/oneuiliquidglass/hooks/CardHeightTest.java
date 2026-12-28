@@ -19,8 +19,8 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35, qualifiers = "xxhdpi")
 public class CardHeightTest {
-    /** Default 104 dp at density 3. */
-    private static final int MIN = 312, WIDTH = 1340;
+    /** Default 80 dp at density 3. */
+    private static final int MIN = 240, WIDTH = 1340;
 
     static class Row extends FrameLayout {
         boolean mIsSummaryWithChildren;
@@ -80,7 +80,7 @@ public class CardHeightTest {
         assertEquals(MIN, row.getHeight());
         assertEquals(MIN, c.mContractedChild.getHeight());
         assertEquals(MIN, c.mExpandedChild.getHeight()); // equal natively, equal still
-        assertEquals(40 + 48, top.getChildAt(0).getTop());
+        assertEquals(40 + 12, top.getChildAt(0).getTop());
         assertEquals((MIN - 60) / 2, centred.getChildAt(0).getTop());
     }
 
@@ -182,6 +182,13 @@ public class CardHeightTest {
         assertEquals(320, CardHeight.expanded(320, 216, 312, 312, 8));
         assertEquals(314, CardHeight.expanded(218, 216, 312, 312, 8));
         assertEquals(900, CardHeight.expanded(900, 216, 312, 312, 8));
+    }
+
+    @Test public void radiusOnlyGoesDownAndZeroIsNative() {
+        assertEquals(81f, CardHeight.radius(108f, 27f, 3f), 0f);
+        assertEquals(48f, CardHeight.radius(108f, 5f, 3f), 0f);
+        assertEquals(20f, CardHeight.radius(20f, 27f, 3f), 0f);
+        assertEquals(108f, CardHeight.radius(108f, 0f, 3f), 0f);
     }
 
     @Test public void foreignPaddingWinsOverOurs() {
