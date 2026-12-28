@@ -136,6 +136,7 @@ public class CardHeightTest {
         enabled = false;
         c.requestLayout(); pass(row);
         assertEquals(1, text.getMaxLines());
+        assertTrue("line breaks drawn as spaces again", text.isSingleLine());
         assertEquals(60, text.getHeight());
         assertEquals(216, card.getHeight());
     }
@@ -147,6 +148,9 @@ public class CardHeightTest {
             pass(row);
             assertEquals(1, ((TextView) card.findViewById(id("text"))).getMaxLines());
             assertEquals(60, card.findViewById(id("text")).getHeight());
+            TextView text = card.findViewById(id("text"));
+            assertTrue(text.isSingleLine() || text.length() == 3);
+            assertFalse(text.isLayoutRequested());
             assertEquals(MIN, row.getHeight());
         }
     }

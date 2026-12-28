@@ -43,6 +43,8 @@ public final class CardHeightHooks {
     private static final class Fill {
         WeakReference<TextView> text;
         int nativeHeight, nativeLines;
+        /** The text was single-line (line breaks drawn as spaces) until this module changed it. */
+        boolean wasSingle;
         /** Lines are raised now; false while the firmware measures its own layout. */
         boolean raised;
         /** This template clips the extra lines; held until it is reinflated. */
@@ -87,11 +89,11 @@ public final class CardHeightHooks {
     void after(View content, int heightSpec) throws ReflectiveOperationException {
         float density = content.getResources().getDisplayMetrics().density;
         int min = enabled.getAsBoolean() ? CardHeight.px(Tuning.get().cardMinHeight, density) : 0;
-        if (min <= 0) return;
+        if (min <= 0) { release(content); return; }
         View row = row(content);
         // Unknown structure (no row above, or a summary state that cannot be read) stays native.
-        if (row == null || groupChild(row)) return;
-        if (!Boolean.FALSE.equals(Reflect.bool(row, "isSummaryWithChildren", "mIsSummaryWithChildren"))) return;
+        if (row == null || groupChild(row)) { release(content); return; }
+        if (!Boolean.FALSE.equals(Reflect.bool(row, "isSummaryWithChildren", "mIsSummaryWithChildren"))) { release(content); return; }
         View contracted = child(content, "mContractedChild"), expanded = child(content, "mExpandedChild"), headsUp = child(content, "mHeadsUpChild");
         int c = height(contracted), e = height(expanded), h = height(headsUp);
         int tallest = 0;
@@ -128,7 +130,7 @@ public final class CardHeightHooks {
         f.nativeHeight = text.getLayoutParams().height;
         f.nativeLines = text.getMaxLines();
         // Once per view: maxLines=1 draws the same line without rebuilding the text on every pass.
-        if (text.isSingleLine()) { text.setSingleLine(false); f.nativeLines = 1; }
+        if (text.isSingleLine()) { text.setSingleLine(false); f.nativeLines = 1; f.wasSingle = true; }
         if (f.nativeLines < 1 || f.nativeLines >= CardHeight.LINES) { f.refused = true; return "refused"; }
         f.raised = true;
         setLines(text, CardHeight.LINES, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -137,6 +139,7 @@ public final class CardHeightHooks {
         // One line, or a template that clips the others: the native layout stands.
         f.refused = text.getLineCount() > 1;
         lower(f);
+        if (f.refused) single(f);
         measure(collapsed, before, View.MeasureSpec.EXACTLY);
         return f.refused ? "refused" : "1";
     }
@@ -145,6 +148,22 @@ public final class CardHeightHooks {
         TextView text = f.raised && f.text != null ? f.text.get() : null;
         f.raised = false;
         if (text != null) setLines(text, f.nativeLines, f.nativeHeight);
+    }
+
+    /** Gives the text back its single-line mode; true when it had been taken. */
+    private static boolean single(Fill f) {
+        TextView text = f.wasSingle && f.text != null ? f.text.get() : null;
+        f.wasSingle = false;
+        if (text == null) return false;
+        text.setSingleLine(true);
+        return true;
+    }
+
+    /** The card is no longer handled: before() has put the lines and padding back, this the text mode. */
+    private void release(View content) {
+        View collapsed = child(content, "mContractedChild");
+        Fill f = collapsed == null ? null : fills.remove(collapsed);
+        if (f != null && single(f)) measure(collapsed, collapsed.getMeasuredHeight(), View.MeasureSpec.EXACTLY);
     }
 
     private static void setLines(TextView text, int lines, int height) {
