@@ -5,7 +5,7 @@
 - **Evidência:** quatro capturas do dono (18:35): cartão com vidro desfocado em repouso; durante o arrasto lento, sem desfoque algum sobre o papel de parede ainda nítido; no fim, correto sobre o painel desfocado.
 - **Causa (lida em código; sem log desta captura):** o cartão passa à superfície da central assim que o blur nativo do painel passa de 4 px (`LockedShadeTone.PULL_RADIUS`). Nesse instante perde a região própria (`kgblurradius`) e o disco da lente do bloqueio (`sf.kgcore`/`sf.kgcorecap`), e o cartão da central não tem região (`semradius=0`): depende do blur do painel, que no começo do arrasto é quase zero.
 - 🔧 **Correção (APK-only, `LockedPullBlur`):** enquanto o painel não alcança o desfoque do bloqueio, a região do cartão fornece a diferença, em quadratura e no mesmo quadro do painel; chega a 0 com o painel aberto, então a central aberta não muda. Vale também ao recolher e ao cancelar o gesto. Sem mudança em `sfhook/`.
-- **Limites:** só no caminho do drawable (`shadeblurpath=1`, padrão) e fora do modo `liveblur`. Contorno e tinta continuam trocando para os da central no início do gesto; a refração do bloqueio também sai ali.
+- **Limites:** só no caminho do drawable (`shadeblurpath=1`, padrão) e fora do modo `liveblur`; com `panelblurcap=0` não há compensação. Contorno e tinta continuam trocando para os da central no início do gesto; a refração do bloqueio também sai ali.
 - ☐ **Validação física:** arrasto lento parado no meio, arrasto rápido, soltar antes de abrir, recolher a central aberta, cartão recém-chegado.
 
 ## Atualização — 28/12/2026: cor saturada presa nos cartões da central de notificações

@@ -79,6 +79,17 @@ public class LockedPullBlurTest {
         assertEquals(48f, Tuning.get().kgDisc, 0f);
     }
 
+    @Test public void clearGlassModeTwoIsChosenByTheTagsStrength() {
+        assertFalse(LockedPullBlur.clear(0, 1.2f));
+        assertTrue(LockedPullBlur.clear(1, 0.4f));
+        assertFalse(LockedPullBlur.clear(2, 0.4f));
+        assertTrue(LockedPullBlur.clear(2, 1.1f));
+    }
+
+    @Test public void aPanelWithoutBlurLeavesNoRegionOnTheOpenShade() {
+        assertEquals(0, LockedPullBlur.regionPx(LockedPullBlur.lockSigma(12, 48), 0, 0));
+    }
+
     private static BackgroundBlurBridge lockCard(ShadeRefractContinuityTest.FakeBlur d) throws Exception {
         Constructor<BackgroundBlurBridge> c = BackgroundBlurBridge.class.getDeclaredConstructor(Drawable.class, boolean.class);
         c.setAccessible(true);

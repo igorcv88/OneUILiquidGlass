@@ -698,7 +698,7 @@ public final class Tuning {
         qsGlint = clamp(number("qs.glint", 0f), 0f, 1f);
         shadeScaleVeil = Math.round(Math.max(0f, Math.min(255f, number("shadescaleveil", 115f))));
         sfOptics = Math.round(clamp(number("sf.optics", 0f), 0f, 1000f));
-        kgDisc = LockedPullBlur.disc(sfRefract && sfOptics > 0, number("sf.kgclear", 0f) >= 1f,
+        kgDisc = LockedPullBlur.disc(sfRefract && sfOptics > 0, LockedPullBlur.clear((int) number("sf.kgclear", 0f), kgLens >= 0f ? kgLens : sfLens),
                 finiteClamp(number("sf.kccore", 24f), 0f, 48f, 24f), finiteClamp(number("sf.kgcore", 80f), 0f, 128f, 80f),
                 finiteClamp(number("sf.kgcorecap", 48f), 0f, 128f, 48f), finiteClamp(number("sf.kgblur", 1f), 0f, 2f, 1f));
         shadeRefract = number("shaderefract", 0f) >= 1f;

@@ -31,6 +31,9 @@ public final class LockedPullBlur {
         return Float.isFinite(px) ? Math.max(0f, px) : 0f;
     }
 
+    /** Whether the compositor draws Clear Glass at this lens strength (sf.kgclear 2 selects by the tag's, refract.h). */
+    static boolean clear(int mode, float strength) { return mode == 1 || (mode == 2 && strength >= 1.035f); }
+
     /** The resting lock-screen card's blur: its region and, uniform over a disc, the lens' (sigma = R / 2). */
     static double lockSigma(int regionPx, float discPx) {
         return Math.hypot(sigma(regionPx), Math.max(0f, discPx) * 0.5);
@@ -43,12 +46,13 @@ public final class LockedPullBlur {
      * Never 1-9 px, where RenderEngine crossfades in the sharp backdrop.
      */
     static int regionPx(double lock, int panelPx, int fullPx) {
-        if (!(lock > 0)) return 0;
+        // A panel set to no blur (panelblurcap 0) never takes over: the card keeps the shade's look.
+        if (!(lock > 0) || fullPx <= 0) return 0;
         double panel = sigma(panelPx), full = sigma(fullPx), target = lock;
-        if (fullPx > 0 && panelPx >= FULL_SHARE * fullPx) return 0;
-        if (full > 0 && lock > full) target = lock + (full - lock) * Math.min(1.0, panel / full);
+        if (panelPx >= FULL_SHARE * fullPx) return 0;
+        if (lock > full) target = lock + (full - lock) * Math.min(1.0, panel / full);
         if (panel >= target) return 0;
         double own = Math.sqrt(target * target - panel * panel);
-        return Math.max(ShadeExitDim.MIN_PX, (int) Math.round((own - 0.5) / 0.57735));
+        return Math.max(ShadeExitDim.MIN_PX, (int) Math.ceil((own - 0.5) / 0.57735));
     }
 }
