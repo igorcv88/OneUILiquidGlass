@@ -52,8 +52,7 @@ final class IxSheet {
      * glass. An accent or a contrasting fill is a control and stays as the app draws it.
      */
     static boolean neutral(int argb, int sheetFill) {
-        int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
-        if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) > IxInk.CHROMA) return false;
+        if (chroma(argb) > IxInk.CHROMA) return false;
         return Math.abs(luma(argb) - luma(sheetFill)) < CONTRAST;
     }
 
@@ -61,6 +60,26 @@ final class IxSheet {
     static int film(int ink, int sheetFill, boolean button) {
         boolean dark = ink == IxInk.DARK_INK || ink != IxInk.LIGHT_INK && luma(sheetFill) >= 0.5f;
         return (button ? BUTTON_FILM : CARD_FILM) << 24 | (dark ? IxInk.DARK_RGB : IxInk.LIGHT_RGB);
+    }
+
+    /** Share of the ink an action's label is drawn with: the Material dialog's (secondary text), and disabled. */
+    static final float ACTION_INK = IxInk.SECONDARY_ALPHA, ACTION_DISABLED = 0.38f;
+
+    /**
+     * The label of an action whose fill is gone (engraved, as the Material dialog's): the plate's ink,
+     * or the sheet theme's while there is no reading, since the native colour was picked for the fill.
+     * A label coloured over a neutral fill (Uninstall's red) means something and stays.
+     */
+    static int actionText(int ink, int sheetFill, int argb, boolean accentFill, boolean enabled) {
+        if (ink == IxInk.PENDING) return argb & 0xffffff;
+        if (!accentFill && chroma(argb) > IxInk.CHROMA) return argb;
+        int a = Math.min(argb >>> 24, Math.round(255 * (enabled ? ACTION_INK : ACTION_DISABLED)));
+        return a << 24 | film(ink, sheetFill, true) & 0xffffff;
+    }
+
+    static int chroma(int argb) {
+        int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+        return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
     }
 
     static float luma(int argb) {

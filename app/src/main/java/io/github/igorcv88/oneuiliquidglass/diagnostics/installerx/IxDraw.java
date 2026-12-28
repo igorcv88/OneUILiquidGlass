@@ -266,11 +266,13 @@ final class IxDraw {
             IxWindows.Win w = current;
             if (w == null || !"dialog".equals(w.kind) || w.material == null) return;
             int ink = w.material.textInk();
-            if (ink == IxInk.UNKNOWN) return;
             Paint paint = paint(p.args);
             if (paint == null || paint.getShader() != null) return;
-            if (w.material.keepsColours(drawNodes)) { textKept++; return; }
-            int native_ = paint.getColor(), inked = IxInk.text(ink, native_);
+            int native_ = paint.getColor();
+            Integer action = w.material.actionText(drawNodes, native_);
+            if (action == null && ink == IxInk.UNKNOWN) return;
+            if (action == null && w.material.keepsColours(drawNodes)) { textKept++; return; }
+            int inked = action != null ? action : IxInk.text(ink, native_);
             if (inked == native_) { textKept++; return; }
             p.setObjectExtra("ixTextColor", native_);
             paint.setColor(inked);

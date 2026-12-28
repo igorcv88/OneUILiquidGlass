@@ -127,6 +127,60 @@ final class IxMaterial {
     private final Set<Object> kept = Collections.newSetFromMap(new WeakHashMap<>());
     private final Rect clip = new Rect();
 
+    /** Draw nodes of the sheet's actions, whose fill is left out: {accent fill, enabled}. */
+    private final java.util.Map<Object, boolean[]> engraved = new WeakHashMap<>();
+    /** Their layout nodes, the only ones the sheet's separators divide. */
+    private final Set<Object> engravedNodes = Collections.newSetFromMap(new WeakHashMap<>());
+    private float[] sheetLines = new float[0];
+
+    /** The label colour of the action being drawn, or null when the draw is not in one. */
+    Integer actionText(Iterable<Object> drawing, int argb) {
+        if (engraved.isEmpty() || !sheet()) return null;
+        for (Object n : drawing) {
+            boolean[] s = engraved.get(n);
+            if (s != null) return IxSheet.actionText(textInk(), sheetFill, argb, s[0], s[1]);
+        }
+        return null;
+    }
+
+    /**
+     * Whether this surface is one of the sheet's actions: the shape and the bottom group the Material
+     * dialog's actions are found by. Rows and cards elsewhere keep their film.
+     */
+    private boolean action(ComposeAbi a, Object ln, float w, float h, float d) {
+        if (!clickable(a, ln) || !IxSurface.action(w, h, lastWidth, d)) return false;
+        List<Object> group = new ArrayList<>();
+        actionGroup(a, layout, plateCoord(a), lastWidth, d, group);
+        return group.contains(ln);
+    }
+
+    private Object plateCoord(ComposeAbi a) { return a.modCoordinator(target); }
+
+    /** The separators of the sheet's engraved actions, as they are laid out now. */
+    private float[] sheetLines(ComposeAbi a, Object container, Object coord, float w, float d) {
+        List<Object> nodes = new ArrayList<>();
+        List<int[]> rects = new ArrayList<>(actionGroup(a, container, coord, w, d, nodes));
+        for (int i = nodes.size() - 1; i >= 0; i--) if (!engravedNodes.contains(nodes.get(i))) rects.remove(i);
+        return IxSurface.separators(rects.toArray(new int[0][]), d, w);
+    }
+
+    /**
+     * The plate is recorded before the actions on it, and a step of the sheet can change them without
+     * re-recording it: redraws it when its separators are not those of the current actions.
+     */
+    private void checkActions() {
+        if (!sheet() || win.removed || target == null || layout == null) return;
+        try {
+            for (IxTree tree : win.trees) {
+                Object coord = plateCoord(tree.abi);
+                if (coord == null || tree.abi.coordinatorNode(coord) != layout) continue;
+                float d = win.root.getResources().getDisplayMetrics().density;
+                if (!Arrays.equals(sheetLines, sheetLines(tree.abi, layout, coord, lastWidth, d))) redraw();
+                return;
+            }
+        } catch (RuntimeException | LinkageError e) { fail(e); }
+    }
+
     boolean sheet() { return sheet && glassed && !failed && !phase.equals("native"); }
 
     /** Whether a surface on the draw stack kept its own fill (and so the colours over it). */
@@ -218,6 +272,17 @@ final class IxMaterial {
                 return false;
             }
             if (!sheet()) return false;
+            if (action(a, ln, w, h, d)) {
+                // As the Material dialog's: no fill, the label on the glass, the plate's separators.
+                kept.remove(node);
+                engraved.put(node, new boolean[]{!IxSheet.neutral(color, sheetFill), !disabledClick(a, ln)});
+                engravedNodes.add(ln);
+                buttons++;
+                win.root.post(this::checkActions);
+                return true;
+            }
+            engraved.remove(node);
+            engravedNodes.remove(ln);
             if (!IxSheet.neutral(color, sheetFill)) { kept.add(node); return false; }
             kept.remove(node);
             tint.setColor(IxSheet.film(ink, sheetFill, clickable(a, ln)));
@@ -260,6 +325,8 @@ final class IxMaterial {
         }
         fills++;
         sheet = true;
+        sheetLines = sheetLines(a, ln, coord, w, d);
+        engrave(canvas, sheetLines, sheetFill, d);
         if (!dimmed) {
             dimmed = true;
             win.sheetDim(Float.isNaN(look.dim) ? scrimDim : look.dim, win.outerRadius(look));
@@ -414,6 +481,10 @@ final class IxMaterial {
         if (IxGate.validation && reports < 24)
             IxLog.line("IX_SEPARATORS","w="+win.id+" actions="+group.size()+" lines="+lines.length/4
                     +" first="+(lines.length >= 4 ? (int) lines[1] + "@" + (int) lines[0] + "-" + (int) lines[2] : "-"));
+        engrave(canvas, lines, fill, d);
+    }
+
+    private void engrave(Canvas canvas, float[] lines, int fill, float d) {
         if (lines.length == 0) return;
         separator.setColor(IxInk.separator(ink, fill));
         separator.setStrokeWidth(Math.max(1f, d*.45f));
@@ -427,6 +498,11 @@ final class IxMaterial {
      * never mistaken for actions. Rects are relative to the plate's draw origin.
      */
     private List<int[]> actionGroup(ComposeAbi a, Object container, Object coord, float w, float d) {
+        return actionGroup(a, container, coord, w, d, null);
+    }
+
+    /** members, when given, receives the layout nodes of the returned rects, in their order. */
+    private List<int[]> actionGroup(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> members) {
         List<Object> nodes = new ArrayList<>();
         List<int[]> rects = new ArrayList<>();
         long origin = offset(a, coord);
@@ -458,18 +534,23 @@ final class IxMaterial {
             int[] size = a.size(outer);
             int gx = (int) (at >> 32) - (int) (origin >> 32), gy = (int) at - (int) origin;
             List<int[]> inside = new ArrayList<>();
+            List<Object> in = new ArrayList<>();
             int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE, left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
             for (int i = 0; i < nodes.size(); i++) {
                 if (!descendant(a, nodes.get(i), g)) continue;
                 int[] r = rects.get(i);
                 inside.add(r);
+                in.add(nodes.get(i));
                 top = Math.min(top, r[1]); bottom = Math.max(bottom, r[3]);
                 left = Math.min(left, r[0]); right = Math.max(right, r[2]);
             }
             boolean tight = Math.abs(gy - top) <= slack && Math.abs(gy + size[1] - bottom) <= slack
                     && gx >= left - slack && gx + size[0] <= right + slack;
             if (!tight) break;
-            if (inside.size() >= best.size()) best = inside;
+            if (inside.size() >= best.size()) {
+                best = inside;
+                if (members != null) { members.clear(); members.addAll(in); }
+            }
         }
         return best;
     }
@@ -580,6 +661,7 @@ final class IxMaterial {
                 refreshes++;
                 sent = -1; // re-send the blur region with the next draw
                 win.root.invalidate();
+                checkActions();
                 long age = android.os.SystemClock.uptimeMillis() - start;
                 win.root.postDelayed(this, age < REFRESH_SETTLE ? REFRESH_FAST : REFRESH_SLOW);
             }
@@ -653,13 +735,18 @@ final class IxMaterial {
 
     private static boolean clickable(ComposeAbi a, Object ln) { return clickNode(a,ln)!=null; }
 
-    private static boolean enabledClick(ComposeAbi a, Object ln) {
+    private static boolean enabledClick(ComposeAbi a, Object ln) { return Boolean.TRUE.equals(clickState(a, ln)); }
+
+    /** Proven disabled: a build whose field is not found reads as enabled. */
+    private static boolean disabledClick(ComposeAbi a, Object ln) { return Boolean.FALSE.equals(clickState(a, ln)); }
+
+    private static Boolean clickState(ComposeAbi a, Object ln) {
         Object click=clickNode(a,ln);
-        if (click==null) return false;
+        if (click==null) return null;
         try {
             Field enabled=IxNames.current.fieldOf(click.getClass().getClassLoader(), CLICKABLE_ENABLED);
-            return enabled != null && enabled.getDeclaringClass().isInstance(click) && enabled.getBoolean(click);
-        } catch (ReflectiveOperationException | RuntimeException ignored) { return false; }
+            return enabled != null && enabled.getDeclaringClass().isInstance(click) ? enabled.getBoolean(click) : null;
+        } catch (ReflectiveOperationException | RuntimeException ignored) { return null; }
     }
 
     // Unequal sheet corners are emitted as a convex Path. Recover tangent distances at each

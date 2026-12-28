@@ -1,5 +1,6 @@
 package io.github.igorcv88.oneuiliquidglass.diagnostics.installerx;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -62,6 +63,33 @@ public class IxSheetTest {
         assertEquals(0x26141414, IxSheet.film(IxInk.DARK_INK, SHEET, true));
         assertEquals(0x14ffffff, IxSheet.film(IxInk.UNKNOWN, SHEET, false));
         assertEquals(0x14141414, IxSheet.film(IxInk.PENDING, 0xfff7f7f7, false));
+    }
+
+    @Test public void actionLabelsReadAsTheMaterialDialogs() {
+        int onAccent = 0xff353f5e, onNeutral = 0xffbabfd3, red = 0xffffb4ab;
+        // Both actions of the sheet share one ink, whatever fill each had.
+        assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, onAccent, true, true));
+        assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, onNeutral, false, true));
+        assertEquals(0xb3141414, IxSheet.actionText(IxInk.DARK_INK, SHEET, onAccent, true, true));
+        // No reading: the label of a removed accent fill still may not stay dark on a dark sheet.
+        assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.UNKNOWN, SHEET, onAccent, true, true));
+        assertEquals(0xb3141414, IxSheet.actionText(IxInk.UNKNOWN, 0xfff7f7f7, 0xffffffff, true, true));
+        assertEquals(0x61ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, onAccent, true, false));
+        assertEquals(0, IxSheet.actionText(IxInk.PENDING, SHEET, onAccent, true, true) >>> 24);
+        // Uninstall's label keeps its meaning; a coloured label of an accent fill does not.
+        assertEquals(red, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, red, false, true));
+        assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, 0xff002e69, true, true));
+    }
+
+    @Test public void theSheetsTwoActionsShareOneDividerAndOneVerticalLine() {
+        // Cancel and Reinstall of the 1440 px capture (density 3), in the sheet's coordinates.
+        int[][] row = {{48, 1006, 696, 1132}, {744, 1006, 1392, 1132}};
+        for (int[] b : row) assertTrue(IxSurface.action(b[2] - b[0], b[3] - b[1], 1440, 3f));
+        float[] l = IxSurface.separators(row, 3f, 1440);
+        assertEquals(8, l.length);
+        assertArrayEquals(new float[]{48, 1006, 1392, 1006}, java.util.Arrays.copyOf(l, 4), 0f);
+        assertEquals(720, l[4], 0f);
+        assertEquals(1006, l[5], 0f);
     }
 
     @Test public void theOverscrollStripHasTheSheetsFillAndWidth() {
