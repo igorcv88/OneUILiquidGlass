@@ -1,5 +1,16 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 28/12/2026: cor saturada presa nos cartões da central de notificações
+
+- **Evidência:** vídeo do dono (gravação a 120 fps): app laranja fechado com a central aberta; o fundo já é o app escuro e os cartões seguem com luz laranja por ~0,7 s antes de desbotar. Relato adicional: às vezes a cor nunca sai; frequente na Pasta Segura (usuário 150).
+- **Causas encontradas no código (`ShadePerceptualPolicy.track`, `CaptureHub`, `HeadsUpHooks`):**
+  - a base óptica era comparada só por luminância (`mean`/`p90`): laranja e cinza de mesma luma eram "a mesma leitura" e a cor não saía até fechar a central;
+  - fundo que muda a cada captura (vídeo, rolagem) reiniciava o candidato indefinidamente e mantinha a primeira cor;
+  - captura indisponível (conteúdo seguro ou falha) mantinha a última cor sem limite;
+  - cinco falhas seguidas de captura desligavam a captura até reiniciar a SystemUI.
+- 🔧 **Correção (APK-only):** croma entra na comparação; confirmação em 90 ms (ainda duas capturas consistentes) após troca de tarefa ou quando a cor sumiu do fundo, com transição de 120 ms; limite de 900 ms para fundo que nunca se repete; captura recusada solta a cor para neutro (mantém luminância e tinta do texto), na hora se a recusa for por conteúdo seguro, e uma troca de tarefa com a central aberta retoma a captura sem esperar os 3 s; falhas passam a pausar a captura (3 s a 60 s) em vez de desligá-la.
+- ☐ **Validação física:** repetir o vídeo (app saturado → fechar com a central aberta), fundo branco após laranja, e Pasta Segura. Teste do dono em 28/12, antes da correção: a abertura amarela é capturada e a cor nunca sai no app da Pasta Segura; sai ao trocar para app fora dela. Coerente com splash capturável e janela do app segura, ainda sem log: confirmar por `CAPTURE_SECURE`, `CAPTURE_PAUSED` ou `CAPTURE_FAILED` no log. Se a captura for recusada, o cartão fica neutro: a cor real desse app não é legível.
+
 ## Atualização — 26/12/2026: P0 — QS Central Grid (recuperação óptica em Display P3 e HDR)
 
 - 🔧 **Causa raiz confirmada em código (`QsCapsuleOptics`):** com a região SF Profile 3 da grade central (`1344` px em retrato DZIF) suprimida pelo PR #252 para eliminar o clarão de expansão, a grade central depende 100% do AGSL (`QsCapsuleOptics`). Ele desenhava apenas `LiquidGlassShader.SOURCE` com `edgePremulSafe=0` (RGB aditivo acima de alpha), que a composição Display P3 e HDR recorta/esmaga, além de não acompanhar mudanças de `activeColorMode` ou razão HDR/SDR com o QS aberto.
