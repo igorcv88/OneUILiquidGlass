@@ -2,6 +2,19 @@
 
 > Regras permanentes para agentes: [`AGENTS.md`](../AGENTS.md). Este arquivo é histórico datado; em conflito, vale o `AGENTS.md` e o código atual.
 
+## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
+
+- **Relato (capturas do dono):** o modal de instalação Miuix fica opaco; o Material recebe vidro, mas com blur que esconde refração e dispersão.
+- **Causa, Miuix (lida em código, Miuix 0.9.3/0.9.4 e Compose 1.12.1):** `squircleSurface` pinta um `drawRect` opaco num nó `drawWithCache` e recorta os cantos com `DstIn`. Não há `BackgroundNode`, retângulo arredondado nem raio na chamada, que eram os únicos sinais observados. O escurecimento é um retângulo da própria janela.
+- **Causa, Material (código mais medição):** `IxLook.cardOver` dava à região `sqrt(blur² + outblur²)`, contra a descrição do próprio controle. Medida na captura: sigma ≈ 46 px no cartão, descontada a ampliação, contra ≈ 28 px fora. O blur-behind do app é uma segunda contribuição possível; os valores de `ix.*` ativos na captura não são conhecidos.
+- **Implementado (🔧):**
+  - `IxSheet` (regras puras, testadas) e `IxMaterial.rect/plate`: a folha é achada pela geometria, sem símbolo, e usa uma região que continua abaixo da tela, para que cantos inferiores e chanfro não apareçam. Cartões e botões neutros viram película; botão de destaque mantém a cor.
+  - `IxWindows.overlay`: o `WindowManager` recebe uma cópia dos atributos (sem blur-behind enquanto a camada do diálogo desenha o externo; com o dim da folha). O objeto do app não é escrito.
+  - `IxLook.cardRegion` = `ix.blur` limitado a 10..150.
+  - Janela alargada: barras do sistema transparentes. A faixa preta de 128 px na captura Material é atribuída ao fundo da barra de status por inferência.
+- **Limites:** diálogos secundários e pop-ups Miuix seguem nativos; o dim da folha não acompanha arraste nem fechamento; sem a lente `ix` vale o caminho AGSL de borda.
+- **Prova física:** ☐ nenhuma. Sem mudança em `sfhook/`: não exige recompilar a lente.
+
 ## Continuidade prioritária — 26/12/2026: compatibilidade do relógio com AOD 8.9.68.10 (`896810000`), lifecycle e observabilidade
 
 - **Incidente:** em 26/12/2026, após atualização automática do Samsung Always On Display (`com.samsung.android.app.aodservice`) pela Galaxy Store de `8.9.67.3` (`896703000`) para `8.9.68.10` (`896810000`), o relógio da lockscreen perdeu completamente o Liquid Glass (voltando ao preenchimento nativo OEM), enquanto notificações permaneceram com vidro.

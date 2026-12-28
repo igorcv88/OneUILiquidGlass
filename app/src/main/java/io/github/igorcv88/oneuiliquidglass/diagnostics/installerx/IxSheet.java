@@ -1,0 +1,69 @@
+package io.github.igorcv88.oneuiliquidglass.diagnostics.installerx;
+
+/**
+ * Geometry and colour rules of the Miuix operation sheet (WindowBottomSheet), apart from Android.
+ *
+ * <p>The sheet differs from the Material dialog in what it draws, not in what it is: its surface is
+ * squircleSurface, an opaque drawRect inside a drawWithCache node whose corners are carved
+ * afterwards by a DstIn shader (no BackgroundNode, no round rect, no radius in the call); its dim is
+ * a full-window rect of its own, not the system's; and it sits flush with the window's bottom.
+ */
+final class IxSheet {
+    private IxSheet() {}
+
+    /** BottomSheetDefaults.cornerRadius and maxWidth (Miuix 0.9.3, 0.9.4); InstallerX overrides neither. */
+    static final float CORNER_DP = 28f, MAX_WIDTH_DP = 640f;
+    static final float MIN_HEIGHT_DP = 120f;
+    /** Luma distance from the sheet's own fill at which a surface on it is a contrasting control. */
+    static final float CONTRAST = 0.25f;
+    /** Film alphas (0..255) of a card and of a button on the glass, in the ink's colour. */
+    static final int CARD_FILM = 0x14, BUTTON_FILM = 0x26;
+
+    /** The sheet's surface: the host's width (or the sheet's maximum), flush with its bottom, not full height. */
+    static boolean surface(float x, float y, float w, float h, int hostW, int hostH, float d) {
+        if (hostW <= 0 || hostH <= 0 || !(d > 0)) return false;
+        return w <= hostW + 1 && w >= Math.min(hostW, MAX_WIDTH_DP * d) - 2
+                && Math.abs(x - (hostW - w) / 2f) <= 2
+                && h >= MIN_HEIGHT_DP * d && h < hostH - 1 && Math.abs(y + h - hostH) <= 2;
+    }
+
+    /** The sheet's own dim: translucent black over the whole host. */
+    static boolean scrim(float w, float h, int hostW, int hostH, int argb) {
+        return hostW > 0 && hostH > 0 && Math.abs(w - hostW) <= 1 && Math.abs(h - hostH) <= 1
+                && (argb & 0xffffff) == 0 && (argb >>> 24) < 224;
+    }
+
+    /** The strip that fills the gap under a sheet dragged past its top (OverscrollBackground). */
+    static boolean overscroll(float w, float h, float sheetW, float d, int argb, int sheetFill) {
+        return Math.abs(w - sheetW) <= 1 && h > 0 && h < MIN_HEIGHT_DP * d && argb == sheetFill;
+    }
+
+    /**
+     * How far the lens region continues below the sheet. The compositor's lens takes one radius for
+     * the four corners; the sheet's bottom is square and lies on the screen's edge, so the region's
+     * lower corners, bevel and contour are put past that edge. The rest covers an upward overscroll.
+     */
+    static int below(float radius, float d) {
+        return (int) Math.ceil(radius + 64 * d);
+    }
+
+    /**
+     * A card or a secondary button (no hue, close to the sheet's own tone): it becomes a film on the
+     * glass. An accent or a contrasting fill is a control and stays as the app draws it.
+     */
+    static boolean neutral(int argb, int sheetFill) {
+        int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+        if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) > IxInk.CHROMA) return false;
+        return Math.abs(luma(argb) - luma(sheetFill)) < CONTRAST;
+    }
+
+    /** The film's colour: the plate's ink when decided, else the one that suits the sheet's theme. */
+    static int film(int ink, int sheetFill, boolean button) {
+        boolean dark = ink == IxInk.DARK_INK || ink != IxInk.LIGHT_INK && luma(sheetFill) >= 0.5f;
+        return (button ? BUTTON_FILM : CARD_FILM) << 24 | (dark ? IxInk.DARK_RGB : IxInk.LIGHT_RGB);
+    }
+
+    static float luma(int argb) {
+        return (0.2126f * ((argb >> 16) & 255) + 0.7152f * ((argb >> 8) & 255) + 0.0722f * (argb & 255)) / 255f;
+    }
+}
