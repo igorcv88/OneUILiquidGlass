@@ -1,5 +1,13 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 28/12/2026: geometria dos cartões de notificação (`cardminheight`)
+
+- 🔧 **Causa:** o raio da Samsung é constante (~107 px); com 216 px de altura o cartão simples vira cápsula, enquanto o cartão com ação (~320 px) mantém laterais retas.
+- 🔧 **Altura mínima** `debug.oulg.cardminheight` (104 dp = 312 px; 0 restaura o nativo), aplicada na medida de `NotificationContentView` (`CardHeightHooks`), sem alterar raio nem material. A referência do dono tem raio/altura 0,344, que com raio 107 pede ~311 px. A sobra vira margem igual em cima e embaixo.
+- 🔧 **Texto recolhido** do template padrão ocupa até 3 linhas em vez de uma; se o template cortar as linhas extras, a linha nativa é mantida (`CARD_HEIGHT_PASS lines=refused`).
+- 🔧 Vale para central, bloqueio e pop-up. Grupos (resumo e filhos) e layouts personalizados sem o texto padrão mantêm a disposição nativa; o mínimo só não se aplica a grupos.
+- ☐ **Validação física:** cartões de uma e de várias linhas, expandir/recolher, arrastar, chegada de pop-up, quantidade de cartões no bloqueio e região de blur acompanhando a altura.
+
 ## Atualização — 26/12/2026: P0 — QS Central Grid (recuperação óptica em Display P3 e HDR)
 
 - 🔧 **Causa raiz confirmada em código (`QsCapsuleOptics`):** com a região SF Profile 3 da grade central (`1344` px em retrato DZIF) suprimida pelo PR #252 para eliminar o clarão de expansão, a grade central depende 100% do AGSL (`QsCapsuleOptics`). Ele desenhava apenas `LiquidGlassShader.SOURCE` com `edgePremulSafe=0` (RGB aditivo acima de alpha), que a composição Display P3 e HDR recorta/esmaga, além de não acompanhar mudanças de `activeColorMode` ou razão HDR/SDR com o QS aberto.
