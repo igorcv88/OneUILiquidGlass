@@ -95,6 +95,19 @@ public class IxSheetTest {
                 IxSheet.actionRow(new java.util.ArrayList<>(), new java.util.ArrayList<>()));
     }
 
+    @Test public void badgesTakeTheInkAndWarningsStayRed() {
+        int accent = 0xffbbc5eb; // the device's "Identical" and "Xposed"
+        assertEquals(0xffffffff, IxSheet.badgeText(IxInk.LIGHT_INK, accent));
+        assertEquals(0xff141414, IxSheet.badgeText(IxInk.DARK_INK, 0xff3482ff));
+        assertEquals(accent, IxSheet.badgeText(IxInk.UNKNOWN, accent));
+        assertEquals(0, IxSheet.badgeText(IxInk.PENDING, accent) >>> 24);
+        // Material error colours, dark and light schemes.
+        for (int red : new int[]{0xffffb4ab, 0xfff2b8b5, 0xffba1a1a, 0xffb3261e})
+            assertEquals(red, IxSheet.badgeText(IxInk.LIGHT_INK, red));
+        assertFalse(IxSheet.warning(0xffffb68c)); // an orange accent
+        assertFalse(IxSheet.warning(0xffffb1c8)); // a pink one
+    }
+
     @Test public void theSheetsTwoActionsShareOneDividerAndOneVerticalLine() {
         // Cancel and Reinstall of the 1440 px capture (density 3), in the sheet's coordinates.
         int[][] row = {{48, 1006, 696, 1132}, {744, 1006, 1392, 1132}};

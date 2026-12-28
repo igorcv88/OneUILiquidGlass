@@ -91,6 +91,27 @@ final class IxSheet {
         return a << 24 | film(ink, sheetFill, true) & 0xffffff;
     }
 
+    /** Label size of the sheet's badges (MiuixBadge), its only coloured text this small. */
+    static final float BADGE_SP = 12f;
+
+    /**
+     * The label of a badge (Identical, Xposed, signature): the theme's accent has no contrast of its
+     * own over whatever the glass lets through, so it takes the plate's ink. The error red of a warning
+     * (downgrade, signature mismatch, incompatible SDK) means something and stays.
+     */
+    static int badgeText(int ink, int argb) {
+        if (ink == IxInk.PENDING) return argb & 0xffffff;
+        if (ink != IxInk.LIGHT_INK && ink != IxInk.DARK_INK || warning(argb)) return argb;
+        return argb & 0xff000000 | (ink == IxInk.DARK_INK ? IxInk.DARK_RGB : IxInk.LIGHT_RGB);
+    }
+
+    static boolean warning(int argb) {
+        int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255, c = chroma(argb);
+        if (c <= IxInk.CHROMA || r < g || r < b) return false;
+        float hue = 60f * (g - b) / c; // degrees from red
+        return hue >= -10 && hue <= 14;
+    }
+
     static int chroma(int argb) {
         int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
         return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));

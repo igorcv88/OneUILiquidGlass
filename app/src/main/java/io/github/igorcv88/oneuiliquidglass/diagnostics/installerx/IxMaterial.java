@@ -143,6 +143,14 @@ final class IxMaterial {
         return null;
     }
 
+    /** Whether this text is a badge's label: small and coloured, on the sheet. */
+    boolean badge(Paint text) {
+        // The app's accent can sit right at IxInk's neutral limit (48 on the device), hence half of it.
+        return sheet() && IxSheet.chroma(text.getColor()) >= IxInk.CHROMA / 2
+                && text.getTextSize() <= 1 + android.util.TypedValue.applyDimension(
+                        android.util.TypedValue.COMPLEX_UNIT_SP, IxSheet.BADGE_SP, win.root.getResources().getDisplayMetrics());
+    }
+
     /**
      * Whether this surface is one of the sheet's actions: the shape of the Material dialog's, in the
      * sheet's bottom row (IxSheet.actionRow). Rows and cards elsewhere keep their film.

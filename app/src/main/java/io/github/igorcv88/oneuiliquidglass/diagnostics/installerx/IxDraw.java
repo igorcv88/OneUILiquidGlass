@@ -272,7 +272,8 @@ final class IxDraw {
             Integer action = w.material.actionText(drawNodes, native_);
             if (action == null && ink == IxInk.UNKNOWN) return;
             if (action == null && w.material.keepsColours(drawNodes)) { textKept++; return; }
-            int inked = action != null ? action : IxInk.text(ink, native_);
+            int inked = action != null ? action
+                    : w.material.badge(paint) ? IxSheet.badgeText(ink, native_) : IxInk.text(ink, native_);
             if (inked == native_) { textKept++; return; }
             p.setObjectExtra("ixTextColor", native_);
             paint.setColor(inked);
