@@ -81,18 +81,53 @@ public class IxSheetTest {
         assertEquals(0xb3ffffff, IxSheet.actionText(IxInk.LIGHT_INK, SHEET, 0xff002e69, true, true));
     }
 
+    /** path: node, box, node, box... from the plate's child down to the action. */
+    private static IxSheet.Action act(Object... path) {
+        Object[] nodes = new Object[path.length / 2];
+        int[][] boxes = new int[nodes.length][];
+        for (int i = 0; i < nodes.length; i++) { nodes[i] = path[2 * i]; boxes[i] = (int[]) path[2 * i + 1]; }
+        return new IxSheet.Action(nodes, boxes);
+    }
+
+    private static int[] box(int l, int t, int r, int b) { return new int[]{l, t, r, b}; }
+
     @Test public void theActionRowIsTheLowestOneWhateverPaddingItsParentHas() {
-        Object row = new Object(), content = new Object(), other = new Object();
+        Object column = "column", list = "list", row = "row";
+        int[] all = box(48, 200, 1392, 1204), content = box(48, 200, 1392, 934), bar = box(48, 934, 1392, 1204);
         // InstallPrepareContent on the device: a clickable row of the content, then Cancel and Reinstall.
-        java.util.List<int[]> rects = java.util.Arrays.asList(new int[]{48, 740, 1392, 900},
-                new int[]{48, 1006, 696, 1132}, new int[]{744, 1006, 1392, 1132});
-        assertEquals(java.util.Arrays.asList(1, 2),
-                IxSheet.actionRow(rects, java.util.Arrays.asList(content, row, row)));
-        // InstallSuccessContent: "open LSPosed" is a row of its own above, and keeps its film.
-        assertEquals(java.util.Arrays.asList(1),
-                IxSheet.actionRow(rects.subList(0, 2), java.util.Arrays.asList(other, row)));
-        assertEquals(java.util.Collections.emptyList(),
-                IxSheet.actionRow(new java.util.ArrayList<>(), new java.util.ArrayList<>()));
+        java.util.List<IxSheet.Action> actions = java.util.Arrays.asList(
+                act(column, all, list, content, "item", box(48, 740, 1392, 900)),
+                act(column, all, row, bar, "cancel", box(48, 1006, 696, 1132)),
+                act(column, all, row, bar, "install", box(744, 1006, 1392, 1132)));
+        assertEquals(java.util.Arrays.asList(1, 2), IxSheet.actionRow(actions));
+        assertEquals(java.util.Arrays.asList(1, 2), IxSheet.topRow(actions));
+        assertEquals(java.util.Collections.emptyList(), IxSheet.actionRow(new java.util.ArrayList<>()));
+        assertEquals(java.util.Collections.emptyList(), IxSheet.topRow(new java.util.ArrayList<>()));
+    }
+
+    @Test public void bothContentsOfACrossfadeKeepTheirActionRow() {
+        // MiuixInstallerPage's AnimatedContent: the step that leaves is composed with the new content
+        // too, so the same row is there twice; only the second copy stays after the fade.
+        int[] all = box(48, 200, 1392, 1204), bar = box(48, 934, 1392, 1204);
+        int[] cancel = box(48, 1006, 696, 1132), install = box(744, 1006, 1392, 1132);
+        java.util.List<IxSheet.Action> actions = java.util.Arrays.asList(
+                act("fade", all, "leaving", all, "row1", bar, "cancel1", cancel),
+                act("fade", all, "leaving", all, "row1", bar, "install1", install),
+                act("fade", all, "entering", all, "row2", bar, "cancel2", cancel),
+                act("fade", all, "entering", all, "row2", bar, "install2", install));
+        assertEquals(java.util.Arrays.asList(0, 1, 2, 3), IxSheet.actionRow(actions));
+        assertEquals(java.util.Arrays.asList(2, 3), IxSheet.topRow(actions));
+    }
+
+    @Test public void aTallerContentThatLeavesDoesNotTakeTheRowOfAShorterOne() {
+        int[] tall = box(48, 200, 1392, 1604), small = box(48, 200, 1392, 1204);
+        java.util.List<IxSheet.Action> actions = java.util.Arrays.asList(
+                act("fade", tall, "leaving", tall, "back", box(48, 1406, 1392, 1532)),
+                // "Open LSPosed" of InstallSuccessContent: above the row in the same content.
+                act("fade", tall, "entering", small, "open", box(48, 700, 1392, 826)),
+                act("fade", tall, "entering", small, "done", box(48, 1006, 1392, 1132)));
+        assertEquals(java.util.Arrays.asList(0, 2), IxSheet.actionRow(actions));
+        assertEquals(java.util.Arrays.asList(2), IxSheet.topRow(actions));
     }
 
     @Test public void badgesTakeTheInkAndWarningsStayRed() {

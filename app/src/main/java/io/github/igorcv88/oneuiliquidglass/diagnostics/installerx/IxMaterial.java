@@ -121,6 +121,8 @@ final class IxMaterial {
     private boolean sheet;
     private int sheetFill, scrims, sheetSearches;
     private boolean sheetSeen;
+    /** Actions the periodic check found recorded with their fill. */
+    private int restored;
     /** The sheet's own dim at its strongest, for ix.dim = native. */
     private float scrimDim;
     /** Draw nodes of the sheet whose fill stays the app's: what they hold keeps its colours too. */
@@ -131,6 +133,8 @@ final class IxMaterial {
     private final java.util.Map<Object, boolean[]> engraved = new WeakHashMap<>();
     /** Their layout nodes, the only ones the sheet's separators divide. */
     private final Set<Object> engravedNodes = Collections.newSetFromMap(new WeakHashMap<>());
+    /** Action-shaped surfaces last recorded with their fill, because a lower one was there. */
+    private final Set<Object> plainNodes = Collections.newSetFromMap(new WeakHashMap<>());
     private float[] sheetLines = new float[0];
 
     /** The label colour of the action being drawn, or null when the draw is not in one. */
@@ -157,19 +161,32 @@ final class IxMaterial {
      */
     private boolean action(ComposeAbi a, Object ln, float w, float h, float d) {
         if (!clickable(a, ln) || !IxSurface.action(w, h, lastWidth, d)) return false;
-        List<Object> row = new ArrayList<>();
-        sheetActions(a, layout, plateCoord(a), lastWidth, d, row);
-        return row.contains(ln);
+        List<Object> nodes = new ArrayList<>();
+        for (int i : IxSheet.actionRow(sheetActions(a, layout, plateCoord(a), lastWidth, d, nodes)))
+            if (nodes.get(i) == ln) return true;
+        plainNodes.add(ln);
+        return false;
     }
 
-    /** The rects of the sheet's action row; members receives their layout nodes, in the same order. */
-    private List<int[]> sheetActions(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> members) {
-        List<Object> nodes = new ArrayList<>(), parents = new ArrayList<>();
-        List<int[]> rects = new ArrayList<>(), row = new ArrayList<>();
-        collectActions(a, container, coord, w, d, nodes, rects);
-        for (Object n : nodes) parents.add(a.parent(n));
-        for (int i : IxSheet.actionRow(rects, parents)) { row.add(rects.get(i)); members.add(nodes.get(i)); }
-        return row;
+    /** The action-shaped clickables of the sheet; nodes receives their layout nodes, in the same order. */
+    private List<IxSheet.Action> sheetActions(ComposeAbi a, Object container, Object coord, float w, float d, List<Object> nodes) {
+        List<IxSheet.Action> actions = new ArrayList<>();
+        collectActions(a, container, coord, w, d, nodes, new ArrayList<>());
+        long origin = offset(a, coord);
+        for (Object n : nodes) {
+            ArrayList<Object> path = new ArrayList<>();
+            for (Object p = n; p != null && p != container && path.size() < 64; p = a.parent(p)) path.add(0, p);
+            int[][] boxes = new int[path.size()][];
+            for (int i = 0; i < boxes.length; i++) {
+                Object outer = a.outer(path.get(i));
+                long at = offset(a, outer);
+                int[] size = a.size(outer);
+                int x = (int) (at >> 32) - (int) (origin >> 32), y = (int) at - (int) origin;
+                boxes[i] = new int[]{x, y, x + size[0], y + size[1]};
+            }
+            actions.add(new IxSheet.Action(path.toArray(), boxes));
+        }
+        return actions;
     }
 
     private Object plateCoord(ComposeAbi a) { return a.modCoordinator(target); }
@@ -177,14 +194,16 @@ final class IxMaterial {
     /** The separators of the sheet's engraved actions, as they are laid out now. */
     private float[] sheetLines(ComposeAbi a, Object container, Object coord, float w, float d) {
         List<Object> nodes = new ArrayList<>();
-        List<int[]> rects = sheetActions(a, container, coord, w, d, nodes);
-        for (int i = nodes.size() - 1; i >= 0; i--) if (!engravedNodes.contains(nodes.get(i))) rects.remove(i);
+        List<int[]> rects = new ArrayList<>();
+        List<IxSheet.Action> actions = sheetActions(a, container, coord, w, d, nodes);
+        for (int i : IxSheet.topRow(actions)) if (engravedNodes.contains(nodes.get(i))) rects.add(actions.get(i).rect());
         return IxSurface.separators(rects.toArray(new int[0][]), d, w);
     }
 
     /**
      * The plate is recorded before the actions on it, and a step of the sheet can change them without
-     * re-recording it: redraws it when its separators are not those of the current actions.
+     * re-recording it: redraws it when its separators are not those of the current actions, or when
+     * an action recorded with its fill is in the bottom row now.
      */
     private void checkActions() {
         if (!sheet() || win.removed || target == null || layout == null) return;
@@ -193,7 +212,13 @@ final class IxMaterial {
                 Object coord = plateCoord(tree.abi);
                 if (coord == null || tree.abi.coordinatorNode(coord) != layout) continue;
                 float d = win.root.getResources().getDisplayMetrics().density;
-                if (!Arrays.equals(sheetLines, sheetLines(tree.abi, layout, coord, lastWidth, d))) redraw();
+                boolean stale = !Arrays.equals(sheetLines, sheetLines(tree.abi, layout, coord, lastWidth, d));
+                if (!plainNodes.isEmpty()) {
+                    List<Object> nodes = new ArrayList<>();
+                    for (int i : IxSheet.actionRow(sheetActions(tree.abi, layout, coord, lastWidth, d, nodes)))
+                        if (plainNodes.remove(nodes.get(i))) { stale = true; restored++; }
+                }
+                if (stale) redraw();
                 return;
             }
         } catch (RuntimeException | LinkageError e) { fail(e); }
@@ -295,6 +320,7 @@ final class IxMaterial {
                 kept.remove(node);
                 engraved.put(node, new boolean[]{!IxSheet.neutral(color, sheetFill), !disabledClick(a, ln)});
                 engravedNodes.add(ln);
+                plainNodes.remove(ln);
                 buttons++;
                 win.root.post(this::checkActions);
                 return true;
@@ -903,7 +929,7 @@ final class IxMaterial {
     }
     void close() {
         if (IxGate.glass) IxLog.line("IX_FINAL","w="+win.id+" owners="+owners+" fills="+fills
-                +" last="+lastWidth+"x"+lastHeight+" ln="+IxFormat.id(layout)+" actions="+buttons
+                +" last="+lastWidth+"x"+lastHeight+" ln="+IxFormat.id(layout)+" restored="+restored+" actions="+buttons
                 +" overlays="+covered+" refreshes="+refreshes+" failed="+failed);
         win.root.removeCallbacks(poll);
         drop();

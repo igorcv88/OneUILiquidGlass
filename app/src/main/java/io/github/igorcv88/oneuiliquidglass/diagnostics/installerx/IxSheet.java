@@ -62,17 +62,51 @@ final class IxSheet {
         return (button ? BUTTON_FILM : CARD_FILM) << 24 | (dark ? IxInk.DARK_RGB : IxInk.LIGHT_RGB);
     }
 
+    /** An action-shaped clickable of the sheet: its rect, and the nodes from the plate down to it. */
+    static final class Action {
+        final Object[] path;
+        /** The rect of each node of the path; the last is the action's own. */
+        final int[][] boxes;
+        Action(Object[] path, int[][] boxes) { this.path = path; this.boxes = boxes; }
+        int[] rect() { return boxes[boxes.length - 1]; }
+    }
+
     /**
-     * The sheet's action row among its action-shaped clickables: the lowest one and those beside it in
-     * the same parent. The parent's own box says nothing here: Miuix pads the row by 24 dp above and
-     * below (and by the navigation bar), so it never wraps its buttons as the Material column does.
+     * Whether two actions belong to contents drawn over each other. A step of the sheet is a crossfade
+     * (AnimatedContent), and InstallerX composes the step that leaves with the new one's content: for
+     * its duration there are two copies of the action row. Below the node they share, the branches of
+     * a crossfade overlap; those of a column or a row never do.
      */
-    static java.util.List<Integer> actionRow(java.util.List<int[]> rects, java.util.List<?> parents) {
+    static boolean alternates(Action a, Action b) {
+        int i = 0;
+        while (i < a.path.length && i < b.path.length && a.path[i] == b.path[i]) i++;
+        if (i == a.path.length || i == b.path.length) return false;
+        int[] p = a.boxes[i], q = b.boxes[i];
+        return Math.min(p[2], q[2]) - Math.max(p[0], q[0]) > 1 && Math.min(p[3], q[3]) - Math.max(p[1], q[1]) > 1;
+    }
+
+    /**
+     * The action row of each content of the sheet: the actions with none lower in their own content.
+     * The parent's box says nothing here: Miuix pads the row by 24 dp above and below (and by the
+     * navigation bar), so it never wraps its buttons as the Material column does.
+     */
+    static java.util.List<Integer> actionRow(java.util.List<Action> actions) {
         java.util.List<Integer> row = new java.util.ArrayList<>();
-        int last = -1;
-        for (int i = 0; i < rects.size(); i++) if (last < 0 || rects.get(i)[3] > rects.get(last)[3]) last = i;
-        for (int i = 0; i < rects.size(); i++)
-            if (parents.get(i) == parents.get(last) && Math.abs(rects.get(i)[1] - rects.get(last)[1]) <= 1) row.add(i);
+        for (int i = 0; i < actions.size(); i++) {
+            boolean lowest = true;
+            for (Action other : actions)
+                lowest &= other.rect()[3] - actions.get(i).rect()[3] <= 1 || alternates(actions.get(i), other);
+            if (lowest) row.add(i);
+        }
+        return row;
+    }
+
+    /** Of those, the row of the content on top (the one that stays), which the separators divide. */
+    static java.util.List<Integer> topRow(java.util.List<Action> actions) {
+        java.util.List<Integer> row = actionRow(actions);
+        if (row.isEmpty()) return row;
+        Action top = actions.get(row.get(row.size() - 1));
+        row.removeIf(i -> alternates(actions.get(i), top));
         return row;
     }
 

@@ -4,7 +4,7 @@
 
 - ✅ (28/12, APK `8395e32`, tema escuro, etapa de preparação) **Vidro na folha de instalação Miuix (`IxSheet`, `IxMaterial`):** a superfície da folha é um `drawRect` opaco com cantos recortados depois por shader; os ganchos só cobriam `drawRoundRect`/`drawPath`, por isso ela ficava nativa. Agora é reconhecida pela geometria e recebe a mesma região do diálogo Material (lente `ix`), película, tinta de texto e ícones, e escurecimento do sistema no lugar do próprio.
 - 🔧 **Blur excessivo no cartão Material (`IxLook`, `IxWindows`):** a região do cartão somava o blur externo ao seu (`cardOver`, em quadratura) e o blur-behind do app desfocava antes o fundo que ela amostra. O cartão usa só `ix.blur`; o blur externo é desenhado pela camada do diálogo.
-- 🔧 **Botões da folha Miuix gravados no vidro (`IxMaterial.action/engrave`):** mesmo padrão do diálogo Material, sem preenchimento e com as linhas divisórias dele.
+- 🔧 **Botões da folha Miuix gravados no vidro (`IxMaterial.action/engrave`):** mesmo padrão do diálogo Material, sem preenchimento e com as linhas divisórias dele. ❌ Em `8bc394a` só apareciam gravados após um toque (duas cópias da linha durante o fade entre etapas); corrigido depois, ☐ sem nova prova.
 - 🔧 **Selos da folha Miuix na tinta do vidro (`IxSheet.badgeText`):** pedido do dono após a captura de 28/12, em que "Identical"/"Xposed" sumiam sobre o verde. Avisos em vermelho de erro mantêm a cor.
 - 🔧 **Animações do InstallerX em 1x (`IxMotion`):** a escala reduzida do sistema (0,33x) não vale mais dentro do app.
 - ☐ **Prova física:** folha Miuix (botões e divisórias em cada etapa, claro/escuro, abrir, arrastar, fechar, troca de etapa), cartão Material com `ix.blur` padrão, faixa preta no topo da tela, lente `ix` desligada.
