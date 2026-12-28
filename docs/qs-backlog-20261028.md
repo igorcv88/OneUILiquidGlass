@@ -9,7 +9,18 @@
   - captura indisponível (conteúdo seguro ou falha) mantinha a última cor sem limite;
   - cinco falhas seguidas de captura desligavam a captura até reiniciar a SystemUI.
 - 🔧 **Correção (APK-only):** croma entra na comparação; confirmação em 90 ms (ainda duas capturas consistentes) após troca de tarefa ou quando a cor sumiu do fundo, com transição de 120 ms; limite de 900 ms para fundo que nunca se repete; captura recusada solta a cor para neutro (mantém luminância e tinta do texto), na hora se a recusa for por conteúdo seguro, e uma troca de tarefa com a central aberta retoma a captura sem esperar os 3 s; falhas passam a pausar a captura (3 s a 60 s) em vez de desligá-la.
+- ❌ **Teste do dono em 28/12 com o PR #259:** "segue com a mesma superfície". Causa em aberto; falta confirmar por log o build carregado (`MODULE_IDENTITY`) e se a captura é recusada.
 - ☐ **Validação física:** repetir o vídeo (app saturado → fechar com a central aberta), fundo branco após laranja, e Pasta Segura. Teste do dono em 28/12, antes da correção: a abertura amarela é capturada e a cor nunca sai no app da Pasta Segura; sai ao trocar para app fora dela. Coerente com splash capturável e janela do app segura, ainda sem log: confirmar por `CAPTURE_SECURE`, `CAPTURE_PAUSED` ou `CAPTURE_FAILED` no log. Se a captura for recusada, o cartão fica neutro: a cor real desse app não é legível.
+
+## Atualização — 28/12/2026: InstallerX, folha Miuix e blur do cartão
+
+- ✅ (28/12, APK `8395e32`, tema escuro, etapa de preparação) **Vidro na folha de instalação Miuix (`IxSheet`, `IxMaterial`):** a superfície da folha é um `drawRect` opaco com cantos recortados depois por shader; os ganchos só cobriam `drawRoundRect`/`drawPath`, por isso ela ficava nativa. Agora é reconhecida pela geometria e recebe a mesma região do diálogo Material (lente `ix`), película, tinta de texto e ícones, e escurecimento do sistema no lugar do próprio.
+- 🔧 **Blur excessivo no cartão Material (`IxLook`, `IxWindows`):** a região do cartão somava o blur externo ao seu (`cardOver`, em quadratura) e o blur-behind do app desfocava antes o fundo que ela amostra. O cartão usa só `ix.blur`; o blur externo é desenhado pela camada do diálogo.
+- 🔧 **Botões da folha Miuix gravados no vidro (`IxMaterial.action/engrave`):** mesmo padrão do diálogo Material, sem preenchimento e com as linhas divisórias dele. ❌ Em `8bc394a` só apareciam gravados após um toque (duas cópias da linha durante o fade entre etapas); corrigido depois, ☐ sem nova prova.
+- 🔧 **Selos da folha Miuix na tinta do vidro (`IxSheet.badgeText`):** pedido do dono após a captura de 28/12, em que "Identical"/"Xposed" sumiam sobre o verde. Avisos em vermelho de erro mantêm a cor.
+- 🔧 **Animações do InstallerX em 1x (`IxMotion`):** a escala reduzida do sistema (0,33x) não vale mais dentro do app.
+- ☐ **Prova física:** folha Miuix (botões e divisórias em cada etapa, claro/escuro, abrir, arrastar, fechar, troca de etapa), cartão Material com `ix.blur` padrão, faixa preta no topo da tela, lente `ix` desligada.
+- ☐ **Fora desta mudança:** diálogos secundários e pop-ups Miuix seguem nativos.
 
 ## Atualização — 26/12/2026: P0 — QS Central Grid (recuperação óptica em Display P3 e HDR)
 
