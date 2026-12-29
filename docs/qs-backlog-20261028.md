@@ -1,5 +1,17 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: custo por gancho na central (`1438bf8`)
+
+Quatro etapas, `debug.oulg.qsdeopt` 0 / normal / 0 / normal, com a pilha completa de cada amostra. Waze e Android Auto estavam rodando e houve mídia tocando em parte da coleta: os números absolutos não se comparam com os blocos abaixo.
+
+- **Desotimização: descartada como causa.** Etapas a 120 Hz com P95 de 31 ms (normal), 32 (reduzida) e 31 (normal); fotos iguais e mesmos contadores de ganchos. A primeira etapa (reduzida) saiu a 60 Hz e não é comparável. O padrão não muda.
+- **`Debug.getCallers`: 9,6 % da thread principal.** O `View.setRequestedFrameRate` da Samsung grava um log com a pilha a cada desenho do Compose. O LSPosed intercepta esse rastreio e o encarece; sem o módulo eram 2,8 %, noutra coleta.
+- **Rotinas do módulo e tudo o que chamam: 18 %.** `HeadsUpHooks$State.onPreDraw` 4,9 %, `QuickSettingsEdgeLight.refresh` 2,5 %, relógio 1,9 %, `NotificationCompactIconHooks` 1,4 % (parte é a própria medição, ligada no perfil).
+- 🔧 **`DebugCallers`:** a SystemUI recebe texto vazio em `getCallers`; só a parte `caller=` dos logs muda. É um gancho num método do framework, restrito à SystemUI. `debug.oulg.callers=1` mantém o original.
+- 🔧 **`NotificationIconTreatment`:** a busca da entrada criava exceções para métodos que este firmware não tem (~0,9 %).
+- 🔧 **`ClockSettings.value`:** o texto da preferência era validado com `BigDecimal` a cada quadro da janela; agora só quando muda (~0,6 %).
+- ☐ **Falta:** medir `DebugCallers` no Galaxy (antigo / novo / antigo / novo). O resto do custo está espalhado: ponte do LSPosed nos ganchos de desenho do Canvas e do Compose, e os `onPreDraw`.
+
 ## Atualização — 29/12/2026: módulo ativo, desativado no LSPosed e ativo (`1438bf8`)
 
 Sem música, sem limitação térmica, 10 ciclos, SystemUI reiniciada antes de cada etapa.
