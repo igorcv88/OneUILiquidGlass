@@ -1,5 +1,22 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: vidro ligado, desligado e ligado na mesma execução (`e5a7b7a`)
+
+Sem música, sem limitação térmica, 8 ciclos por cenário. Os ganchos continuam instalados com a chave desligada: mede o vidro, não a ausência do módulo.
+
+| | ligado | desligado | ligado |
+|---|---|---|---|
+| Central, ciclos: P95 / P99 (ms) | 61 / 81 | 57 / 77 | 53 / 85 |
+| Notificações, ciclos: P95 / P99 (ms) | 53 / 61 | **25 / 30** | 48 / 57 |
+| Tela inicial, tudo fechado: CPU da SystemUI | 11,2 % | **1,0 %** | 11,8 % |
+
+- **Central:** o travamento é o mesmo sem o vidro. O trace mostra recomposição do Compose (até 30 ms), primeiro desenho e a barra de navegação, da Samsung. O papel dos ganchos do módulo com a chave desligada não foi medido.
+- **Notificações:** o vidro dobra P95 e P99. A cada abertura os 12 cartões recriam o material no mesmo quadro (96 `GLASS_APPLIED` em 8 aberturas): um desenho de 40 ms, ~2,8 ms por cartão, contra ~0,05 ms de `glassDraw` com o material pronto. `applyShade` soma 10 a 14 ms na abertura.
+- 🔧 **`EdgePrograms`:** `new RuntimeShader` recompilava os mesmos programas para cada cartão (0,9 ms cada no computador). Agora são compilados uma vez. Pixels idênticos em teste por `HardwareRenderer`, com cartões intercalados e com uniforms sujos de propósito.
+- 🔧 **`HeaderToneController`:** quatro buscas na árvore do painel e oito buscas de id por nome, em cada uma de até seis passagens por abertura, viraram uma busca e ids guardados. Mesmo resultado, na mesma ordem.
+- ☐ **Aberto, tela inicial:** a captura de 8 Hz do tom roda com tudo fechado e usa 5,6 a 8,1 % de um núcleo, a maior parte dos ~11 %. Reduzi-la mexe na garantia de tom correto no primeiro quadro; precisa de validação visual.
+- ☐ **Falta:** repetir esta coleta com o APK novo.
+
 ## Atualização — 29/12/2026: terceira coleta no Galaxy, mesma versão (`e5a7b7a`)
 
 - **Repetição da segunda coleta, sem outra versão instalada:** notificações paradas com 1,7 % e depois 24,8 % de jank; ciclos das notificações 14,1 e 29,2 %; ciclos da central 16,8 e 20,3 %. A variação entre execuções é maior que a diferença atribuída antes às versões. **As melhoras de jank do bloco abaixo ficam sem valor de prova.**
