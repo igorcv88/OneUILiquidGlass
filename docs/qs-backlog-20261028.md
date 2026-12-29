@@ -21,6 +21,7 @@
 - 🔧 **Altura mínima** `debug.oulg.cardminheight` (80 dp = 240 px; 0 restaura o nativo), aplicada na medida de `NotificationContentView` (`CardHeightHooks`). Raio/altura 0,34, a proporção da referência do dono. A sobra vira margem igual em cima e embaixo.
 - 🔧 **Texto recolhido** do template padrão ocupa até 3 linhas em vez de uma; se o template cortar as linhas extras, a linha nativa é mantida (`CARD_HEIGHT_PASS lines=refused`).
 - 🔧 Vale para central, bloqueio e pop-up. Layouts personalizados sem o texto padrão mantêm a disposição nativa; o mínimo não se aplica ao resumo de grupo.
+- 🔧 **Geometria original logo após reiniciar** (28/12, Galaxy): os primeiros cartões nascem antes de a configuração do módulo chegar. `refreshCardShape` reaplica raio e altura quando ela chega ou muda (`CARD_SHAPE_REFRESH`); os dois controles também passam a valer sem reiniciar o SystemUI. ☐ Sem nova prova.
 - 🔧 **"More notifications" aberto com alturas misturadas** (28/12, Galaxy: 216 e 240 px lado a lado): filhos de grupo estavam excluídos, mas só voltavam ao nativo quando medidos de novo. Agora recebem o mínimo. ☐ Sem nova prova.
 - ☐ **Validação física:** cartões de uma e de várias linhas, expandir/recolher, arrastar, chegada de pop-up, quantidade de cartões no bloqueio e região de blur acompanhando a altura.
 

@@ -203,6 +203,53 @@ public class CardHeightTest {
         assertEquals(900, CardHeight.expanded(900, 216, 312, 312, 8));
     }
 
+    /** RoundableState's contract: the stored radius, and the view that applies it. */
+    static class RoundView extends View {
+        float applied;
+        State state;
+        RoundView(Context c) { super(c); }
+        public void applyRoundnessAndInvalidate() { applied = state.maxRadius; }
+    }
+    static class State {
+        float maxRadius;
+        final View targetView;
+        State(RoundView v, float px) { targetView = v; maxRadius = px; v.state = this; }
+    }
+
+    /** After a SystemUI start the first cards exist before the module knows it is on. */
+    @Test public void cardsMadeBeforeTheConfigurationTakeTheShapeOnRefresh() {
+        enabled = false;
+        float density = Resources.getSystem().getDisplayMetrics().density;
+        float own = 36f * density;
+        CardRadiusHooks radius = new CardRadiusHooks(() -> enabled);
+        RoundView v = new RoundView(context);
+        State state = new State(v, own);
+        assertEquals(own, radius.admit(state, own), 0f);
+        enabled = true;
+        assertEquals(1, radius.refresh());
+        assertEquals(Math.round(27f * density), v.applied, 0f);
+        assertEquals("nothing left to change", 0, radius.refresh());
+        enabled = false;
+        radius.refresh();
+        assertEquals(own, v.applied, 0f);
+    }
+
+    @Test public void earlyCardIsMeasuredAgainOnRefresh() {
+        enabled = false;
+        android.app.Activity host = org.robolectric.Robolectric.setupActivity(android.app.Activity.class);
+        Row row = new Row(context);
+        Content c = content(row, template(216, Gravity.TOP, 40), null);
+        host.setContentView(row);
+        pass(row);
+        assertEquals(216, c.getHeight());
+        enabled = true;
+        pass(row);
+        assertEquals("no measure without a request", 216, c.getHeight());
+        assertEquals(1, c.hooks.refresh());
+        pass(row);
+        assertEquals(MIN, c.getHeight());
+    }
+
     @Test public void radiusOnlyGoesDownAndZeroIsNative() {
         assertEquals(81f, CardHeight.radius(108f, 27f, 3f), 0f);
         assertEquals(48f, CardHeight.radius(108f, 5f, 3f), 0f);

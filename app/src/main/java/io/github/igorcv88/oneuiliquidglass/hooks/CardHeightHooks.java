@@ -7,6 +7,7 @@ import android.view.ViewParent;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -40,6 +41,8 @@ public final class CardHeightHooks {
     private final WeakHashMap<View, Fill> fills = new WeakHashMap<>();
     private final Set<String> logged = new HashSet<>();
     private final Set<String> groupLines = new HashSet<>();
+    /** Every content view measured so far, also while the module was off or not yet known to be on. */
+    private final WeakHashMap<View, Boolean> contents = new WeakHashMap<>();
     private int textId, columnId;
 
     /** The collapsed template's text line, held weakly: it is a descendant of the map's key. */
@@ -75,6 +78,13 @@ public final class CardHeightHooks {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { Probe.error("CARD_HEIGHT_INSTALL_FAILED", e); }
     }
 
+    /** Main thread. Measures the existing cards again under the current settings. */
+    int refresh() {
+        int asked = 0;
+        for (View v : new ArrayList<>(contents.keySet())) if (v != null) { v.requestLayout(); asked++; }
+        return asked;
+    }
+
     /** The native measure must see the native layout: its caps would otherwise squeeze the content. */
     void before(View content) {
         View collapsed = child(content, "mContractedChild");
@@ -90,6 +100,7 @@ public final class CardHeightHooks {
     }
 
     void after(View content, int heightSpec) throws ReflectiveOperationException {
+        contents.put(content, true);
         float density = content.getResources().getDisplayMetrics().density;
         int min = enabled.getAsBoolean() ? CardHeight.px(Tuning.get().cardMinHeight, density) : 0;
         if (min <= 0) { release(content); return; }
