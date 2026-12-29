@@ -133,6 +133,12 @@ Sem música, sem limitação térmica, 8 ciclos por cenário. Os ganchos continu
 
 - 🔧 ☐ **Hora, data e ícones de status brancos no branco:** só a operadora acompanhava o fundo no Galaxy. O controlador passa a pintar todas as Views com o mesmo id e inverte os ícones; `headertone` 1 por padrão. A cópia invisível é inferida da árvore. Se a hora seguir branca, conferir `HEADER_INK id=header_clock shown=`.
 
+- ✅ **Cartão claro demais em cena mista (29/12):** cartão sem refração admitida não repetia o escurecimento do painel (1,41× mais claro na captura). Corrigido para todo cartão com região própria. ☐ Com HDR na tela não há escurecimento, por decisão anterior; brilho excessivo nesse caso segue sem medição.
+
+- 🔧 ☐ **Pop-up embranquecido (29/12):** `sf.hclift` e `sf.hcneutral` passam a 0 por padrão (lente v0.71.0); valores salvos continuam valendo.
+- 🔧 ☐ **Letra preta em pilha mista (29/12):** com o escurecimento do painel disponível, a letra preta só vale se ler em todas as notificações; senão, abre com letra branca e painel escurecido. O clareamento cinza do cartão sob letra preta foi removido.
+- 🔧 ☐ **Letra preta sem necessidade (29/12):** a troca de tinta passa de 2,0:1 para 1,7:1, e o escurecimento do painel começa no mesmo ponto.
+
 ## Atualização — 28/12/2026: cor saturada presa nos cartões da central de notificações
 
 - **Evidência:** vídeo do dono (gravação a 120 fps): app laranja fechado com a central aberta; o fundo já é o app escuro e os cartões seguem com luz laranja por ~0,7 s antes de desbotar. Relato adicional: às vezes a cor nunca sai; frequente na Pasta Segura (usuário 150).
