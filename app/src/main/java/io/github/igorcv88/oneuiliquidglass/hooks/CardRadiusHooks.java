@@ -1,8 +1,8 @@
 package io.github.igorcv88.oneuiliquidglass.hooks;
 
 import android.content.res.Resources;
-import android.view.View;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -63,26 +63,44 @@ final class CardRadiusHooks {
     int refresh() {
         List<Map.Entry<Object, Float>> all = new ArrayList<>();
         synchronized (natives) { for (Map.Entry<Object, Float> e : natives.entrySet()) if (e.getKey() != null) all.add(Map.entry(e.getKey(), e.getValue())); }
-        int changed = 0;
-        try {
-            for (Map.Entry<Object, Float> e : all) {
-                Object state = e.getKey();
-                Field max = Reflect.field(state.getClass(), "maxRadius");
-                if (max == null) {
-                    // Field renamed on this firmware: the hooked setter turns the native value into ours.
-                    state.getClass().getMethod("setMaxRadius", float.class).invoke(state, e.getValue());
-                    changed++;
-                    continue;
-                }
-                float next = wanted(e.getValue());
-                if (max.getFloat(state) == next) continue;
-                max.setFloat(state, next);
-                changed++;
-                // What setMaxRadius does after storing the value.
-                Object view = Reflect.read(state, "targetView");
-                if (view instanceof View) Reflect.call(view, "applyRoundnessAndInvalidate");
+        int changed = 0, failed = 0;
+        for (Map.Entry<Object, Float> e : all) {
+            // One state that cannot be updated must not leave the ones after it in their old shape.
+            try { if (apply(e.getKey(), e.getValue())) changed++; }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError x) {
+                if (failed++ == 0) Probe.error("CARD_RADIUS_REFRESH_FAILED", x);
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { Probe.error("CARD_RADIUS_REFRESH_FAILED", e); }
+        }
+        Probe.log("CARD_RADIUS_REFRESH", "states=" + all.size() + " changed=" + changed + " failed=" + failed);
         return changed;
+    }
+
+    /**
+     * The state's owner is its {@code roundable}, not its {@code targetView}: for the header inside a
+     * card (NotificationHeaderViewWrapper) the target is a plain view that cannot apply a radius.
+     */
+    private boolean apply(Object state, float nativePx) throws ReflectiveOperationException {
+        float next = wanted(nativePx);
+        Field max = Reflect.field(state.getClass(), "maxRadius");
+        if (max != null && max.getFloat(state) == next) return false;
+        Method setter = null;
+        try { setter = state.getClass().getMethod("setMaxRadius", float.class); } catch (NoSuchMethodException absent) { }
+        if (setter != null) {
+            setter.setAccessible(true);
+            try { setter.invoke(state, next); }
+            // The setter is hooked and took this value for the native one.
+            finally { synchronized (natives) { natives.put(state, nativePx); } }
+            return true;
+        }
+        if (max == null) throw new NoSuchFieldException("maxRadius");
+        max.setFloat(state, next);
+        Object owner = Reflect.read(state, "roundable");
+        if (owner == null) owner = Reflect.read(state, "targetView");
+        if (owner == null) throw new NoSuchFieldException("roundable");
+        // getMethod also finds the interface's default implementation.
+        Method apply = owner.getClass().getMethod("applyRoundnessAndInvalidate");
+        apply.setAccessible(true);
+        apply.invoke(owner);
+        return true;
     }
 }

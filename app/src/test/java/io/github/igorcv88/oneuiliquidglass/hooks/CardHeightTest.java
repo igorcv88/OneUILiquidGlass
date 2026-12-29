@@ -234,6 +234,55 @@ public class CardHeightTest {
         assertEquals(own, v.applied, 0f);
     }
 
+    /** NotificationHeaderViewWrapper: the state's target is a plain view, its roundable is not one. */
+    static class HeaderState {
+        float maxRadius;
+        final View targetView;
+        final HeaderWrapper roundable;
+        HeaderState(View v, HeaderWrapper w, float px) { targetView = v; roundable = w; maxRadius = px; w.state = this; }
+        public void setMaxRadius(float px) { maxRadius = px; roundable.applyRoundnessAndInvalidate(); }
+    }
+    static class HeaderWrapper {
+        float applied;
+        HeaderState state;
+        public void applyRoundnessAndInvalidate() { applied = state.maxRadius; }
+    }
+    /** A state nothing can be applied to. */
+    static class BrokenState { float maxRadius; }
+
+    @Test public void statesWithoutARoundableViewDoNotStopTheOthers() {
+        enabled = false;
+        float density = Resources.getSystem().getDisplayMetrics().density;
+        float own = 36f * density;
+        CardRadiusHooks radius = new CardRadiusHooks(() -> enabled);
+        java.util.List<RoundView> cards = new java.util.ArrayList<>();
+        java.util.List<HeaderWrapper> headers = new java.util.ArrayList<>();
+        java.util.List<Object> keep = new java.util.ArrayList<>();
+        // The map has no order: enough of each that some card follows a header in any of them.
+        for (int i = 0; i < 20; i++) {
+            RoundView v = new RoundView(context);
+            HeaderWrapper w = new HeaderWrapper();
+            BrokenState broken = new BrokenState();
+            broken.maxRadius = own;
+            for (Object state : new Object[]{new State(v, own), new HeaderState(new View(context), w, own), broken}) {
+                radius.admit(state, own);
+                keep.add(state);
+            }
+            cards.add(v);
+            headers.add(w);
+        }
+        enabled = true;
+        radius.refresh();
+        float lowered = Math.round(27f * density);
+        for (RoundView v : cards) assertEquals(lowered, v.applied, 0f);
+        for (HeaderWrapper w : headers) assertEquals(lowered, w.applied, 0f);
+        enabled = false;
+        radius.refresh();
+        for (RoundView v : cards) assertEquals(own, v.applied, 0f);
+        for (HeaderWrapper w : headers) assertEquals(own, w.applied, 0f);
+        assertEquals(60, keep.size());
+    }
+
     @Test public void earlyCardIsMeasuredAgainOnRefresh() {
         enabled = false;
         android.app.Activity host = org.robolectric.Robolectric.setupActivity(android.app.Activity.class);
