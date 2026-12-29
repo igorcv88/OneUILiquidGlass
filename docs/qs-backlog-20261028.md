@@ -1,5 +1,15 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: primeira coleta por função no Galaxy (`c0979cd`)
+
+- **Coleta "depois", sem "antes":** 13 cenários, simpleperf e `Perf`; módulo confirmado como `0.1.135-pr268+gc0979cd533`. Música tocando (SoundCloud) o tempo todo e **`debug.oulg.trace=1` ligado**. Não há comparação direta com a versão anterior, e o laudo original não registra o estado do trace.
+- ✅ **O laço de cor não aparece mais:** 0 linhas `QS_CENTRAL_CHROMA_ROUTE` em 15 s com a central parada; 0 a 30 redesenhos por abertura nos ciclos. Não prova que ele ocorria no travamento relatado.
+- **Ainda não aprovado:** abrir e fechar a central com 20 % de jank, P95 48 ms, P99 81 ms; notificações com 27 %; SystemUI com 58–60 % de CPU na tela inicial.
+- **Trace, custo próprio do módulo:** `FrameTrace.describe` leva 8,2 dos 12,0 pontos de `State.onPreDraw` com a central parada; `ROW_FRAME` é a linha mais frequente nos ciclos (13 787 em 43 s). Só roda com o trace ligado.
+- **Mídia, código da Samsung:** quatro atualizações de mídia por segundo, e cada uma extrai de novo a paleta da mesma capa (`WallpaperColors.fromBitmap`: 16–19 % dos ciclos da SystemUI). Nenhum gancho do módulo está nesse caminho. A onda da barra de progresso é desenhada a cada quadro; é a candidata ao redesenho a ~120 fps com a central parada, sem prova.
+- 🔧 **`oulg-shadetone` (7–8 % dos ciclos; 11 % de um núcleo na tela inicial):** a captura compartilhada de 8 Hz era lida duas vezes, tinha todas as amostras ordenadas e era refeita mesmo sem mudança na tela. `GridReducer` lê uma vez, seleciona o percentil sem ordenar tudo e reaproveita o resultado quando os pixels, a geometria e o blur são os mesmos. Igualdade bit a bit com a redução completa verificada em teste; cadência, escala e decisões não mudam.
+- ☐ **Falta medir:** a mesma coleta com o trace desligado, com e sem música, e a versão anterior como base.
+
 ## Atualização — 29/12/2026: laço de redesenho com a central aberta
 
 - **Relato e evidência:** laudo do dono com `lag-diagnostic.txt`: SystemUI a 180 % de CPU, 1,26 milhão de minor faults em 26 s, 46 % de quadros com jank (P50 29 ms, P95 77 ms). O custo da SystemUI não caiu quando o Instagram caiu para 8–32 %. A coleta não tem CPU por thread nem framestats: não atribui custo a funções.
