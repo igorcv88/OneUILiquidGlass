@@ -23,7 +23,7 @@ public final class LockedPullBlur {
      * Share of the panel's full radius from which the open shade's own look (no region) is due: under
      * 3 % of the sharp backdrop is left, and a panel settling a pixel short still ends the hold.
      */
-    private static final float FULL_SHARE = 0.97f;
+    static final float FULL_SHARE = 0.97f;
     /** Sharp share above which the region blurs like the resting lock-screen card's; below, it eases out. */
     private static final double LEAK_WHOLE = 0.5;
 

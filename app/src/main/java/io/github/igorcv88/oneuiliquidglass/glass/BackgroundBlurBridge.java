@@ -116,11 +116,23 @@ public final class BackgroundBlurBridge implements Backdrop {
     public boolean followLockedPull(int fullPx) throws ReflectiveOperationException {
         panelFullPx = fullPx;
         if (!built || wakeParked || !lockedPull) return false;
+        // The body light follows the panel too (lockedBodyWeight), also while the region holds its radius.
+        float weight = lockedBodyWeight();
+        boolean changed = weight != pullWeight;
+        pullWeight = weight;
         int before = shownPx;
-        if (lockedPullPx() == pullPx) return false;
+        if (lockedPullPx() == pullPx) return changed;
         update(lastPx, lastTint, lastRadii);
-        return shownPx != before;
+        return changed || shownPx != before;
     }
+    private float pullWeight;
+    /** The share of the lock screen's body light this card still shows during a pull (LockedPullBody); 0 outside one. */
+    public float lockedBodyWeight() {
+        if (!lockedPull || !lensMode || lens || keyguard || pill || nowBar || Tuning.get().live) return 0f;
+        return LockedPullBody.weight(ShadePanelState.SHADE.appliedRadius(), LOCKED_PULL_START, panelFullPx);
+    }
+    /** LockedShadeTone.PULL_RADIUS: the panel radius past which the card takes the shade's surface. */
+    public static final int LOCKED_PULL_START = 4;
     /** What the last build took from {@link #lockedPullPx()}. */
     private int pullPx;
     private int lastPx, lastTint;

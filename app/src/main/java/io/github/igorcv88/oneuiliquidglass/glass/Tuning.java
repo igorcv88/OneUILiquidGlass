@@ -420,6 +420,8 @@ public final class Tuning {
     public final int sfOptics;
     /** The compositor lens' blur disc on a resting lock-screen card, px (LockedPullBlur). */
     public final float kgDisc;
+    /** The light the compositor's lock-screen material puts on a card's body (LockedPullBody). */
+    public final LockedPullBody kgBody;
     /**
      * Unlocked-shade refraction, experimental (debug.oulg.shaderefract, default off): unlocked Notification
      * Shade cards carry profile 2 with a blur region of {@link #shadeRefractRadius} px, which a
@@ -698,7 +700,15 @@ public final class Tuning {
         qsGlint = clamp(number("qs.glint", 0f), 0f, 1f);
         shadeScaleVeil = Math.round(Math.max(0f, Math.min(255f, number("shadescaleveil", 115f))));
         sfOptics = Math.round(clamp(number("sf.optics", 0f), 0f, 1000f));
-        kgDisc = LockedPullBlur.disc(sfRefract && sfOptics > 0, LockedPullBlur.clear((int) number("sf.kgclear", 0f), kgLens >= 0f ? kgLens : sfLens),
+        boolean kgClear = LockedPullBlur.clear((int) number("sf.kgclear", 0f), kgLens >= 0f ? kgLens : sfLens);
+        kgBody = !sfRefract || sfOptics <= 0 ? LockedPullBody.none() : kgClear
+                ? LockedPullBody.clear(finiteClamp(number("sf.kcveil", 0.04f), 0f, 0.2f, 0.04f), finiteClamp(number("sf.kclevel", 0.85f), 0.1f, 0.85f, 0.85f),
+                        finiteClamp(number("sf.kcknee", 0f), 0f, 0.6f, 0f), finiteClamp(number("sf.kcdim", 0f), 0f, 0.3f, 0f),
+                        finiteClamp(number("sf.kclift", 0f), 0f, 2f, 0f))
+                : LockedPullBody.base(finiteClamp(number("sf.kgflat", 0.50f), 0f, 1f, 0.50f), finiteClamp(number("sf.kgflatcap", 0.22f), 0f, 1f, 0.22f),
+                        finiteClamp(number("sf.kglevel", 0.85f), 0f, 1f, 0.85f), finiteClamp(number("sf.kgtone", 0f), 0f, 1f, 0f),
+                        finiteClamp(number("sf.kgcoredim", 0f), 0f, 1f, 0f));
+        kgDisc = LockedPullBlur.disc(sfRefract && sfOptics > 0, kgClear,
                 finiteClamp(number("sf.kccore", 24f), 0f, 48f, 24f), finiteClamp(number("sf.kgcore", 80f), 0f, 128f, 80f),
                 finiteClamp(number("sf.kgcorecap", 48f), 0f, 128f, 48f), finiteClamp(number("sf.kgblur", 1f), 0f, 2f, 1f));
         shadeRefract = number("shaderefract", 0f) >= 1f;

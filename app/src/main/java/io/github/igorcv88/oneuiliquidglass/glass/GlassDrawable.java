@@ -327,6 +327,9 @@ public final class GlassDrawable extends Drawable {
                 BodyLift.limitHighlights(next, BodyLift.luma(bodyGrey[0], bodyGrey[1], bodyGrey[2]));
             }
         }
+        // The shade pulled over the lock screen: the lock material's body light leaves with the panel's blur.
+        if (backdrop instanceof BackgroundBlurBridge)
+            Tuning.get().kgBody.blend(underBody, ((BackgroundBlurBridge) backdrop).lockedBodyWeight(), next);
         System.arraycopy(next, 0, bodyLight, 0, 3);
         if (easing) { if (bodyInvalidator != null) bodyInvalidator.run(); else invalidateSelf(); }
         else if (!bodyReported && Probe.trace) {
