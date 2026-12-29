@@ -1804,6 +1804,7 @@ public final class HeadsUpHooks {
                 this::mediaCompositionChanged, this::applyShadeMediaRim); }
         catch (RuntimeException | LinkageError e) { Probe.error("MEDIA_ART_INSTALL_FAILED", e); }
         installBlurGuard();
+        BlurRegionOrder.install();
         installTouchSignal();
         installTextColorGuard();
         // A child row with its own glass keeps its own tone; one drawn inside its group's card
@@ -3376,6 +3377,8 @@ public final class HeadsUpHooks {
     private void setPanelEngaged(boolean engaged) {
         if (engaged != panelEngaged) {
             panelEngaged = engaged;
+            // Kept through an unlock under the open shade: the cards are still listed before the panel.
+            if (!engaged) BlurRegionOrder.setActive(false);
             // Synchronous: the clock moves in the pull's first frame (round 12).
             io.github.igorcv88.oneuiliquidglass.clock.ClockHooks.onShadeOverLock(LockedShadeTone.clockFrozen(barState, panelEngaged));
             main.post(this::panelEngagedChanged);
@@ -5927,7 +5930,8 @@ public final class HeadsUpHooks {
             if (pill || !shadeOverLock()) return false;
             Tuning t = Tuning.get();
             return LockedShadeTone.holdsLock(true, false, mediaRow(row.get()), lockFlag(".enabled"),
-                    lockFlag(".feature.lens.enabled"), t.live, t.sfRefract && t.sfOptics > 0);
+                    lockFlag(".feature.lens.enabled"), t.live,
+                    t.sfRefract && t.sfOptics > 0 && BlurRegionOrder.installed());
         }
         /** The bar this card's material is resolved for (HeadsUpHooks.surfaceBar, or the lock screen's while held). */
         Integer cardBar() { return LockedShadeTone.heldBar(holdsLock(), surfaceBar()); }
@@ -6395,6 +6399,7 @@ public final class HeadsUpHooks {
             boolean lens = feature("lens") && !pill && Eligibility.lens(sb, shadeExpanded, keyguard);
             boolean pull = !pill && !lens && shadeOverLock() && lockFlag(".feature.lens.enabled");
             boolean held = holdsLock();
+            if (held) BlurRegionOrder.setActive(true);
             if (barState != null && (barState == Eligibility.BAR_KEYGUARD || barState == Eligibility.BAR_SHADE_LOCKED)) {
                 String route = "bar=" + barState + " surfaceBar=" + sb + " expanded=" + shadeExpanded + " rowKeyguard=" + keyguard
                         + " lens=" + lens + " lockOptics=" + kgSurface + " held=" + held + " shared=" + sharedBackdrop();
