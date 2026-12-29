@@ -334,6 +334,8 @@ public final class GlassDrawable extends Drawable {
     private boolean lockedBodyLight(long now, float[] next) {
         if (!(backdrop instanceof BackgroundBlurBridge)) return false;
         BackgroundBlurBridge bridge = (BackgroundBlurBridge) backdrop;
+        // The held lens lights the card itself; the light is only due when an unlock takes that lens away.
+        if (bridge.lockHeld()) { lockBodyAt = now; return false; }
         boolean locked = bridge.lockedBody();
         if (locked) lockBodyAt = now;
         // Back on the lock screen the compositor lights the card: nothing is left here.

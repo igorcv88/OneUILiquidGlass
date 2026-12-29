@@ -112,6 +112,10 @@ public final class BackgroundBlurBridge implements Backdrop {
         lockedPull = on; panelFullPx = fullPx;
     }
     private boolean pullChanged;
+    /** The card keeps the lock screen's lens through the pull and the open shade (LockedShadeTone.holdsLens). */
+    private boolean lockHeld;
+    public void setLockHeld(boolean on) { lockHeld = on; }
+    public boolean lockHeld() { return lockHeld; }
     /** The panel's blur moved during a pull: the region follows in the same frame. Returns whether it changed. */
     public boolean followLockedPull(int fullPx) throws ReflectiveOperationException {
         panelFullPx = fullPx;

@@ -161,4 +161,12 @@ public class LockedShadeToneTest {
         org.junit.Assert.assertEquals(0f, LockedShadeTone.bodyWeight(Float.NaN, true), 0f);
         org.junit.Assert.assertEquals(0f, LockedShadeTone.bodyWeight(0f, true), 0f);
     }
+
+    /** 28/12/2026: the card keeps one material from the lock screen to the open shade over it. */
+    @Test public void lockLensIsHeldOnlyWhereTheCompositorLightsTheCard() {
+        assertTrue(LockedShadeTone.holdsLens(true, false, true));
+        assertFalse("rest or unlocked", LockedShadeTone.holdsLens(false, false, true));
+        assertFalse("media player", LockedShadeTone.holdsLens(true, true, true));
+        assertFalse("no compositor lens", LockedShadeTone.holdsLens(true, false, false));
+    }
 }

@@ -35,6 +35,18 @@ final class LockedShadeTone {
         return bar == Eligibility.BAR_KEYGUARD && panelEngaged;
     }
 
+    /**
+     * Whether a card keeps the lock screen's compositor lens while the shade is pulled and open over the
+     * lock screen: one material from rest to open. Handing it to the shade's changed blur, refraction,
+     * body light and edge in one frame, and the app cannot reproduce the compositor's light, which is per
+     * pixel (28/12/2026 captures: +10 codes over dark water, -6 over a light shirt, a wider lit edge).
+     * The region blurs the panel's image again, so the panel's own blur still builds up under the lens.
+     * Only where that lens owns the card's light and edge; the media player keeps its approved look.
+     */
+    static boolean holdsLens(boolean pull, boolean mediaRow, boolean compositorOwns) {
+        return pull && !mediaRow && compositorOwns;
+    }
+
     /** The shade is open over the lock screen with its blur on, not a pull on its way (bar 1). */
     static boolean restsOpen(Integer bar, int nativeRadius) {
         return bar != null && bar == Eligibility.BAR_SHADE_LOCKED && engagedRadius(nativeRadius);

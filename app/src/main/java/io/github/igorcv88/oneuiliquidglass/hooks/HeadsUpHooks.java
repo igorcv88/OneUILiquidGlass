@@ -5770,7 +5770,9 @@ public final class HeadsUpHooks {
                     // In the unlocked shade a partly transparent region turned whiter, not fainter (a
                     // white pill as the card faded): there it is whole or gone (shadefadecut).
                     Integer fbar = surfaceBar();
-                    float cut = fbar != null && fbar == Eligibility.BAR_SHADE ? fadeCut(Tuning.get()) : 0f;
+                    // A card that kept the lock screen's lens fades like on the lock screen, continuously.
+                    boolean lockHeld = compBridge != null && compBridge.lockHeld();
+                    float cut = fbar != null && fbar == Eligibility.BAR_SHADE && !lockHeld ? fadeCut(Tuning.get()) : 0f;
                     // R4: a refracting card's region fades with the card, and through the panel's departure.
                     boolean continuous = fbar != null && fbar == Eligibility.BAR_SHADE && compBridge != null && compBridge.continuousFade();
                     float departure = compBridge != null ? compBridge.regionDeparture() : 1f;
@@ -6240,6 +6242,8 @@ public final class HeadsUpHooks {
             // Its region replaces the panel's colour: the panel's need dim goes on over it, unchanged.
             // A card that does not refract already shows the dimmed panel.
             if (shadeGlass && cardRefracting && needDimCards > 0) fill = needDimCards << 24;
+            // The lock screen's lens held over the lock screen keeps the lock card's own fill.
+            if (compBridge != null && compBridge.lockHeld()) fill = dark ? spec.darkFill : spec.lightFill;
             glass.setEdgeDiffusion(NotificationEdgeLineGain.selectDiffusion(!pill, popup, lock,
                     NotificationEdgeLineGain.compositorShadeLight(tn.sfRefract, tn.shadeTone, tn.sfShadeRim, cardRefracting),
                     tn.shadeDiffuse), tn.shadeDiffReach);
@@ -6375,9 +6379,19 @@ public final class HeadsUpHooks {
             boolean kgSurface = !pill && Eligibility.keyguardOptics(sb,
                     Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"), shadeExpanded);
             boolean lens = feature("lens") && !pill && Eligibility.lens(sb, shadeExpanded, keyguard);
+            boolean pull = !pill && !lens && shadeOverLock() && io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
+                    "surface." + MaterialResolver.configKey(MaterialResolver.Surface.KEYGUARD) + ".feature.lens.enabled");
+            boolean held = false;
+            if (compBridge != null && pull) {
+                Tuning t = Tuning.get();
+                boolean tagged = SemBlurBridge.tagProfile(true, true) == 1 && SemBlurBridge.reliableTag(shape()[0]);
+                held = LockedShadeTone.holdsLens(true, mediaRow(r),
+                        !t.live && Eligibility.compositorOwnsEdge(tagged, t.sfOptics >= 9, true, true, t.kgSharedOptics));
+                if (held) { lens = true; kgSurface = true; }
+            }
             if (barState != null && (barState == Eligibility.BAR_KEYGUARD || barState == Eligibility.BAR_SHADE_LOCKED)) {
                 String route = "bar=" + barState + " surfaceBar=" + sb + " expanded=" + shadeExpanded + " rowKeyguard=" + keyguard
-                        + " lens=" + lens + " lockOptics=" + kgSurface + " shared=" + sharedBackdrop();
+                        + " lens=" + lens + " lockOptics=" + kgSurface + " held=" + held + " shared=" + sharedBackdrop();
                 if (!route.equals(lastLockedShadeRoute)) {
                     lastLockedShadeRoute = route;
                     Probe.log("SHADE_LOCKED_ROUTE", "viewId=" + Integer.toHexString(r == null ? 0 : System.identityHashCode(r)) + " " + route);
@@ -6408,11 +6422,10 @@ public final class HeadsUpHooks {
             boolean unlockedShade = !pill && barState != null && barState == Eligibility.BAR_SHADE
                     && Boolean.TRUE.equals(shadeExpanded) && !Boolean.TRUE.equals(Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"));
             if (compBridge != null) {
-                boolean pull = !pill && !lens && shadeOverLock() && io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
-                        "surface." + MaterialResolver.configKey(MaterialResolver.Surface.KEYGUARD) + ".feature.lens.enabled");
                 try {
                     compBridge.setUnlockedShade(unlockedShade);
                     compBridge.setLockedPull(pull, panelFullRadius());
+                    compBridge.setLockHeld(held);
                     compBridge.setOptics(kgSurface, lens);
                 }
                 catch (ReflectiveOperationException | RuntimeException e) { Probe.error("BLUR_DRAWABLE_LENS_FAILED", e); }
