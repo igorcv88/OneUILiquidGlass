@@ -1,5 +1,21 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: mesma coleta com `EdgePrograms` (`2de215d`)
+
+Sem música, sem limitação térmica, 8 ciclos. SystemUI reiniciada antes; 8 cartões por abertura, contra 12 na coleta anterior.
+
+| | ligado | desligado | ligado |
+|---|---|---|---|
+| Notificações, ciclos: P95 / P99 (ms) | 25 / 34 | 21 / 24 | 25 / 32 |
+| Central, ciclos: P95 / P99 (ms) | 61 / 85 | 61 / 73 | 57 / 73 |
+| Tela inicial, tudo fechado: CPU da SystemUI | 12,7 % | 1,4 % | 12,8 % |
+
+- ✅ **Notificações:** o vidro acrescentava 23 a 28 ms ao P95; agora 4 ms. Parte vem de haver menos cartões, então o custo por cartão é a comparação justa: criação mais primeiro desenho de 2,8 para 1,0 ms (`glassDraw` de 1,18 para 0,11 ms), numa abertura de cada trace.
+- ✅ **`shade`:** picos de 5,5 a 13,6 ms para 3,4 a 7,4 ms por abertura (busca única do cabeçalho; a SystemUI recém-iniciada pode contribuir).
+- **Imagem:** capturas paradas das notificações e da central sem diferença visível no material. Não cobre a animação.
+- ☐ **Central:** sem melhora, e igual com o vidro desligado. Falta separar os ganchos do módulo do código da Samsung.
+- ☐ **Tela inicial:** a captura de 8 Hz continua (`oulg-shadetone` 7,3 a 7,7 %).
+
 ## Atualização — 29/12/2026: vidro ligado, desligado e ligado na mesma execução (`e5a7b7a`)
 
 Sem música, sem limitação térmica, 8 ciclos por cenário. Os ganchos continuam instalados com a chave desligada: mede o vidro, não a ausência do módulo.
