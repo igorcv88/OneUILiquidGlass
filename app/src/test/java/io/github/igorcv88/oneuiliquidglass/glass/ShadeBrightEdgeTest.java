@@ -12,12 +12,19 @@ public class ShadeBrightEdgeTest {
     }
 
     @Test public void preservesDarkAndMiddleAndEasesIntoBrightOptics() {
-        assertEquals(0f, ShadePerceptualPolicy.brightEdge(.25f, .75f, .55f), 0f);
-        assertEquals(0f, ShadePerceptualPolicy.brightEdge(.52f, .78f, .55f), 0f);
-        float moderate = ShadePerceptualPolicy.brightEdge(.557f, .779f, .55f);
+        assertEquals(0f, ShadePerceptualPolicy.brightEdge(.25f, .55f), 0f);
+        assertEquals("the approved colourful wallpaper", 0f, ShadePerceptualPolicy.brightEdge(.40f, .55f), 0f);
+        float moderate = ShadePerceptualPolicy.brightEdge(.50f, .55f);
         assertTrue(moderate > 0f && moderate < 1f);
-        assertTrue(ShadePerceptualPolicy.brightEdge(.567f, .728f, .55f) > moderate);
-        assertEquals(1f, ShadePerceptualPolicy.brightEdge(1f, 1f, .55f), 0f);
+        assertTrue(ShadePerceptualPolicy.brightEdge(.52f, .55f) > moderate);
+        assertEquals("a uniform orange", 1f, ShadePerceptualPolicy.brightEdge(.554f, .55f), 0f);
+        assertEquals(1f, ShadePerceptualPolicy.brightEdge(1f, .55f), 0f);
+    }
+
+    /** The line's light is scaled into the room each channel has, not cut at a ceiling (a wide plateau). */
+    @Test public void theBrightLineIsScaledNotCut() {
+        assertFalse(LiquidGlassShader.SOURCE.contains("min(float3(optics.rgb), margin"));
+        assertTrue(LiquidGlassShader.SOURCE.contains("float3(optics.rgb) * margin * 0.90"));
     }
 
     @Test public void whiteAndRecordedModerateLightKeepDarkInkWithMinimumVeil() {

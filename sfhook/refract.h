@@ -639,7 +639,10 @@ struct oulg_profile { float core; int taps; float ramp; float sat; float tone; f
 // 32: defaults only. The shade field's srband is 1.0 and sramp 0.45 (were 0.60 and 0.30): the
 //     displacement was smaller than the blur it moved and could not be seen. With explicit
 //     srband/sramp the generated GLSL is that of 31.
-#define OULG_OPTICS_VERSION "32"
+// 33: the structure operator runs on the panel only. A card's region blurs the image below it, the
+//     panel's blur with the operator already applied; the card's own pass pulled every dark area
+//     towards its context a second time, adding the same grey to R, G and B. srstruct 0: that of 32.
+#define OULG_OPTICS_VERSION "33"
 static const struct oulg_profile OULG_PROFILES_DEFAULT[OULG_PROFILES] = {
     {OULG_CORE_DEFAULT, OULG_HU_TAPS_DEFAULT, OULG_HU_RAMP_DEFAULT, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 1.0f, 0.0f, 1.0f,
      OULG_HU_BLOOM_DEFAULT, 0.0f, 0.0f, OULG_HU_BODYLENS_DEFAULT, 1.0f, OULG_HU_EDGE_DEFAULT,
@@ -1843,7 +1846,6 @@ static int oulg_lib_into(char *out, size_t cap, int external, int debug, const s
     if (!external && !oulg_append(out, cap, &at, OULG_FS_TONE_FMT, (double) p[2].cap, (double) p[2].lift)) return 0;
     if (!external && oulg_struct_on(cl) && !oulg_struct_text(out, cap, &at, cl)) return 0;
     if (!external && oulg_tonemap_on(cl) && !oulg_append(out, cap, &at, "%s", OULG_FS_REGIONAL_TONE)) return 0;
-    size_t shadeAt = at;
     if (!external && oulg_shade_on(cl) && cl->sfilter == 0 && !oulg_shade_rim(cl)) {
         int ok = oulg_tonemap_on(cl)
             ? oulg_append(out, cap, &at, OULG_FS_SHADE_NATIVE_TM_FMT, 1.0 - (double) cl->sdim, oulg_shade_diag(cl))
@@ -1856,7 +1858,6 @@ static int oulg_lib_into(char *out, size_t cap, int external, int debug, const s
             : oulg_append(out, cap, &at, OULG_FS_SHADE_RIM_FMT, (double) cl->srim, oulg_shade_diag(cl), 1.0 - (double) cl->sdim);
         if (!ok) return 0;
     }
-    if (!external && oulg_struct_on(cl) && !oulg_struct_patch_shade(out, cap, &at, shadeAt)) return 0;
     if (!external && oulg_shade_on(cl) && cl->sfilter != 0
         && !(oulg_append(out, cap, &at, OULG_FS_DISC_FMT, 2, OULG_SHADE_TAPS, OULG_SHADE_TAPS)
              && oulg_append(out, cap, &at, OULG_FS_SHADE_FMT, oulg_shade_diag(cl), 1.0 - (double) cl->sdim))) return 0;

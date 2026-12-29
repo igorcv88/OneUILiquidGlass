@@ -2,7 +2,7 @@
 
 ## Atualização — 28/12/2026: central desbloqueada, refração e contraste
 
-- 🔧 ☐ **Central desbloqueada: refração visível e escurecimento só no painel (28/12):** optics 32 (`srband` 1,0, `sramp` 0,45), cartão a 10 px, troca da tinta antes de escurecer (`ShadeInkPolicy.RESCUE`), escurecimento automático do painel como último recurso (`ShadeNeedDim`), medido sob o texto das notificações. Conferir no aparelho: fundo laranja, branco, preto e misto; abertura, fechamento e gesto lateral para o QS sem degrau de brilho entre cartão e painel.
+- 🔧 ☐ **Central desbloqueada: refração visível e escurecimento só no painel (28/12):** optics 32 (`srband` 1,0, `sramp` 0,45), cartão a 10 px, troca da tinta antes de escurecer (`ShadeInkPolicy.RESCUE`), escurecimento automático do painel como último recurso (`ShadeNeedDim`), medido sob o texto das notificações. Segunda captura ❌ (borrão acinzentado): optics 33 tira a segunda passada da supressão de estruturas nos cartões e o "Brilho do corpo" dos refrativos desbloqueados. ✅ Contraste adaptativo aprovado. 🔧 Linha superior grossa em fundo claro corrigida (`brightEdge`). Conferir no aparelho: fundo laranja, branco, preto e misto; abertura, fechamento e gesto lateral para o QS sem degrau de brilho entre cartão e painel.
 
 ## Atualização — 28/12/2026: cor saturada presa nos cartões da central de notificações
 

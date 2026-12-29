@@ -14,8 +14,14 @@
   - `ShadeNeedDim`: se nenhuma tinta única resolve, preto no painel até o texto branco chegar a ~3:1 na notificação que mais precisa. O cartão refrativo repete o mesmo nível, porque sua região substitui a cor do painel; sem isso ficaria mais claro que o fundo e ilegível. Some conforme o QS ocupa o painel. Uma amostra isolada não o liga; mudanças levam 450 ms.
   - `RegionalTone.FIELD_DIM` não é mais enviado; o preto de 4 % saiu dos cartões refrativos (mídia mantida).
 - **Limites:** cena mista (notificações sobre branco e sobre preto ao mesmo tempo) ainda escurece o painel inteiro, porque a tinta é uma só. Valores salvos vencem os novos padrões.
-- **Não alterado:** o clareamento em fundo escuro (17/21/28 → 33/39/50) é compatível com `shadebodylift` perto de 1; inferência, valor salvo não lido. O contorno duplo não foi atribuído.
-- **☐ Sem prova física:** nada deste bloco foi visto no Galaxy.
+- **Não atribuído:** o contorno duplo.
+- **Segunda captura (28/12, `o:32 st:1`, `paneldim` 0, blur próprio 0):** ❌ resta um borrão acinzentado. Duas capturas com o mesmo fundo e a pilha deslocada ~62 px (de 923) dão o mesmo pixel com e sem cartão: +19/+15/+13 nos tons escuros, ~0 nos claros; o melhor ajuste é um borrão de σ ≈ 70 px mais uma luz constante de ~+17.
+  - A supressão de estruturas rodava duas vezes: no painel e de novo no cartão, que lê a imagem do painel. Optics 33 (lente v0.70.0): só no painel.
+  - `shadebodylift` soma uma cor única, da média da tela inteira, em todo cartão; em 0,25 a conta dá +14 a +17. Os cartões refrativos da central desbloqueada não a recebem mais; bloqueio e mídia mantidos.
+  - A divisão exata entre as duas parcelas é inferência do ajuste, não medida isolada.
+- ✅ **Contraste adaptativo** (troca de tinta e escurecimento) aprovado pelo dono no Galaxy (28/12).
+- **Linha grossa em fundo claro (28/12):** no branco o limite da luz da borda era um corte (`min`), que achatava o pico num platô de 9–12 px; no laranja uniforme ele quase não atuava (dependia de p90 acima da média) e a soma saturava em amarelo. 🔧 A luz agora é multiplicada pelo espaço livre de cada canal, com peso só pela média (`brightEdge`: 0 até 0,45, 1 em 0,55), e a faixa angular ao lado da linha cai 80 %. Fundo médio ou escuro: borda igual.
+- **☐ Sem prova física:** optics 33 não foi visto no Galaxy.
 
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 

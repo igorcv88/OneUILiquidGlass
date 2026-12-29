@@ -247,7 +247,10 @@ public final class LiquidGlassShader {
             }
             if (brightShade > 0.0) {
                 float3 margin = 1.0 - clamp(brightShadeUnder + bodyLight, 0.0, 1.0);
-                optics.rgb = half3(mix(float3(optics.rgb), min(float3(optics.rgb), margin * 0.55), brightShade));
+                // Scaled into what each channel has left, never cut at it: a cut turned the thin
+                // line's peak into a flat band 9-12 px wide over white, and added light clipped to
+                // yellow over orange (28/12/2026 captures).
+                optics.rgb = half3(mix(float3(optics.rgb), float3(optics.rgb) * margin * 0.90, brightShade));
             }
             if (edgePremulSafe > 0.5) {
                 // Diagnostic: preserve RGB light but satisfy premultiplied RGBA (rgb <= alpha).

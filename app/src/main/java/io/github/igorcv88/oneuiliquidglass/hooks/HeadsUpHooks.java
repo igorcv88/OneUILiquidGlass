@@ -795,6 +795,13 @@ public final class HeadsUpHooks {
                 + " material=" + material.style() + "/" + Integer.toHexString(material.veil));
     }
 
+    /**
+     * The unlocked shade's refractive cards take no body light: one colour, from the whole screen's mean,
+     * added alike over every card. Over a dark area of a mixed backdrop it is a grey veil (28/12/2026
+     * captures: +15 to +20 codes on dark blue, none on the light areas).
+     */
+    private static boolean noBodyLight(Tuning t) { return t.shadeRefract && t.sfShadeRefract; }
+
     private ShadePerceptualPolicy.Model shadeModel() {
         Tuning t = Tuning.get();
         boolean lightInk = ShadeTone.lightText();
@@ -803,7 +810,7 @@ public final class HeadsUpHooks {
         if (t.semAlpha >= 0) tint = (t.semAlpha << 24) | (tint & 0x00ffffff);
         shadeHdrRatio = hdrSdrRatio();
         return new ShadePerceptualPolicy.Model(lightInk, tint, lightInk ? spec.shadeDarkFill : spec.shadeLightFill,
-                t.shadeCap, t.shadeLift, t.veilMax, t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain,
+                t.shadeCap, t.shadeLift, t.veilMax, !lockedShadeOpening() && noBodyLight(t) ? 0f : t.shadeBodyLift, true, t.shadeBodyNeutralGain, t.shadeBodyChromaGain,
                 t.shadeHdr ? ShadePerceptualPolicy.displayDim(shadeHdrRatio) : 1f);
     }
 
@@ -5116,6 +5123,7 @@ public final class HeadsUpHooks {
             float chromaGain = unlockedShade ? io.github.igorcv88.oneuiliquidglass.glass.ShadeChroma.gain(bodyBackdrop,
                     tn.shadeBodyNeutralGain, tn.shadeBodyChromaGain) : 1f;
             lift *= chromaGain;
+            if (unlockedShade && noBodyLight(tn) && !mediaRow(row.get())) lift = 0f;
             glass.setEdgeChromaGains(unlockedShade ? tn.shadeEdgeNeutralGain : 1f, unlockedShade ? tn.shadeEdgeChromaGain : 1f);
             long now = android.os.SystemClock.uptimeMillis();
             boolean opening = shade && shadeOpenAt != 0 && now - shadeOpenAt < BODY_OPENING_MS;
@@ -5128,7 +5136,7 @@ public final class HeadsUpHooks {
             // (MaterialResolver.exactLight); unmeasured, they assume DEFAULT_UNDER.
             glass.setMeasuredUnder(shade && bodyMeasured ? bodyBackdrop : null);
             glass.setShadeBrightEdge(shade && appliedShadeDecision != null && !lockedShadeOpening()
-                    ? ShadePerceptualPolicy.brightEdge(bodyMeanLuma, bodyBright, tn.shadeCap) : 0f);
+                    ? ShadePerceptualPolicy.brightEdge(bodyMeanLuma, tn.shadeCap) : 0f);
             boolean textOnly = ramp == io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable.TEXT_ONLY;
             if ((ramp >= 0f || textOnly) && (shade || max > 0f)) {
                 View b = background.get();

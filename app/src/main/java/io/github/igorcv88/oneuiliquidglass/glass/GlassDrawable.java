@@ -493,11 +493,13 @@ public final class GlassDrawable extends Drawable {
             if (!drawHdrEdge(canvas, bounds) && shader != null && !compositorLit) {
                 edgeUniforms(shader, bounds);
                 canvas.drawRect(rect, paint);
-                if (shadeBrightEdge > 0f && edgeRoute(false).plus) {
+                // Only over a near-white body, where an added line has almost nothing left to show with.
+                float white = Math.min(1f, Math.max(0f, (BodyLift.luma(underBody[0], underBody[1], underBody[2]) - .70f) / .15f));
+                if (shadeBrightEdge * white > 0f && edgeRoute(false).plus) {
                     brightBoundary.setStyle(Paint.Style.STROKE);
                     brightBoundary.setStrokeWidth(GlassSpec.hairPx(spec.hairDp, density));
                     brightBoundary.setColor(0xff202020);
-                    brightBoundary.setAlpha(Math.min(255, Math.round(alpha * shadeBrightEdge * .085f * edgeChromaFactor())));
+                    brightBoundary.setAlpha(Math.min(255, Math.round(alpha * shadeBrightEdge * white * .085f * edgeChromaFactor())));
                     canvas.drawPath(clip, brightBoundary);
                 }
                 if (!reportedEdgeDraw && Probe.trace) {
@@ -668,7 +670,8 @@ public final class GlassDrawable extends Drawable {
         float bright = s == shader && route.plus ? shadeBrightEdge : 0f;
         s.setFloatUniform("diffuseGain", diffuseGain * (1f - .75f * bright) * edgeGain);
         s.setFloatUniform("diffuseReach", diffuseReach * (1f - .5f * bright));
-        s.setFloatUniform("decor", edgeEnabled ? (live ? t.liveOptics : 1f) : 0f);
+        // The angular band beside the line thickened it over the top left third on a bright backdrop.
+        s.setFloatUniform("decor", edgeEnabled ? (live ? t.liveOptics : 1f - .8f * bright) : 0f);
         s.setFloatUniform("live", edgeModelUniform(live, directionalCornerWrap));
         s.setFloatUniform("sheen", edgeEnabled && live ? t.liveSheen : 0f);
         // Match the approved Control Center rim: no duplicate opposed arc.
