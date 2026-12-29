@@ -5193,7 +5193,8 @@ public final class HeadsUpHooks {
                     !lightGlass, tn.shadeCap, opening || shadeOpticsQuick, hidden == null);
             // The premultiplied routes compensate the light against this card's measured backdrop
             // (MaterialResolver.exactLight); unmeasured, they assume DEFAULT_UNDER.
-            glass.setMeasuredUnder(shade && bodyMeasured ? bodyBackdrop : null);
+            // A held card is the lock screen's, which assumes it too.
+            glass.setMeasuredUnder(shade && bodyMeasured && !holdsLock() ? bodyBackdrop : null);
             glass.setShadeBrightEdge(shade && bodyMeasured && !lockedShadeOpening() ? tn.shadeCap : 0f);
             boolean textOnly = ramp == io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable.TEXT_ONLY;
             if ((ramp >= 0f || textOnly) && (shade || max > 0f)) {
@@ -5572,7 +5573,7 @@ public final class HeadsUpHooks {
             View v = background.get(), sr = row.get();
             if (v == null || sr == null || pill || compBridge == null || !compBridge.continuousFade()
                     || !v.isAttachedToWindow() || !v.isShown()) return Float.NaN;
-            Integer fbar = surfaceBar();
+            Integer fbar = cardBar();
             if (fbar == null || fbar != Eligibility.BAR_SHADE) return Float.NaN;
             if (groupChild(sr) && (Math.abs(sr.getScaleX() - 1f) > 0.005f || Math.abs(sr.getScaleY() - 1f) > 0.005f)) return Float.NaN;
             if (exit.leaving(now) || Math.abs(sr.getTranslationX()) >= 1f) return Float.NaN;
@@ -5597,7 +5598,7 @@ public final class HeadsUpHooks {
             applyP3Mode(mode, phase, p3Enabled);
         }
         void applyHdrEdge(float ratio) {
-            if (glass != null && glass.setHdrEdgeRatio(MaterialResolver.hdrRatio(surfaceBar(), pill, ratio))) invalidate();
+            if (glass != null && glass.setHdrEdgeRatio(MaterialResolver.hdrRatio(cardBar(), pill, ratio))) invalidate();
         }
         /**
          * The lock screen takes the shared premultiplied program in every colour mode, decided by
@@ -5605,7 +5606,7 @@ public final class HeadsUpHooks {
          */
         boolean applySurfaceRoute() {
             if (glass == null) return false;
-            boolean keyguard = MaterialResolver.surface(surfaceBar(), pill, isHeadsUp(), shadeExpanded)
+            boolean keyguard = MaterialResolver.surface(cardBar(), pill, isHeadsUp(), shadeExpanded)
                     == MaterialResolver.Surface.KEYGUARD;
             if (keyguard) glass.setMeasuredUnder(null);
             boolean changed = glass.setKeyguardSurface(keyguard);
@@ -5615,7 +5616,7 @@ public final class HeadsUpHooks {
         void applyP3Mode(int mode, String phase, boolean p3Enabled) {
             if (glass == null) return;
             applySurfaceRoute();
-            boolean compat = MaterialResolver.p3Compat(surfaceBar(), pill, p3Enabled, mode);
+            boolean compat = MaterialResolver.p3Compat(cardBar(), pill, p3Enabled, mode);
             // composeGlass draws this drawable by hand: the background View is its callback but
             // not a verified host, so invalidateSelf() is dropped. Re-record the owner in place
             // (R5 6.1: the edge of a visible pop-up never followed a 7 -> 9 switch).
@@ -5628,10 +5629,10 @@ public final class HeadsUpHooks {
                     || p3LastCompat == null || p3LastCompat != compat) {
                 View v = background.get();
                 // One resolved route per change: the surface x chroma matrix read on the device.
-                float ratio = MaterialResolver.hdrRatio(surfaceBar(), pill, displayRatio);
+                float ratio = MaterialResolver.hdrRatio(cardBar(), pill, displayRatio);
                 MaterialResolver.Edge route = glass.edgeRouteForLog();
                 Probe.log("MATERIAL_ROUTE", "phase=" + phase
-                        + " surface=" + MaterialResolver.surface(surfaceBar(), pill, isHeadsUp(), shadeExpanded)
+                        + " surface=" + MaterialResolver.surface(cardBar(), pill, isHeadsUp(), shadeExpanded)
                         + " chroma=" + MaterialResolver.chroma(mode, ratio)
                         + " edge=" + route + " blend=" + route.blendName()
                         + " composition=" + route.composition + " barState=" + barState);
@@ -5743,7 +5744,7 @@ public final class HeadsUpHooks {
                 View sr = row.get();
                 // The shade scales every top-level row while it closes, and the lock screen the row under
                 // the finger: suspending those turned their region off and on (Eligibility.suspendScaled).
-                Integer sbar = surfaceBar();
+                Integer sbar = cardBar();
                 boolean stacked = !pill && sr != null
                         && Eligibility.suspendScaled(groupChild(sr), sbar, sr.getScaleX(), sr.getScaleY());
                 if (stacked != this.stacked) {
@@ -5769,10 +5770,8 @@ public final class HeadsUpHooks {
                     float shown = CardExit.shown(a, leaving, exitAlpha);
                     // In the unlocked shade a partly transparent region turned whiter, not fainter (a
                     // white pill as the card faded): there it is whole or gone (shadefadecut).
-                    Integer fbar = surfaceBar();
-                    // A card that kept the lock screen's lens fades like on the lock screen, continuously.
-                    boolean lockHeld = compBridge != null && compBridge.lockHeld();
-                    float cut = fbar != null && fbar == Eligibility.BAR_SHADE && !lockHeld ? fadeCut(Tuning.get()) : 0f;
+                    Integer fbar = cardBar();
+                    float cut = fbar != null && fbar == Eligibility.BAR_SHADE ? fadeCut(Tuning.get()) : 0f;
                     // R4: a refracting card's region fades with the card, and through the panel's departure.
                     boolean continuous = fbar != null && fbar == Eligibility.BAR_SHADE && compBridge != null && compBridge.continuousFade();
                     float departure = compBridge != null ? compBridge.regionDeparture() : 1f;
@@ -5862,7 +5861,7 @@ public final class HeadsUpHooks {
                 if (!pill) {
                     if (Eligibility.textTone(enabled, glass != null, glass != null && glass.failed(), eligible)) safeTone(v);
                     else if (Tuning.get().orphanDraw && surfaceEnabled() && feature("tonemap") && enabled && Boolean.TRUE.equals(shadeExpanded) && shadeScene != null && toneOpen != shadeOpens
-                            && surfaceBar() != null && surfaceBar() == Eligibility.BAR_SHADE) {
+                            && cardBar() != null && cardBar() == Eligibility.BAR_SHADE) {
                         // A row with no card of its own (a minimised group's) takes the scene's tone at
                         // its own first draw: orphanTone only reaches rows shown when the capture
                         // lands, and these appeared later and stayed white until its 300 ms pass.
@@ -5919,6 +5918,23 @@ public final class HeadsUpHooks {
             return !enabled && !Probe.trace && glass == null && !swapped && !nativePending && !exit.held()
                     && veilRamp == null && Boolean.FALSE.equals(lastEligible);
         }
+        private boolean lockFlag(String name) {
+            return io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
+                    "surface." + MaterialResolver.configKey(MaterialResolver.Surface.KEYGUARD) + name);
+        }
+        /** This card stays the lock screen's while the shade is pulled or open over it (LockedShadeTone.holdsLock). */
+        boolean holdsLock() {
+            if (pill || !shadeOverLock()) return false;
+            Tuning t = Tuning.get();
+            return LockedShadeTone.holdsLock(true, false, mediaRow(row.get()), lockFlag(".enabled"),
+                    lockFlag(".feature.lens.enabled"), t.live, t.sfRefract && t.sfOptics > 0);
+        }
+        /** The bar this card's material is resolved for (HeadsUpHooks.surfaceBar, or the lock screen's while held). */
+        Integer cardBar() { return LockedShadeTone.heldBar(holdsLock(), surfaceBar()); }
+        /** The row's keyguard flag as this card's material reads it. */
+        Boolean rowKeyguard(View r) {
+            return LockedShadeTone.heldRow(holdsLock(), Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock());
+        }
         String configSurface() { return MaterialResolver.configKey(backdropSurface()); }
         boolean surfaceEnabled() { return io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag("surface." + configSurface() + ".enabled"); }
         boolean feature(String name) { return io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag("surface." + configSurface() + ".feature." + name + ".enabled"); }
@@ -5957,7 +5973,7 @@ public final class HeadsUpHooks {
             // a traversal late (applied after the draw that requested it) and swapped material when
             // it turned into a shade card.
             if (t.live) return true;
-            Integer sb = surfaceBar();
+            Integer sb = cardBar();
             if (t.kgBlurPath == 1 && t.sfRefract && sb != null
                     && (sb == Eligibility.BAR_KEYGUARD || sb == Eligibility.BAR_SHADE_LOCKED)) return true;
             if (huDrawablePath()) return true;
@@ -5995,7 +6011,7 @@ public final class HeadsUpHooks {
             // The compositor refracts these cards itself: keep the live Samsung blur, no capture.
             // LSPosed-only: a capture lands frames late, so the rim lagged motion behind the card.
             if (Tuning.get().sfRefract || Tuning.get().live) return false;
-            Boolean keyguard = LockedShadeTone.rowKeyguard(Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock());
+            Boolean keyguard = rowKeyguard(r);
             if (!Eligibility.captureSurface(Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"), keyguard, shadeExpanded)) return false;
             switch (mode) {
                 case "grid": return true;
@@ -6176,7 +6192,7 @@ public final class HeadsUpHooks {
                 int p3Mode = colorModeFor(v, pill, false);
                 if (p3Enabled && Eligibility.locked(barState) && p3Mode < 0)
                     refreshLockedP3("cardCreate", true);
-                boolean p3Compat = MaterialResolver.p3Compat(surfaceBar(), pill, p3Enabled, p3Mode);
+                boolean p3Compat = MaterialResolver.p3Compat(cardBar(), pill, p3Enabled, p3Mode);
                 applyP3Mode(p3Mode, "cardCreate", p3Enabled);
                 glassWindow = new WeakReference<>(v.getWindowToken());
                 Object root = compBridge == null ? null : viewRoot(v);
@@ -6242,8 +6258,6 @@ public final class HeadsUpHooks {
             // Its region replaces the panel's colour: the panel's need dim goes on over it, unchanged.
             // A card that does not refract already shows the dimmed panel.
             if (shadeGlass && cardRefracting && needDimCards > 0) fill = needDimCards << 24;
-            // The lock screen's lens held over the lock screen keeps the lock card's own fill.
-            if (compBridge != null && compBridge.lockHeld()) fill = dark ? spec.darkFill : spec.lightFill;
             glass.setEdgeDiffusion(NotificationEdgeLineGain.selectDiffusion(!pill, popup, lock,
                     NotificationEdgeLineGain.compositorShadeLight(tn.sfRefract, tn.shadeTone, tn.sfShadeRim, cardRefracting),
                     tn.shadeDiffuse), tn.shadeDiffReach);
@@ -6303,14 +6317,14 @@ public final class HeadsUpHooks {
             View r = row.get();
             if (r == null || Tuning.get().shadeBlur && feature("per_card_blur")) return false;
             return Eligibility.sharedBackdrop(shadeExpanded,
-                    LockedShadeTone.rowKeyguard(Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock()), surfaceBar());
+                    rowKeyguard(r), cardBar());
         }
         /** Whether the card is a pop-up or lockscreen card (lens surface) rather than a shade card. */
         /** This card's backdrop surface, the one owner of its per-surface parameters (MaterialResolver). */
         MaterialResolver.Surface backdropSurface() {
             View r = row.get();
-            return MaterialResolver.backdropSurface(surfaceBar(), pill, shadeExpanded,
-                    r == null ? null : LockedShadeTone.rowKeyguard(Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock()));
+            return MaterialResolver.backdropSurface(cardBar(), pill, shadeExpanded,
+                    r == null ? null : rowKeyguard(r));
         }
         boolean lensSurface() {
             MaterialResolver.Surface s = backdropSurface();
@@ -6325,7 +6339,7 @@ public final class HeadsUpHooks {
          */
         void updateLens(View v) {
             View r = row.get();
-            Boolean keyguard = r == null ? null : LockedShadeTone.rowKeyguard(Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock());
+            Boolean keyguard = r == null ? null : rowKeyguard(r);
             Boolean headsUp = r == null ? null : Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp");
             boolean want = feature("lens") && Tuning.get().liveLens && !pill && !Boolean.TRUE.equals(keyguard)
                     && barState != null && barState == Eligibility.BAR_SHADE
@@ -6372,23 +6386,15 @@ public final class HeadsUpHooks {
         }
         void refreshLens() {
             View r = row.get();
-            Boolean keyguard = LockedShadeTone.rowKeyguard(Reflect.bool(r, "isOnKeyguard", "mOnKeyguard"), shadeOverLock());
-            Integer sb = surfaceBar();
+            Boolean keyguard = rowKeyguard(r);
+            Integer sb = cardBar();
             // The pill is plain light glass: no lens, no compositor material.
             // Round 11: over the lock screen with the shade open, the unlocked shade's (surfaceBar).
             boolean kgSurface = !pill && Eligibility.keyguardOptics(sb,
                     Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"), shadeExpanded);
             boolean lens = feature("lens") && !pill && Eligibility.lens(sb, shadeExpanded, keyguard);
-            boolean pull = !pill && !lens && shadeOverLock() && io.github.igorcv88.oneuiliquidglass.config.ConfigClient.flag(
-                    "surface." + MaterialResolver.configKey(MaterialResolver.Surface.KEYGUARD) + ".feature.lens.enabled");
-            boolean held = false;
-            if (compBridge != null && pull) {
-                Tuning t = Tuning.get();
-                boolean tagged = SemBlurBridge.tagProfile(true, true) == 1 && SemBlurBridge.reliableTag(shape()[0]);
-                held = LockedShadeTone.holdsLens(true, mediaRow(r),
-                        !t.live && Eligibility.compositorOwnsEdge(tagged, t.sfOptics >= 9, true, true, t.kgSharedOptics));
-                if (held) { lens = true; kgSurface = true; }
-            }
+            boolean pull = !pill && !lens && shadeOverLock() && lockFlag(".feature.lens.enabled");
+            boolean held = holdsLock();
             if (barState != null && (barState == Eligibility.BAR_KEYGUARD || barState == Eligibility.BAR_SHADE_LOCKED)) {
                 String route = "bar=" + barState + " surfaceBar=" + sb + " expanded=" + shadeExpanded + " rowKeyguard=" + keyguard
                         + " lens=" + lens + " lockOptics=" + kgSurface + " held=" + held + " shared=" + sharedBackdrop();
