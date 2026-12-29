@@ -1,5 +1,13 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: terceira coleta no Galaxy, mesma versão (`e5a7b7a`)
+
+- **Repetição da segunda coleta, sem outra versão instalada:** notificações paradas com 1,7 % e depois 24,8 % de jank; ciclos das notificações 14,1 e 29,2 %; ciclos da central 16,8 e 20,3 %. A variação entre execuções é maior que a diferença atribuída antes às versões. **As melhoras de jank do bloco abaixo ficam sem valor de prova.**
+- ✅ **O que se repete:** `oulg-shadetone` em 3,3 % na tela inicial e 2,8 % com a central parada (11,1 e 10,3 % antes de `GridReducer`); tela inicial em 42 e 49 % de CPU, contra 60 % com trace.
+- **Aberto:** P99 dos ciclos em 77 a 89 ms nas três coletas. Nos piores quadros, metade do tempo é a thread principal já ocupada antes do quadro. O código medido do módulo passou de 8,3 ms em 4 quadros desta coleta (máximo 31 ms); não explica sozinho o jank, mas só cobre os trechos instrumentados.
+- **Inválido:** o teste sem música (a reprodução continuou).
+- ☐ **Próxima medida:** chave geral ligada, desligada e ligada na mesma execução, com perfil da thread principal e trace do Perfetto. Os ganchos continuam instalados com a chave desligada: mede o vidro, não a ausência do módulo.
+
 ## Atualização — 29/12/2026: segunda coleta no Galaxy (`e5a7b7a`, trace desligado)
 
 - **Parte válida (01 a 06 e 13), música tocando, contra `c0979cd` com trace:** tela inicial 59,8 → 48,6 % de CPU; notificações paradas 122 → 93 %, jank 7,7 → 1,7 %; ciclos da central 126 → 102 %, jank 20,0 → 16,8 %, P95 48 → 42 ms; ciclos das notificações 115 → 92 %, jank 26,9 → 14,1 %, P95 48 → 36 ms. O P99 não melhorou (81 e 89 ms). Correção e trace desligado mudaram juntos: a parcela de cada um não está separada, e o aparelho estava mais quente (SKIN 42 °C contra 37 °C).
