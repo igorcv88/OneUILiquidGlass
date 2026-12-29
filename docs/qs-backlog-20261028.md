@@ -1,5 +1,16 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: laço de redesenho com a central aberta
+
+- **Relato e evidência:** laudo do dono com `lag-diagnostic.txt`: SystemUI a 180 % de CPU, 1,26 milhão de minor faults em 26 s, 46 % de quadros com jank (P50 29 ms, P95 77 ms). O custo da SystemUI não caiu quando o Instagram caiu para 8–32 %. A coleta não tem CPU por thread nem framestats: não atribui custo a funções.
+- **Defeito encontrado no código, reproduzido em teste no host:** o vigia de cor do QS compara a rota com cada contêiner a cada 33 ms. Um contêiner vinculado que não é desenhado (outra página do paginador, por exemplo) nunca fica igual, e cada amostra redesenhava **todos** os contêineres e gravava uma linha `QS_CENTRAL_CHROMA_ROUTE` enquanto a central ficasse aberta. Introduzido em #257 (`5936336`), ampliado em #258 (`61e2dbf`). No teste: 300 amostras, 300 redesenhos de um contêiner que já estava certo.
+- 🔧 **Correção (`ChromaRedraw`, APK-only):** só o contêiner desatualizado é invalidado, na hora, com até 4 repetições espaçadas. Troca de cor (sRGB/P3/HDR) continua chegando a todos na mesma amostra. Shader, uniforms, cadência de 33 ms e tolerância não mudaram.
+- 🔧 O laço podia mascarar um bloco sem região própria cujo detalhe em pop-up some por alfa: agora ele é regravado uma vez, no quadro em que deixa de ser coberto.
+- 🔧 `P3DisplayProbe` guarda os `Method`/`Field`; os valores seguem lidos a cada amostra.
+- **Instrumentação:** `QS_COLOR_WATCH` (uma linha por abertura: amostras e redesenhos); `debug.oulg.perf=1` ganhou `qsEdgeRefresh`, `qsOptics` e `cardHeight`.
+- ☐ **Sem prova física:** falta confirmar que o laço ocorria no Galaxy durante o travamento, quanto do custo era dele, e o antes/depois de desempenho e de imagem.
+- ☐ **Suspeitos não alterados, à espera de medida:** remedição dos cartões em `CardHeightHooks` (#261, #264); dois vigias de cor simultâneos com a central aberta (~60 consultas/s ao SurfaceFlinger); alocações por quadro em `State.onPreDraw`; captura a 8 Hz do `CaptureHub`.
+
 ## Atualização — 28/12/2026: cartão sem desfoque ao puxar a central sobre o bloqueio
 
 - **Evidência:** quatro capturas do dono (18:35): cartão com vidro desfocado em repouso; durante o arrasto lento, sem desfoque algum sobre o papel de parede ainda nítido; no fim, correto sobre o painel desfocado.
