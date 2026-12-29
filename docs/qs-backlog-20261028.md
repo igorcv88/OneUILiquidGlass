@@ -10,6 +10,11 @@
 - 🔧 **Pedido do dono (28/12):** a central sobre o bloqueio usa o mesmo clareamento das notificações do bloqueio, do puxão até aberta, no lugar do `shadebodylift` (que segue valendo só na central desbloqueada). O limite de `shadecap` para texto claro não se aplica ali, como já não se aplica no bloqueio. Ao desbloquear com a central aberta, passa ao brilho próprio dela em transição.
 - **Limites:** só no caminho do drawable (`shadeblurpath=1`, padrão) e fora do modo `liveblur`; com `panelblurcap=0` não há compensação. O contorno continua trocando para os da central no início do gesto; a refração do bloqueio também sai ali.
 - ☐ **Validação física:** arrasto lento parado no meio, arrasto rápido, soltar antes de abrir, recolher a central aberta, cartão recém-chegado.
+## Atualização — 28/12/2026: central desbloqueada, refração e contraste
+
+- 🔧 ☐ **Central desbloqueada: refração visível e escurecimento só no painel (28/12):** optics 32 (`srband` 1,0, `sramp` 0,45), cartão a 10 px, troca da tinta antes de escurecer (`ShadeInkPolicy.RESCUE`), escurecimento automático do painel como último recurso (`ShadeNeedDim`), medido sob o texto das notificações. Segunda captura ❌ (borrão acinzentado): optics 33 tira a segunda passada da supressão de estruturas nos cartões e o "Brilho do corpo" dos refrativos desbloqueados. ✅ Contraste adaptativo aprovado. ✅ Corpo aprovado. ❌ Primeira correção da linha grossa sem efeito ; 🔧 causa achada (cobertura do alfa passava de 1 em `exactLight`) e corrigida. Conferir no aparelho: fundo laranja, branco, preto e misto; abertura, fechamento e gesto lateral para o QS sem degrau de brilho entre cartão e painel.
+
+- 🔧 ☐ **Hora, data e ícones de status brancos no branco:** só a operadora acompanhava o fundo no Galaxy. O controlador passa a pintar todas as Views com o mesmo id e inverte os ícones; `headertone` 1 por padrão. A cópia invisível é inferida da árvore. Se a hora seguir branca, conferir `HEADER_INK id=header_clock shown=`.
 
 ## Atualização — 28/12/2026: cor saturada presa nos cartões da central de notificações
 
