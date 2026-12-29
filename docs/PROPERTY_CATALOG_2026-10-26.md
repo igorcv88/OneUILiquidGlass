@@ -103,7 +103,7 @@ O interruptor `sfrefract` **não comprova** que o binário nativo foi carregado:
 | `shadediffreach` | 48 | 4–48 px | Central de notificações sem lente na central: alcance (px) da difusão da borda Java |
 | `shadebodylift` | 0.25 | 0–2 | Central de notificações (bloqueada e desbloqueada): brilho do corpo, máximo da curva do sf.kclift sobre o corpo medido do cartão, adaptativo à luminância local do fundo (média e p90 da faixa do cartão), sem alterar a opacidade |
 | `textswap` | 1 | booleano | Troca cor do texto em material claro/escuro oposto ao tema |
-| `headertone` | 0 | booleano | Ajusta relógio/data/operadora da central ao fundo |
+| `headertone` | 1 | booleano | Ajusta relógio/data/operadora/ícones de status da central ao fundo |
 | `icontone` | 1 | booleano | Ajusta ícone monocromático da notificação ao texto |
 | `iconmode` | 1 | inteiro 0–3 | 0 desliga, 1 trata sistema e serviços, 2 também aplicativos com ícone original verificado, 3 força todos os ícones de aplicativo elegíveis |
 | `iconcardsize` | 0.76 | 0.40–1 | Tamanho do desenho dentro do slot das notificações (pop-up, bloqueio e central) |

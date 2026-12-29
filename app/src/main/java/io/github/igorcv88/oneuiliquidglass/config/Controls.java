@@ -572,7 +572,7 @@ public final class Controls {
                 .help("Luminância mínima do fundo sob texto escuro antes de o véu clarear.")
                 .show(DIDACTIC, Channel.VEIL));
         put(c("headertone", "Ajustar relógio e data").fmt(Format.TOGGLE).in(COLOR, ADV).on(SH)
-                .help("O relógio, a data e a operadora da central seguem o tom do fundo.")
+                .help("O relógio, a data, a operadora e os ícones de status da central seguem o tom do fundo.")
                 .show(BEHAV, Channel.NONE));
         put(c("icontone", "Ajustar ícone pequeno").fmt(Format.TOGGLE).in(COLOR, ADV).all()
                 .help("O ícone monocromático da notificação acompanha a cor do texto.")

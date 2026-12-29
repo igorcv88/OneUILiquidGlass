@@ -223,8 +223,8 @@
     "Define o limite de luminância para clarear o fundo sob texto escuro."
   ],
   "headertone": [
-    "Adapts the shade clock, date, and carrier text to the background.",
-    "Adapta o relógio, a data e a operadora da central ao fundo."
+    "Adapts the shade clock, date, carrier text, and status icons to the background.",
+    "Adapta o relógio, a data, a operadora e os ícones de status da central ao fundo."
   ],
   "icontone": [
     "Matches monochrome notification icons to the text color.",

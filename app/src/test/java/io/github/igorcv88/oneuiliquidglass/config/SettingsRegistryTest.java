@@ -197,7 +197,7 @@ public class SettingsRegistryTest {
             {"semalpha", "0"},
             {"shadelightglass", "0.18"},
             {"livedarkfill", "0"},
-            {"headertone", "0"},
+            {"headertone", "1"},
             {"paneldim", "0"},
             {"panelblurcap", "70"},
             {"headergap", "7"},

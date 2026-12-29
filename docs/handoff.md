@@ -26,7 +26,11 @@
 - **Causa da linha grossa (código mais render):** nas rotas pré-multiplicadas (`HDR_EDGE_SOURCE`, `SOURCE` com luz de corpo, `MaterialResolver.exactLight`), a cobertura `A = (E − U·a)/(1 − U)` não parava em 1 antes de somar `U·(A − a)` à luz; só o alfa final era cortado. Com o vermelho do fundo em 0,93, uma luz de 0,25 dava A = 3,6 e branco puro. O shader real, renderizado no host sobre 238/121/58, repete a captura: flancos amarelos e platô 255/255/255. A rota usada no aparelho é inferida por essa assinatura, não lida de um log.
 - **🔧 Correção (só APK):** A limitado a 1. `brightEdge` passa a valer em todas as rotas, com o fundo suavizado de cada desenho. No render, o laranja passa de branco para 243/163/119 no pico; fundo escuro idêntico. Sobre branco o contorno do app quase some; resta a borda do compositor (`sf.srrim`).
 - **Alcance:** o limite de A vale também para bloqueio, pop-ups e QS, que usam o mesmo programa; só muda pixels em que A passava de 1 (fundo claro ou saturado).
-- **☐ Sem prova física:** a segunda correção da linha.
+- **Hora, data e ícones brancos no branco (28/12):** com "Ajustar relógio e data" ligado, só a operadora ficou preta no Galaxy.
+  - Árvore do Galaxy: hora e data visíveis são `TextView` (`header_clock`, `header_date`) dentro de `qs_frame`; os ícones ficam em `shade_header_system_icons`, com a bateria em Compose.
+  - Causa (inferência): `findViewById` devolve só a primeira View com o id, e há um irmão invisível antes do cabeçalho. A operadora tem outro pai. O log enviado foi gravado sem `HEADER_INK`, portanto não prova a cópia.
+  - 🔧 O controlador pinta todas as Views com o id e mede só as visíveis; os ícones são invertidos por matriz de cor no pai, preservando o croma. Limites do cabeçalho do QS (0,75/0,65) sobre o painel já escurecido. `headertone` 1 por padrão; valor salvo vence. O rodapé fica só com `Foreground`.
+- **☐ Sem prova física:** a segunda correção da linha; hora, data e ícones.
 
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 

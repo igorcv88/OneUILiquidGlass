@@ -13,7 +13,7 @@
     <string name="control_description_energysurfaces">Quais superfícies voltam ao visual nativo quando a política suspende o vidro.</string>
     <string name="control_description_energythreshold">O vidro é suspenso quando a bateria chega a esse nível ou fica abaixo dele.</string>
     <string name="control_description_headergap">Ajusta o espaço entre o cabeçalho e o título das notificações expandidas.</string>
-    <string name="control_description_headertone">Adapta o relógio, a data e a operadora da central ao fundo.</string>
+    <string name="control_description_headertone">Adapta o relógio, a data, a operadora e os ícones de status da central ao fundo.</string>
     <string name="control_description_hublurpath">Seleciona onde o desfoque do pop-up é desenhado com a lente dinâmica; para comparar o fundo residual.</string>
     <string name="control_description_hufadecut">Define a opacidade do pop-up a partir da qual a lente e o desfoque aparecem durante a entrada.</string>
     <string name="control_description_huoptics">Seleciona o material da lente dinâmica nos pop-ups.</string>

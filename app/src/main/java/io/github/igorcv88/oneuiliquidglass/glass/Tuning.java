@@ -654,7 +654,7 @@ public final class Tuning {
         kgRim = clamp(number("kgrim", 2f), 0f, 4f);
         kgGlint = clamp(number("kgglint", 0.10f), 0f, 1f);
         textSwap = number("textswap", 1f) >= 1f;
-        headerTone = number("headertone", 0f) >= 1f;
+        headerTone = number("headertone", 1f) >= 1f;
         iconTone = number("icontone", 1f) >= 1f;
         iconMode = io.github.igorcv88.oneuiliquidglass.config.NotificationIconPolicy.mode(number("iconmode", 1f));
         notificationIconScale = clamp(number("iconcardsize", .76f), .40f, 1f);

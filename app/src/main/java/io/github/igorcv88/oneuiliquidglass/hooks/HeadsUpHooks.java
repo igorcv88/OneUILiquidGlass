@@ -2305,7 +2305,6 @@ public final class HeadsUpHooks {
             }, 700);
         }
         for (State st : stateSnapshot()) st.invalidate();
-        headerTone(grid);
         orphanTone();
         View anchor = panelView == null ? null : panelView.get();
         int gen = shadeOpens;
@@ -2322,6 +2321,8 @@ public final class HeadsUpHooks {
             dimByNeed = false;
             panelDim(shadeConfigEnabled() && Tuning.get().textSwap && shadeSwap());
         }
+        // After the dim: the header is judged over the panel as it will be shown.
+        headerTone(grid);
         scheduleResample(lockedOpening ? RESAMPLE_MS : unlockedResampleInterval(now));
     }
     /**
@@ -2998,7 +2999,7 @@ public final class HeadsUpHooks {
         boolean textOn=textFlag==null?t.textSwap:!"0".equals(textFlag);
         if(!shadeConfigEnabled()||!headerOn||!textOn){restoreHeader();return;}
         composeHeader(grid);
-        if(pv!=null)headerInk.update(pv.getRootView(),grid);
+        if(pv!=null)headerInk.update(pv.getRootView(),grid,!panelDim?0f:dimByNeed?needDim.target():t.panelDim);
     }
     /** Republish on a material/configuration decision, never just because another sample arrived. */
     private void updateShadeGrid(ToneGrid grid, String source, boolean light) {
@@ -3098,6 +3099,8 @@ public final class HeadsUpHooks {
         if (shadePolicy.opticalRevision() != appliedOpticalRevision) applyShadeOptics(grid);
         else for (State st : stateSnapshot()) st.inkPass();
         if (reliable && !inkState.switchPending()) needDim(cards, false);
+        // The header has its own band and decision: it follows every sample, not only a card change.
+        headerTone(grid);
     }
 
     /** This opening's panel dim follows the light text's need (needDim), not the fixed paneldim. */

@@ -13,7 +13,7 @@
     <string name="control_description_energysurfaces">Which surfaces return to the native look when the policy pauses the glass.</string>
     <string name="control_description_energythreshold">The glass pauses when the battery reaches this level or drops below it.</string>
     <string name="control_description_headergap">Adjusts the space between the header and title of expanded notifications.</string>
-    <string name="control_description_headertone">Adapts the shade clock, date, and carrier text to the background.</string>
+    <string name="control_description_headertone">Adapts the shade clock, date, carrier text, and status icons to the background.</string>
     <string name="control_description_hublurpath">Selects where pop-up blur is drawn with the dynamic lens; for comparing the residual backdrop.</string>
     <string name="control_description_hufadecut">Sets the pop-up opacity from which its lens and blur appear while it slides in.</string>
     <string name="control_description_huoptics">Selects the dynamic lens material used on pop-ups.</string>
