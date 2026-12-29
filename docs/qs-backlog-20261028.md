@@ -1,5 +1,12 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: conversão de cor da captura compartilhada
+
+- **Causa:** no perfil do Galaxy, `Bitmap.getPixels` é ~90 % de `ShadeTone.grid`: converte para sRGB os ~70 mil pixels de cada captura, 8 vezes por segundo, só para descobrir que nada mudou.
+- 🔧 **`GridReducer`:** compara os bytes brutos do bitmap e converte apenas as linhas entre a primeira e a última que mudaram. Mesmo resultado bit a bit em teste, com bitmaps sRGB e P3 reais. No computador, 0,02 ms para ler bruto contra 1,4 ms para converter.
+- **Cadência mantida em 8 Hz.** A redução para 2 Hz com a tela parada (R5f) foi retirada no R5g porque a amostra passava dos 250 ms de validade; não repetir.
+- ☐ **Falta:** medir no Galaxy a CPU com tudo fechado (12,8 % antes) e abrir a central com o módulo desativado no LSPosed, para separar os ganchos do código da Samsung.
+
 ## Atualização — 29/12/2026: mesma coleta com `EdgePrograms` (`2de215d`)
 
 Sem música, sem limitação térmica, 8 ciclos. SystemUI reiniciada antes; 8 cartões por abertura, contra 12 na coleta anterior.

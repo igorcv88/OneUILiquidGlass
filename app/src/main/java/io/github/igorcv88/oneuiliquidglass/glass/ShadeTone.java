@@ -270,7 +270,7 @@ public final class ShadeTone implements CaptureHub.Client {
             int w = soft.getWidth(), h = soft.getHeight();
             // Every pixel of a low-resolution prefetch, every third of a full one.
             if (frame.scale < 0.3f) {
-                return REDUCER.reduce(out -> soft.getPixels(out, 0, w, 0, 0, w, h), w, h, BANDS,
+                return REDUCER.reduce(GridReducer.of(soft), w, h, BANDS,
                         frame.crop.left, frame.crop.top, frame.scale, blurPx, generation, frame.capturedAt);
             }
             return ToneGrid.reduce((y, row) -> soft.getPixels(row, 0, w, 0, y, w, 1), w, h, 3, BANDS,
