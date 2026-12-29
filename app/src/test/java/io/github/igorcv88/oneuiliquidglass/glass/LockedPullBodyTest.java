@@ -10,11 +10,11 @@ public final class LockedPullBodyTest {
 
     private static float light(LockedPullBody b, float weight, float shade) {
         float[] l = {shade, shade, shade};
-        b.blend(SHIRT, weight, l);
+        b.blend(SHIRT, new int[] {0, 0}, SHIRT, weight, l);
         return BodyLift.luma(l[0], l[1], l[2]);
     }
 
-    @Test public void theFirstPulledFrameKeepsTheLockMaterialsLight() {
+    @Test public void theShadeOverTheLockScreenHasTheLockMaterialsLight() {
         // refract.h's oulg_material: y + flat * cap * (level - y).
         float y = BodyLift.luma(SHIRT[0], SHIRT[1], SHIRT[2]);
         assertEquals(0.11f * (0.85f - y), light(BASE, 1f, 0f), 1e-4f);
@@ -22,19 +22,24 @@ public final class LockedPullBodyTest {
         assertTrue("Clear Glass adds its lift over the veil", light(CLEAR, 1f, 0f) > veiled + 0.02f);
     }
 
-    @Test public void theLightLeavesWithThePanelAndTheOpenShadeKeepsItsOwn() {
-        assertEquals(1f, LockedPullBody.weight(4, 4, 52), 0f);
-        assertEquals(1f, LockedPullBody.weight(0, 4, 52), 0f);
-        assertEquals(0f, LockedPullBody.weight(52, 4, 52), 0f);
-        assertEquals(0f, LockedPullBody.weight(51, 4, 52), 0f);
-        assertEquals("panelblurcap 0", 0f, LockedPullBody.weight(0, 4, 0), 0f);
-        float last = 1f, seen = light(BASE, 1f, 0f);
-        for (int p = 5; p <= 52; p++) {
-            float w = LockedPullBody.weight(p, 4, 52), now = light(BASE, w, 0f);
-            assertTrue(w <= last && now <= seen);
-            assertTrue("no step above half a level per px", seen - now < 0.5f / 255f);
-            last = w; seen = now;
+    @Test public void theCardEndsAtTheLockScreensBodyWhateverTheShadeDraws() {
+        // The shade's own light and its dark veil are replaced, the fill both surfaces draw is kept.
+        int fill = 0x0a000000;
+        float[] lit = {0f, 0f, 0f}, lock = new float[3], shade = new float[3];
+        CLEAR.blend(SHIRT, new int[0], new float[3], 1f, lit);
+        BodyLift.body(lit, new int[] {0, fill}, lock);
+        for (int veil : new int[] {0, 0x40000000}) {
+            BodyLift.body(SHIRT, new int[] {veil, fill}, shade);
+            float[] l = {0.07f, 0.07f, 0.07f};
+            CLEAR.blend(SHIRT, new int[] {0, fill}, shade, 1f, l);
+            for (int i = 0; i < 3; i++) assertEquals(lock[i], shade[i] + l[i], 1e-4f);
         }
+    }
+
+    @Test public void anUnlockUnderTheOpenShadeEasesToTheShadesOwnLight() {
+        assertEquals(1f, LockedPullBody.fade(0, 360f), 0f);
+        assertEquals(0.5f, LockedPullBody.fade(180, 360f), 1e-6f);
+        assertEquals(0f, LockedPullBody.fade(400, 360f), 0f);
         assertEquals("the shade's own light", 0.07f, light(BASE, 0f, 0.07f), 0f);
     }
 
@@ -42,7 +47,7 @@ public final class LockedPullBodyTest {
         assertEquals(0f, light(LockedPullBody.none(), 1f, 0f), 0f);
         assertEquals(0f, light(LockedPullBody.clear(0f, 0.85f, 0f, 0.3f, 0f), 1f, 0f), 0f);
         float[] l = {0f, 0f, 0f};
-        BASE.blend(new float[] {Float.NaN, 0f, 0f}, 1f, l);
+        BASE.blend(new float[] {Float.NaN, 0f, 0f}, new int[0], SHIRT, 1f, l);
         assertEquals(0f, l[1], 0f);
     }
 }

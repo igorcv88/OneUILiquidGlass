@@ -116,23 +116,20 @@ public final class BackgroundBlurBridge implements Backdrop {
     public boolean followLockedPull(int fullPx) throws ReflectiveOperationException {
         panelFullPx = fullPx;
         if (!built || wakeParked || !lockedPull) return false;
-        // The body light follows the panel too (lockedBodyWeight), also while the region holds its radius.
-        float weight = lockedBodyWeight();
-        boolean changed = weight != pullWeight;
-        pullWeight = weight;
         int before = shownPx;
-        if (lockedPullPx() == pullPx) return changed;
+        if (lockedPullPx() == pullPx) return false;
         update(lastPx, lastTint, lastRadii);
-        return changed || shownPx != before;
+        return shownPx != before;
     }
-    private float pullWeight;
-    /** The share of the lock screen's body light this card still shows during a pull (LockedPullBody); 0 outside one. */
-    public float lockedBodyWeight() {
-        if (!lockedPull || !lensMode || lens || keyguard || pill || nowBar || Tuning.get().live) return 0f;
-        return LockedPullBody.weight(ShadePanelState.SHADE.appliedRadius(), LOCKED_PULL_START, panelFullPx);
+    /** Whether this card is a shade card over the lock screen, lit like the lock screen's (LockedPullBody). */
+    public boolean lockedBody() {
+        return lockedPull && lensMode && !lens && !keyguard && !pill && !nowBar && !Tuning.get().live;
     }
-    /** LockedShadeTone.PULL_RADIUS: the panel radius past which the card takes the shade's surface. */
-    public static final int LOCKED_PULL_START = 4;
+    /** The region colour a lock-screen card carries: the native tint at semalpha, never the shade's measured veil. */
+    int lockTint() {
+        int alpha = Tuning.get().semAlpha;
+        return alpha >= 0 ? (lastTint & 0x00ffffff) | (alpha << 24) : lastTint;
+    }
     /** What the last build took from {@link #lockedPullPx()}. */
     private int pullPx;
     private int lastPx, lastTint;

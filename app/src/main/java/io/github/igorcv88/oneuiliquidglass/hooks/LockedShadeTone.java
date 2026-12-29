@@ -21,7 +21,7 @@ final class LockedShadeTone {
      * pull is told by the panel's own blur: R10 collection, 9 -> 28 -> 52 within the first ~70 ms
      * of the pull, ~110 ms before BAR_STATE 2.
      */
-    static final int PULL_RADIUS = io.github.igorcv88.oneuiliquidglass.glass.BackgroundBlurBridge.LOCKED_PULL_START;
+    static final int PULL_RADIUS = 4;
 
     static boolean engagedRadius(int nativeRadius) { return nativeRadius > PULL_RADIUS; }
 

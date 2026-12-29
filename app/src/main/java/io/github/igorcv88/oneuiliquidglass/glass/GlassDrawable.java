@@ -305,6 +305,26 @@ public final class GlassDrawable extends Drawable {
         bodyLayers[1] = bodyFill;
         BodyLift.body(underBackdrop, bodyLayers, underBody);
     }
+    private long lockBodyAt = -1;
+    private final int[] lockLayers = new int[2];
+    /**
+     * The shade over the lock screen: its cards carry the lock screen's body light (LockedPullBody), and
+     * lose it over BodyRamp.LATER_MS when the phone unlocks under the open shade. Returns whether that
+     * fade is running.
+     */
+    private boolean lockedBodyLight(long now, int bodyFill, float[] next) {
+        if (!(backdrop instanceof BackgroundBlurBridge)) return false;
+        BackgroundBlurBridge bridge = (BackgroundBlurBridge) backdrop;
+        boolean locked = bridge.lockedBody();
+        if (locked) lockBodyAt = now;
+        // Back on the lock screen the compositor lights the card: nothing is left here.
+        else if (lockBodyAt < 0 || keyguardSurface || bridge.lens()) { lockBodyAt = -1; return false; }
+        float weight = locked ? 1f : LockedPullBody.fade(now - lockBodyAt, BodyRamp.LATER_MS);
+        if (weight <= 0f) { lockBodyAt = -1; return false; }
+        lockLayers[0] = bridge.lockTint(); lockLayers[1] = bodyFill;
+        Tuning.get().kgBody.blend(underBackdrop, lockLayers, underBody, weight, next);
+        return !locked;
+    }
     private boolean bodyReported;
     /** This draw's body light: the eased measured inputs under the colours drawn now (veil, fill). */
     private void updateBodyLight(int bodyFill) {
@@ -327,9 +347,7 @@ public final class GlassDrawable extends Drawable {
                 BodyLift.limitHighlights(next, BodyLift.luma(bodyGrey[0], bodyGrey[1], bodyGrey[2]));
             }
         }
-        // The shade pulled over the lock screen: the lock material's body light leaves with the panel's blur.
-        if (backdrop instanceof BackgroundBlurBridge)
-            Tuning.get().kgBody.blend(underBody, ((BackgroundBlurBridge) backdrop).lockedBodyWeight(), next);
+        if (lockedBodyLight(now, bodyFill, next)) easing = true;
         System.arraycopy(next, 0, bodyLight, 0, 3);
         if (easing) { if (bodyInvalidator != null) bodyInvalidator.run(); else invalidateSelf(); }
         else if (!bodyReported && Probe.trace) {

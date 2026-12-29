@@ -206,6 +206,8 @@ Fatos de código que explicam a tabela:
 
 Decisão do usuário: (a) não será solução definitiva. Nenhuma rota óptica exclusiva da central bloqueada. O kclift serve como referência óptica.
 
+Substituída em 28/12/2026 a pedido do usuário: a central sobre o bloqueio usa o clareamento das notificações do bloqueio (`LockedPullBody`), do puxão até aberta. O restante da superfície continua o da central. Limite: a luz é uma só para o corpo inteiro, calculada na cor média medida; o compositor a calcula por pixel, então regiões muito claras do papel de parede recebem um pouco mais que no bloqueio.
+
 **Três bases espaciais numa mesma decisão de card** (código):
 
 | Decisão | Base atual | Onde |
