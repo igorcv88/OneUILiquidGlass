@@ -300,6 +300,7 @@ public final class QsCapsuleOptics {
         // This shader is shared with notifications; QS/Media must keep the neutral outer-line gain.
         s.setFloatUniform("notificationLineGain", 1f);
         s.setFloatUniform("notificationLineBase", 0f);
+        s.setFloatUniform("edgeLineOuter", 0f);
         s.setFloatUniform("diffuseGain", 0f);
         s.setFloatUniform("diffuseReach", 16f);
         s.setFloatUniform("decor", t.liveOptics);

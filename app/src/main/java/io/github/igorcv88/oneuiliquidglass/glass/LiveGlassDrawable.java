@@ -166,6 +166,14 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
         if (optics != null) optics.setNotificationLineGain(gain);
         invalidateSelf();
     }
+    /** The live notification card's hairline on the outline, as on the other cards (GlassDrawable). */
+    private boolean edgeLineOuter;
+    public void setEdgeLineOuter(boolean outer) {
+        if (edgeLineOuter == outer) return;
+        edgeLineOuter = outer;
+        if (optics != null) optics.setEdgeLineOuter(outer);
+        invalidateSelf();
+    }
     public float edgeLineGainForTest() { return edgeLineGain; }
     public void setEdgeLineBase(float base) {
         if (edgeLineBase == base) return;
@@ -434,6 +442,7 @@ public final class LiveGlassDrawable extends Drawable implements Drawable.Callba
             optics = new GlassDrawable(blur, density, new GlassSpec());
             optics.setNotificationLineGain(edgeLineGain);
             optics.setNotificationLineBase(edgeLineBase);
+            optics.setEdgeLineOuter(edgeLineOuter);
             optics.setP3EdgeCompatibility(p3EdgeCompatibility);
             applyContrastEdge();
         }

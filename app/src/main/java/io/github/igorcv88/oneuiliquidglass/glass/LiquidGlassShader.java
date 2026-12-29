@@ -32,6 +32,10 @@ package io.github.igorcv88.oneuiliquidglass.glass;
  * direction and the reflections keep their values. 0 (the default) leaves the output unchanged
  * to the bit. It works over black: nothing here samples the backdrop.</p>
  *
+ * <p>edgeLineOuter = 1 (notification cards, not the media player) puts edge()'s hairline on the
+ * outline as one thin neutral line; 0, the default and every other surface, leaves it where it was.
+ * liveEdge() already draws its contour there.</p>
+ *
  * <p>diffuseGain / diffuseReach spread the edge light inward, as a thin slab carries light entering
  * at its outline: an added cool light that is diffuseGain at the outline and falls as
  * (1 - depth / reach)^2 to 0 at the reach (slope 0 there, so no step), stronger where the outline
@@ -77,6 +81,7 @@ public final class LiquidGlassShader {
         uniform float hairGain;
         uniform float notificationLineGain;
         uniform float notificationLineBase;
+        uniform float edgeLineOuter;
         uniform float diffuseGain;
         uniform float diffuseReach;
         uniform float decor;
@@ -198,6 +203,14 @@ public final class LiquidGlassShader {
             line *= clamp(1.0 - abs(d + reach + sep) / (reach + sep), 0.0, 1.0);
             float lo = min(line.r, min(line.g, line.b));
             line = mix(float3(lo), line, 0.55) * 0.86;
+            if (edgeLineOuter > 0.5) {
+                // Notification cards: one thin line on the outline itself (liveEdge's profile). The
+                // line above peaks ~5 px inside; with the rim or diffusion that starts at the outline
+                // it read as two nested borders 13 px wide (device, 28/12/2026). 0.68, not 0.86: that
+                // rim is brightest here, so the sum keeps the old line's peak.
+                float s = max(hw * 0.75, 1.1);
+                line = float3(0.68 * exp(-(depth * depth) / (2.0 * s * s)));
+            }
             float lineGain = (0.70 + 0.22 * max(facing, 0.0)) * mix(1.0, runs, 0.35)
                     * (1.0 - 0.30 * under * under) * 0.60;
 

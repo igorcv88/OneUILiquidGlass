@@ -159,6 +159,12 @@ public final class GlassDrawable extends Drawable {
     public void setNotificationLineBase(float base) {
         if (notificationLineBase != base) { notificationLineBase = base; invalidateSelf(); }
     }
+    /** The hairline drawn on the outline itself, thin (LiquidGlassShader edgeLineOuter); off: ~5 px inside. */
+    private boolean edgeLineOuter;
+    public void setEdgeLineOuter(boolean outer) {
+        if (edgeLineOuter != outer) { edgeLineOuter = outer; invalidateSelf(); }
+    }
+    boolean edgeLineOuterForTest() { return edgeLineOuter; }
     float notificationLineBaseForTest() { return notificationLineBase; }
     /** Edge diffusion of the Java edge (gain 0: none): only untagged shade cards use it. */
     private float diffuseGain, diffuseReach = 16f;
@@ -682,6 +688,7 @@ public final class GlassDrawable extends Drawable {
         float edgeGain = edgeChromaFactor();
         s.setFloatUniform("notificationLineGain", notificationLineGain * edgeGain);
         s.setFloatUniform("notificationLineBase", notificationLineBase * edgeGain);
+        s.setFloatUniform("edgeLineOuter", edgeLineOuter ? 1f : 0f);
         float bright = s == shader || s == hdrShader ? brightEdge() : 0f;
         if (s == shader || s == hdrShader) {
             s.setFloatUniform("brightShade", bright);
