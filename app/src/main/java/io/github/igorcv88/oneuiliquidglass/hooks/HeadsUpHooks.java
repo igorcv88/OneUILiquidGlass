@@ -6180,7 +6180,7 @@ public final class HeadsUpHooks {
             glass.setNotificationLineBase(NotificationEdgeLineGain.selectBase(!pill, popup, lock,
                     tn.popupLineBase, tn.lockscreenLineBase, tn.shadeLineBase));
             // The player keeps its approved contour.
-            glass.setEdgeLineOuter(!pill && !mediaRow(row.get()));
+            glass.setCardContour(!pill && !mediaRow(row.get()));
             pushBodyLift();
             if (live && dark) fill = popup && !lightStyle ? tn.liveDarkFill << 24 : lock ? tn.kgDarkFill << 24 : 0;
             int tone = live && dark ? (popup ? (tn.liveDarkAlpha << 24 | 0xffffff) : lock ? (tn.kgDarkAlpha << 24 | 0xffffff)

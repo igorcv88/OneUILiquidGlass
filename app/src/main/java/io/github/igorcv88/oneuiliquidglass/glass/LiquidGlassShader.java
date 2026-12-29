@@ -36,6 +36,9 @@ package io.github.igorcv88.oneuiliquidglass.glass;
  * outline as one thin neutral line; 0, the default and every other surface, leaves it where it was.
  * liveEdge() already draws its contour there.</p>
  *
+ * <p>smoothExtent / smoothExponent give those same cards continuous corners ({@link CornerCurve});
+ * extent 0, the default, keeps the circular ones.</p>
+ *
  * <p>diffuseGain / diffuseReach spread the edge light inward, as a thin slab carries light entering
  * at its outline: an added cool light that is diffuseGain at the outline and falls as
  * (1 - depth / reach)^2 to 0 at the reach (slope 0 there, so no step), stronger where the outline
@@ -72,6 +75,8 @@ public final class LiquidGlassShader {
         uniform float2 size;
         uniform float2 origin;
         uniform float4 corners;
+        uniform float4 smoothExtent;
+        uniform float4 smoothExponent;
         uniform float bevel;
         uniform float hair;
         uniform float fringe;
@@ -97,7 +102,26 @@ public final class LiquidGlassShader {
             float2 q = abs(p) - hs + r;
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
         }
+        // Continuous corner (CornerCurve): the superellipse's level over its gradient, a distance to
+        // first order near the outline and exact along the straight sides.
+        float smoothBox(float2 p, float2 hs, float e, float n) {
+            float2 raw = abs(p) - hs + e;
+            float2 q = max(raw, 0.0);
+            float m = max(q.x, q.y);
+            if (m <= 0.0) {
+                return max(raw.x, raw.y) - e;
+            }
+            float level = m * pow(1.0 + pow(min(q.x, q.y) / m, n), 1.0 / n);
+            float2 g = float2(pow(q.x / level, n - 1.0), pow(q.y / level, n - 1.0));
+            return (level - e) / length(g);
+        }
         float field(float2 p, float2 hs) {
+            float e = p.y < 0.0 ? (p.x < 0.0 ? smoothExtent.x : smoothExtent.y)
+                                : (p.x < 0.0 ? smoothExtent.w : smoothExtent.z);
+            if (e > 0.0) {
+                return smoothBox(p, hs, e, p.y < 0.0 ? (p.x < 0.0 ? smoothExponent.x : smoothExponent.y)
+                                                     : (p.x < 0.0 ? smoothExponent.w : smoothExponent.z));
+            }
             float r = p.y < 0.0 ? (p.x < 0.0 ? corners.x : corners.y)
                                 : (p.x < 0.0 ? corners.w : corners.z);
             return roundedBox(p, hs, clamp(r, 0.0, min(hs.x, hs.y)));

@@ -290,6 +290,8 @@ public final class QsCapsuleOptics {
         s.setFloatUniform("size", w, h);
         s.setFloatUniform("origin", 0f, 0f);
         s.setFloatUniform("corners", r, r, r, r);
+        s.setFloatUniform("smoothExtent", 0f, 0f, 0f, 0f);
+        s.setFloatUniform("smoothExponent", 2f, 2f, 2f, 2f);
         s.setFloatUniform("bevel", GlassSpec.bevelPx(media ? 3f : spec.rimDp, density, w, h));
         s.setFloatUniform("hair", GlassSpec.hairPx(spec.hairDp, density));
         s.setFloatUniform("fringe", spec.fringe);
