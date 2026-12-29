@@ -1,11 +1,27 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: módulo ativo, desativado no LSPosed e ativo (`1438bf8`)
+
+Sem música, sem limitação térmica, 10 ciclos, SystemUI reiniciada antes de cada etapa.
+
+| | ativo | desativado | ativo |
+|---|---|---|---|
+| Central, ciclos: P95 / P99 (ms) | 57 / 85 | **34 / 53** | 65 / 81 |
+| Notificações, ciclos: P95 / P99 (ms) | 25 / 34 | **15 / 20** | 22 / 31 |
+| Tela inicial, tudo fechado: CPU da SystemUI | 7,5 % | 3,7 % | 4,6 % |
+
+- **Correção:** a central não é lenta só pela Samsung. Sem o módulo, o P95 cai de 57 a 65 para 34 ms. A comparação com a chave desligada escondia isso, porque os ganchos continuam instalados.
+- **Onde:** nos mesmos ciclos, a thread principal gasta 3,9 bilhões de ciclos de CPU com o módulo e 2,5 sem. Recomposição de 142 para 216 ms e desenho de 134 para 208 ms no trace. Os trechos medidos do módulo explicam só parte; os ganchos do Compose não têm medição própria.
+- **Suspeito, não provado:** `ComposableLambdaImpl.invoke` tem gancho global e `deoptimizeMethod`; `BasicText` e construtores secundários também são desotimizados. `QsDeopt` previa um A/B que não foi feito.
+- ✅ **Captura (`GridReducer`, segunda etapa):** CPU da SystemUI com tudo fechado de 12,7 para 7,5 e 4,6 %; `oulg-shadetone` de 7,3 a 7,7 para 1,7 e 1,1 %. Execuções diferentes.
+- ☐ **Próxima medida:** `debug.oulg.qsdeopt=0` contra o normal, conferindo se os ganchos ainda disparam, com amostras completas da pilha.
+
 ## Atualização — 29/12/2026: conversão de cor da captura compartilhada
 
 - **Causa:** no perfil do Galaxy, `Bitmap.getPixels` é ~90 % de `ShadeTone.grid`: converte para sRGB os ~70 mil pixels de cada captura, 8 vezes por segundo, só para descobrir que nada mudou.
 - 🔧 **`GridReducer`:** compara os bytes brutos do bitmap e converte apenas as linhas entre a primeira e a última que mudaram. Mesmo resultado bit a bit em teste, com bitmaps sRGB e P3 reais. No computador, 0,02 ms para ler bruto contra 1,4 ms para converter.
 - **Cadência mantida em 8 Hz.** A redução para 2 Hz com a tela parada (R5f) foi retirada no R5g porque a amostra passava dos 250 ms de validade; não repetir.
-- ☐ **Falta:** medir no Galaxy a CPU com tudo fechado (12,8 % antes) e abrir a central com o módulo desativado no LSPosed, para separar os ganchos do código da Samsung.
+- ✅ **Medido:** bloco acima.
 
 ## Atualização — 29/12/2026: mesma coleta com `EdgePrograms` (`2de215d`)
 
