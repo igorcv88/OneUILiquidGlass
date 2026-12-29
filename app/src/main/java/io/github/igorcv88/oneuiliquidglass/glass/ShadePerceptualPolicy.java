@@ -719,6 +719,7 @@ public final class ShadePerceptualPolicy {
     public static float brightEdge(float mean, float cap) {
         // Complete where the mean reaches the light-ink ceiling, whatever its spread: a uniform orange
         // (mean = p90 = .55) has no highlights and clipped the added line all the same.
+        if (!Float.isFinite(mean)) return 0f;
         float t = clamp((mean - cap + BRIGHT_EDGE_RAMP) / BRIGHT_EDGE_RAMP);
         return t * t * (3f - 2f * t);
     }

@@ -21,7 +21,12 @@
   - A divisão exata entre as duas parcelas é inferência do ajuste, não medida isolada.
 - ✅ **Contraste adaptativo** (troca de tinta e escurecimento) aprovado pelo dono no Galaxy (28/12).
 - **Linha grossa em fundo claro (28/12):** no branco o limite da luz da borda era um corte (`min`), que achatava o pico num platô de 9–12 px; no laranja uniforme ele quase não atuava (dependia de p90 acima da média) e a soma saturava em amarelo. 🔧 A luz agora é multiplicada pelo espaço livre de cada canal, com peso só pela média (`brightEdge`: 0 até 0,45, 1 em 0,55), e a faixa angular ao lado da linha cai 80 %. Fundo médio ou escuro: borda igual.
-- **☐ Sem prova física:** optics 33 não foi visto no Galaxy.
+- ✅ **Corpo dos cartões** (optics 33, sem brilho do corpo) aprovado pelo dono no Galaxy (28/12).
+- ❌ **Linha grossa, primeira tentativa:** sem efeito no Galaxy; a atribuição acima (corte `min`, soma saturada) estava errada ou incompleta, e a correção só valia na rota PLUS.
+- **Causa da linha grossa (código mais render):** nas rotas pré-multiplicadas (`HDR_EDGE_SOURCE`, `SOURCE` com luz de corpo, `MaterialResolver.exactLight`), a cobertura `A = (E − U·a)/(1 − U)` não parava em 1 antes de somar `U·(A − a)` à luz; só o alfa final era cortado. Com o vermelho do fundo em 0,93, uma luz de 0,25 dava A = 3,6 e branco puro. O shader real, renderizado no host sobre 238/121/58, repete a captura: flancos amarelos e platô 255/255/255. A rota usada no aparelho é inferida por essa assinatura, não lida de um log.
+- **🔧 Correção (só APK):** A limitado a 1. `brightEdge` passa a valer em todas as rotas, com o fundo suavizado de cada desenho. No render, o laranja passa de branco para 243/163/119 no pico; fundo escuro idêntico. Sobre branco o contorno do app quase some; resta a borda do compositor (`sf.srrim`).
+- **Alcance:** o limite de A vale também para bloqueio, pop-ups e QS, que usam o mesmo programa; só muda pixels em que A passava de 1 (fundo claro ou saturado).
+- **☐ Sem prova física:** a segunda correção da linha.
 
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 

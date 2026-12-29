@@ -5135,8 +5135,7 @@ public final class HeadsUpHooks {
             // The premultiplied routes compensate the light against this card's measured backdrop
             // (MaterialResolver.exactLight); unmeasured, they assume DEFAULT_UNDER.
             glass.setMeasuredUnder(shade && bodyMeasured ? bodyBackdrop : null);
-            glass.setShadeBrightEdge(shade && appliedShadeDecision != null && !lockedShadeOpening()
-                    ? ShadePerceptualPolicy.brightEdge(bodyMeanLuma, tn.shadeCap) : 0f);
+            glass.setShadeBrightEdge(shade && bodyMeasured && !lockedShadeOpening() ? tn.shadeCap : 0f);
             boolean textOnly = ramp == io.github.igorcv88.oneuiliquidglass.glass.GlassDrawable.TEXT_ONLY;
             if ((ramp >= 0f || textOnly) && (shade || max > 0f)) {
                 View b = background.get();
