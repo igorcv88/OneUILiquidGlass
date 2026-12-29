@@ -403,12 +403,21 @@ public final class ShadeInkPolicy {
      * (ShadeNeedDim). Where the native main text of some notification is at or below this contrast,
      * i.e. where the dim would start, the other ink is taken if it reads (&ge; {@link #SEVERE}) on
      * every notification. Judged on the cards alone, never on the rest of the shade.
+     * 29/12/2026 captures: 2.0 turned every text black over a blue sky where one card gave white 1.94:1;
+     * the owner keeps white there (and at 2.04:1). The white pages that need black give 1.1-1.4:1.
      */
-    public static final float RESCUE = 2.0f;
+    public static final float RESCUE = 1.7f;
+    /** The other ink, once applied, is no longer readable at or below this contrast. */
+    private static final float UNREAD = 2.0f;
     /** Slack of a rescue already applied: kept until the native ink reads or the other fails by this much. */
     private static final float RESCUE_SLACK = 0.25f;
+    /** Contrast the native ink must gain over RESCUE to come back; 0.25 let a scene at the border alternate. */
+    private static final float RESCUE_KEEP = 0.35f;
 
     static boolean rescues(List<Card> cards, Ink nat, Ink other, float slack) {
+        return rescues(cards, nat, other, slack, slack);
+    }
+    static boolean rescues(List<Card> cards, Ink nat, Ink other, float slack, float keep) {
         Candidate n = evaluate(cards, nat), o = evaluate(cards, other);
         if (!(n.coverage >= MIN_COVERAGE)) return false;
         boolean needed = false;
@@ -417,14 +426,14 @@ public final class ShadeInkPolicy {
             if (!a.known) continue;
             // The whole-capture stand-in (key 0) is not a notification.
             if (a.key == 0 || !(b.main() >= SEVERE - slack)) return false;
-            needed |= a.main() <= RESCUE + slack;
+            needed |= a.main() <= RESCUE + keep;
         }
         return needed;
     }
 
-    /** Whether {@code ink}'s main text does not read ({@link #RESCUE}) on some notification. */
+    /** Whether {@code ink}'s main text does not read ({@link #UNREAD}) on some notification. */
     static boolean unreadable(List<Card> cards, Ink ink) {
-        for (CardResult r : evaluate(cards, ink).cards) if (r.known() && r.key() != 0 && r.main() <= RESCUE) return true;
+        for (CardResult r : evaluate(cards, ink).cards) if (r.known() && r.key() != 0 && r.main() <= UNREAD) return true;
         return false;
     }
 
@@ -465,7 +474,7 @@ public final class ShadeInkPolicy {
     /** Whether a held {@code other} ink is still admissible in the weaker sense of {@link #HOLD_SCENE_SHARE}. */
     public static Admission holdable(List<Card> cards, Ink nat, Ink other, Scene scene) {
         Admission a = admit(cards, nat, other, scene, HOLD_SCENE_SHARE, 1e-6f);
-        if (a.admitted || cards == null || !rescues(cards, nat, other, RESCUE_SLACK)) return a;
+        if (a.admitted || cards == null || !rescues(cards, nat, other, RESCUE_SLACK, RESCUE_KEEP)) return a;
         return new Admission(true, "rescue", a.sceneShare, a.catastrophicShare, a.nativeDeficit, a.otherDeficit);
     }
 

@@ -6293,9 +6293,9 @@ public final class HeadsUpHooks {
             // read after refreshLens() so the admission it just decided is the one used.
             boolean cardRefracting = compBridge != null ? compBridge.shadeRefracting()
                     : semBridge != null && semBridge.shadeRefracting();
-            // Its region replaces the panel's colour: the panel's need dim goes on over it, unchanged.
-            // A card that does not refract already shows the dimmed panel.
-            if (shadeGlass && cardRefracting && needDimCards > 0) fill = needDimCards << 24;
+            // Its region replaces the panel's colour, refracting or not: the panel's need dim goes on over
+            // it, unchanged. A card left out stood 1.4 times brighter than the panel (29/12/2026 capture).
+            if (shadeGlass) fill = io.github.igorcv88.oneuiliquidglass.glass.ShadeNeedDim.cardFill(fill, compBridge != null || cardRefracting, needDimCards);
             glass.setEdgeDiffusion(NotificationEdgeLineGain.selectDiffusion(!pill, popup, lock,
                     NotificationEdgeLineGain.compositorShadeLight(tn.sfRefract, tn.shadeTone, tn.sfShadeRim, cardRefracting),
                     tn.shadeDiffuse), tn.shadeDiffReach);

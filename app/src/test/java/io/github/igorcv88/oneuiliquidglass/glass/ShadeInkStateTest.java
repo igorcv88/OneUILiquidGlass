@@ -318,7 +318,7 @@ public class ShadeInkStateTest {
     }
 
     /**
-     * A lighter video, some cards at white ~2:1 and all readable in black: the text may turn black, and
+     * A lighter video, some cards at white ~1.7:1 and all readable in black: the text may turn black, and
      * an equivalent next opening keeps it (the hold's slack), so it does not alternate.
      */
     /** Rows scrolled over bright, then dark parts of one still backdrop: the text follows both ways. */
@@ -339,8 +339,10 @@ public class ShadeInkStateTest {
     }
 
     @Test public void successiveOpeningsOfALighterVideoDoNotAlternate() {
-        for (float base : new float[]{.66f, .70f, .74f}) {
-            for (int seed = 1; seed <= 3; seed++) {
+        // Every tone around the border: a few fixed ones skipped it.
+        for (int k = 60; k <= 82; k++) {
+            float base = k / 100f;
+            for (int seed = 1; seed <= 8; seed++) {
                 Random r = new Random(seed);
                 List<List<ShadeInkPolicy.Card>> o = new ArrayList<>();
                 float[] v = new float[30];
