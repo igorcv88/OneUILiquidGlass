@@ -2542,7 +2542,11 @@ public final class HeadsUpHooks {
             shadePanel(panelAppliedRadius, tuning.panelBlurCap,
                     panelDim && dim > 0f && opening != null && opening.cardsDimmed(dimLevel) ? dim : 0f,
                     barState == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded));
-            if (shadeOverLock()) lockedPullFrame();
+            if (shadeOverLock()) {
+                lockedPullFrame();
+                main.removeCallbacks(lockedPanelSettle);
+                main.postDelayed(lockedPanelSettle, LOCKED_SETTLE_MS);
+            }
             if (Probe.trace) {
                 String diag = "shade=" + shade + " bar=" + barState + " nativeRadius=" + panelOwnRadius + " appliedRadius=" + panelAppliedRadius
                         + " nativeAdjustment=" + (panelOwnAdjustment == null ? "none" : panelOwnAdjustment.toString())
@@ -2789,17 +2793,36 @@ public final class HeadsUpHooks {
             v.invalidate();
         }
     }
-    /** The radius the panel opens to, as applied (panelblurcap over the firmware's own). */
+    /**
+     * The firmware's radius for the shade resting open over the lock screen (0: not seen yet). Not
+     * nativeSettledRadius: that one takes the peak of any opening, a pull let go half way included,
+     * and a low value would end the cards' own blur early on the next pull.
+     */
+    private int lockedSettledRadius;
+    private static final long LOCKED_SETTLE_MS = 300;
+    private final Runnable lockedPanelSettle = this::lockedPanelSettled;
+    private void lockedPanelSettled() {
+        if (!shadeOverLock()) return;
+        // A finger holding the panel still is not a resting shade.
+        if (!gestureUp) { main.postDelayed(lockedPanelSettle, LOCKED_SETTLE_MS); return; }
+        if (!LockedShadeTone.restsOpen(barState, panelOwnRadius) || lockedSettledRadius == panelOwnRadius) return;
+        lockedSettledRadius = panelOwnRadius;
+        Probe.log("LOCKED_PANEL_SETTLED", "nativeRadius=" + panelOwnRadius + " appliedRadius=" + panelAppliedRadius);
+        lockedPullFrame();
+    }
+    /** The radius the panel opens to over the lock screen, as applied (panelblurcap over the firmware's own). */
     private int panelFullRadius() {
-        return io.github.igorcv88.oneuiliquidglass.glass.PanelBlurPolicy.radius(nativeFullRadius(), Tuning.get().panelBlurCap);
+        return io.github.igorcv88.oneuiliquidglass.glass.PanelBlurPolicy.radius(
+                lockedSettledRadius > 0 ? lockedSettledRadius : DimRamp.NATIVE_FULL_RADIUS, Tuning.get().panelBlurCap);
     }
     /** The panel's blur moved over the lock screen: the cards' own blur makes up the rest in this frame (LockedPullBlur). */
     private void lockedPullFrame() {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { main.post(this::lockedPullFrame); return; }
+        int full = panelFullRadius();
         for (State st : stateSnapshot()) {
             View v = st.background.get();
             if (v == null || st.compBridge == null) continue;
-            try { if (st.compBridge.followLockedPull()) v.invalidate(); }
+            try { if (st.compBridge.followLockedPull(full)) v.invalidate(); }
             catch (ReflectiveOperationException | RuntimeException e) { Probe.error("LOCKED_PULL_BLUR_FAILED", e); }
         }
     }

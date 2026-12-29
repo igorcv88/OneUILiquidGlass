@@ -113,7 +113,8 @@ public final class BackgroundBlurBridge implements Backdrop {
     }
     private boolean pullChanged;
     /** The panel's blur moved during a pull: the region follows in the same frame. Returns whether it changed. */
-    public boolean followLockedPull() throws ReflectiveOperationException {
+    public boolean followLockedPull(int fullPx) throws ReflectiveOperationException {
+        panelFullPx = fullPx;
         if (!built || wakeParked || !lockedPull) return false;
         int before = shownPx;
         if (lockedPullPx() == pullPx) return false;

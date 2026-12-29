@@ -54,20 +54,32 @@ public class LockedPullBlurTest {
         ShadePanelState.SHADE.reset();
     }
 
+    /** The panel as captured: a share radius / full of its blur over the sharp backdrop. */
     private static double total(double lock, int panel, int full) {
-        return Math.hypot(LockedPullBlur.sigma(panel), LockedPullBlur.sigma(LockedPullBlur.regionPx(lock, panel, full)));
+        double p = LockedPullBlur.sigma(panel);
+        return Math.sqrt(p * p * panel / full + Math.pow(LockedPullBlur.sigma(LockedPullBlur.regionPx(lock, panel, full)), 2));
     }
 
     @Test public void theTotalBlurNeverFallsBelowBothEnds() {
         for (int region : new int[] {0, 12, 40}) for (float disc : new float[] {0, 24, 48, 96}) for (int full : new int[] {34, 52, 70}) {
-            double lock = LockedPullBlur.lockSigma(region, disc);
+            double lock = LockedPullBlur.lockSigma(region, disc), open = LockedPullBlur.sigma(full);
             for (int p = 0; p <= full; p++) {
                 int own = LockedPullBlur.regionPx(lock, p, full);
                 assertTrue("never RenderEngine's crossfade", own == 0 || own >= 10);
-                if (p < 0.9 * full) assertTrue("p=" + p + " lock=" + lock + " full=" + full,
-                        total(lock, p, full) >= 0.97 * Math.min(lock, LockedPullBlur.sigma(full)));
+                String at = "p=" + p + " lock=" + lock + " full=" + full;
+                assertTrue(at, total(lock, p, full) >= 0.95 * Math.min(lock, open));
+                assertTrue("no bump: " + at, total(lock, p, full) <= 1.2 * Math.max(Math.max(lock, open), LockedPullBlur.sigma(10)));
             }
             assertEquals("the open shade keeps its look", 0, LockedPullBlur.regionPx(lock, full, full));
+        }
+    }
+
+    /** Capture of 28/12, 19:07: panel at 37 of 50 px with 27 % of the sharp wallpaper through it. */
+    @Test public void theSharpRemainderOfThePanelIsBlurredByTheRegion() {
+        for (float disc : new float[] {0, 24, 48}) {
+            double lock = LockedPullBlur.lockSigma(12, disc);
+            double own = LockedPullBlur.sigma(LockedPullBlur.regionPx(lock, 37, 50));
+            assertTrue("disc=" + disc + " own=" + own, own >= 0.7 * lock);
         }
     }
 
@@ -113,15 +125,15 @@ public class LockedPullBlurTest {
         long now = 1000;
         for (int p : new int[] {9, 16, 28, 36}) {
             ShadePanelState.SHADE.update(p, 70, 0, false, now += 16);
-            b.followLockedPull();
+            b.followLockedPull(52);
             assertTrue(d.radius() >= 10 && d.radius() <= last);
             last = d.radius();
         }
         ShadePanelState.SHADE.update(52, 70, 0, false, now += 16);
-        assertTrue(b.followLockedPull());
+        assertTrue(b.followLockedPull(52));
         assertEquals("the open shade shows the panel's blur alone", 0, d.radius());
         ShadePanelState.SHADE.update(9, 70, 0, false, now += 16);
-        b.followLockedPull();
+        b.followLockedPull(52);
         assertTrue(d.radius() >= 40);
         // Let go: back to the lock screen's lens in one step.
         b.setLockedPull(false, 52);
@@ -135,7 +147,7 @@ public class LockedPullBlurTest {
         BackgroundBlurBridge b = lockCard(d);
         b.setLockedPull(false, 52);
         b.setOptics(false, false);
-        assertFalse(b.followLockedPull());
+        assertFalse(b.followLockedPull(52));
         assertEquals(0, b.requestedPx());
     }
 }

@@ -35,6 +35,11 @@ final class LockedShadeTone {
         return bar == Eligibility.BAR_KEYGUARD && panelEngaged;
     }
 
+    /** The shade is open over the lock screen with its blur on, not a pull on its way (bar 1). */
+    static boolean restsOpen(Integer bar, int nativeRadius) {
+        return bar != null && bar == Eligibility.BAR_SHADE_LOCKED && engagedRadius(nativeRadius);
+    }
+
     /** As {@link #lockedOpening(Integer, Boolean, boolean, boolean)} without the pull (bar 2 only). */
     static boolean lockedOpening(Integer bar, Boolean expanded, boolean lockedTone) {
         return lockedOpening(bar, expanded, lockedTone, false);

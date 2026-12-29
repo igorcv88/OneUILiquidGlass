@@ -100,6 +100,13 @@ public class LockedShadeToneTest {
         assertFalse(src.contains("p.args[0] = routePanelBlur("));
     }
 
+    @Test public void onlyTheOpenShadeTeachesThePanelsFullRadius() {
+        assertTrue(LockedShadeTone.restsOpen(LOCKED, 47));
+        assertFalse("a pull held or let go half way", LockedShadeTone.restsOpen(KEYGUARD, 37));
+        assertFalse(LockedShadeTone.restsOpen(LOCKED, 0));
+        assertFalse(LockedShadeTone.restsOpen(SHADE, 47));
+    }
+
     @Test public void barChangesUnderAnOpenShade() {
         // Pull started on KEYGUARD (no locked opening yet), bar turns SHADE_LOCKED: start it.
         assertEquals(LockedShadeTone.Restart.LOCKED, LockedShadeTone.onBarChange(LOCKED, true, true, true, false));
