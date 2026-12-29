@@ -2053,6 +2053,21 @@ public final class HeadsUpHooks {
         ViewParent p = row.getParent();
         return p != null && p.getClass().getName().endsWith("NotificationChildrenContainer");
     }
+    /** Eligibility.childExposure of a group's child, against the lowest edge of the rows above it. */
+    private static float childExposure(View row) {
+        ViewGroup group = (ViewGroup) row.getParent();
+        float top = row.getTranslationY(), above = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View c = group.getChildAt(i);
+            if (c == row || c.getClass() != row.getClass() || c.getVisibility() != View.VISIBLE || c.getTranslationY() >= top) continue;
+            above = Math.max(above, c.getTranslationY() + rowInt(c, "mActualHeight", c.getHeight()));
+        }
+        return Eligibility.childExposure(top, rowInt(row, "mActualHeight", row.getHeight()), rowInt(row, "mClipBottomAmount", 0), above);
+    }
+    private static int rowInt(View row, String field, int fallback) {
+        Object v = Reflect.read(row, field);
+        return v instanceof Integer ? (Integer) v : fallback;
+    }
     private State compositorState(View v) {
         State s = registeredState(v);
         if (s == null && rowClass != null && rowClass.isInstance(v)) {
@@ -3717,6 +3732,8 @@ public final class HeadsUpHooks {
                 shadeActiveColorMode = -1;
                 barStateAt = android.os.SystemClock.uptimeMillis();
                 Probe.log("BAR_STATE", "state=" + barState);
+                // A group's drag let go before the panel's blur came leaves the order on (childExposure).
+                if (barState == Eligibility.BAR_SHADE && !panelEngaged) BlurRegionOrder.setActive(false);
                 // Every card's optics timeline starts over on a state change (OPTICS lines).
                 for (State s : stateSnapshot()) { s.opticsLines = 0; s.finalSeen = false; s.lastOptics = null; }
                 if (barState == Eligibility.BAR_KEYGUARD) clampNotificationScrims();
@@ -5752,6 +5769,16 @@ public final class HeadsUpHooks {
                 Integer sbar = cardBar();
                 boolean stacked = !pill && sr != null
                         && Eligibility.suspendScaled(groupChild(sr), sbar, sr.getScaleX(), sr.getScaleY());
+                // A child coming out from under its group's card on the lock screen: its lens grows with what
+                // is out of it. Suspended until the bar changed, it had none for the whole drag and then all
+                // of it in one frame (28/12/2026 recording).
+                float exposure = 1f;
+                if (compBridge != null && !pill && sr != null && sbar != null && sbar == Eligibility.BAR_KEYGUARD
+                        && groupChild(sr) && lockLensOrdered()) {
+                    exposure = childExposure(sr);
+                    if (exposure > 0f) stacked = false;
+                    if (exposure > 0f && exposure < 1f) BlurRegionOrder.setActive(true);
+                }
                 if (stacked != this.stacked) {
                     this.stacked = stacked;
                     Probe.log("ROW_STACKED", "viewId=" + Integer.toHexString(System.identityHashCode(v)) + " stacked=" + stacked);
@@ -5780,7 +5807,7 @@ public final class HeadsUpHooks {
                     // R4: a refracting card's region fades with the card, and through the panel's departure.
                     boolean continuous = fbar != null && fbar == Eligibility.BAR_SHADE && compBridge != null && compBridge.continuousFade();
                     float departure = compBridge != null ? compBridge.regionDeparture() : 1f;
-                    float fade = CardExit.regionFade(shown, cut, continuous, departure);
+                    float fade = CardExit.regionFade(shown, cut, continuous, departure) * exposure;
                     // R5e (ShadeExitDim): a closing card's region goes at exactly 0 with its content, and the
                     // rows' visibility (not a sideways dismissal, not a removal) steers the panel's exit dim.
                     if (continuous) {
@@ -5929,7 +5956,10 @@ public final class HeadsUpHooks {
         }
         /** This card stays the lock screen's while the shade is pulled or open over it (LockedShadeTone.holdsLock). */
         boolean holdsLock() {
-            if (pill || !shadeOverLock()) return false;
+            return !pill && shadeOverLock() && lockLensOrdered();
+        }
+        /** The lock screen's compositor lens is on for this row and its regions can be put in order. */
+        private boolean lockLensOrdered() {
             Tuning t = Tuning.get();
             return LockedShadeTone.holdsLock(true, false, mediaRow(row.get()), lockFlag(".enabled"),
                     lockFlag(".feature.lens.enabled"), t.live,

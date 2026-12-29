@@ -10,15 +10,16 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 
 /**
- * Keeps the shade panel's blur region under the cards' regions. All of them belong to one layer, and the
+ * Keeps the shade panel's blur region under the cards' regions, and a group's children under the card they
+ * come out from. All of them belong to one layer, and the
  * compositor draws them in the order of the list the window sends, each one blurring what is already
  * drawn (docs/shade-refraction.md, section 8.6). That list is an ArraySet's (BackgroundBlurDrawable.Aggregator),
  * ordered by identity hash. With the panel after a card that keeps the lock screen's lens
  * (LockedShadeTone.holdsLock), the panel blurred the finished lens, body light and lit edge included
  * (28/12/2026: SurfaceFlinger's dump lists both cards, 12 px, before the panel, 38 px and full screen).
  *
- * <p>Only the order changes, only from the pull over the lock screen until the panel's blur is gone. It is
- * set where the window's list is made (getBlurRegionsCopyForRT) and again where it is sent
+ * <p>Only the order changes, only from the pull over the lock screen (or a group opening on it)
+ * until the panel's blur is gone. It is set where the window's list is made (getBlurRegionsCopyForRT) and again where it is sent
  * (dispatchBlurRegions): the first version hooked only the latter, which installed and never acted on the device.
  */
 final class BlurRegionOrder {
@@ -55,7 +56,7 @@ final class BlurRegionOrder {
                         @Override protected void afterHookedMethod(MethodHookParam p) {
                             if (!active || !(p.getResult() instanceof Object[])) return;
                             Object[] regions = (Object[]) p.getResult();
-                            Object[] ordered = move(regions, panelIndex(rects(regions, rect)));
+                            Object[] ordered = order(regions, rects(regions, rect));
                             report(1, "made", regions.length, ordered != regions);
                             // A new array: the window keeps its own, which the render thread may be reading.
                             if (ordered != regions) p.setResult(ordered);
@@ -75,7 +76,7 @@ final class BlurRegionOrder {
                 XposedBridge.hookMethod(m, new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam p) {
                         if (!active || p.args[0] == null) return;
-                        float[][] regions = (float[][]) p.args[0], ordered = move(regions, panelIndex(rects(regions)));
+                        float[][] regions = (float[][]) p.args[0], ordered = order(regions, rects(regions));
                         report(2, "sent", regions.length, ordered != regions);
                         if (ordered != regions) p.args[0] = ordered;
                     }
@@ -98,7 +99,7 @@ final class BlurRegionOrder {
         if (!first && !firstMove) return;
         seen |= stage;
         if (reordered) moved |= stage;
-        Probe.log("BLUR_ORDER", "stage=" + name + " regions=" + regions + " panelMoved=" + reordered);
+        Probe.log("BLUR_ORDER", "stage=" + name + " regions=" + regions + " moved=" + reordered);
     }
 
     /** Left, top, right, bottom of each region; null when an entry is not one. */
@@ -123,23 +124,32 @@ final class BlurRegionOrder {
         return out;
     }
 
-    /** The region at least as wide and as tall as every other one, or 0 (nothing to move) without one. */
+    /** The region from the window's corner at least as wide and as tall as every other one, or -1 without one. */
     static int panelIndex(float[][] rects) {
-        if (rects == null || rects.length < 2) return 0;
+        if (rects.length < 2) return -1;
         int panel = 0;
         for (int i = 1; i < rects.length; i++) if (width(rects[i]) * height(rects[i]) > width(rects[panel]) * height(rects[panel])) panel = i;
+        // The largest card is no panel (its blur has not come yet, or is gone).
+        if (rects[panel][0] > 0f || rects[panel][1] > 0f || height(rects[panel]) <= 0f) return -1;
         // By size, not position: a card sliding off the screen is still over the panel.
-        for (float[] r : rects) if (width(r) > width(rects[panel]) || height(r) > height(rects[panel])) return 0;
+        for (float[] r : rects) if (width(r) > width(rects[panel]) || height(r) > height(rects[panel])) return -1;
         return panel;
     }
 
-    /** The list with entry {@code index} first and the rest in their order; the list itself for 0. */
-    static <T> T[] move(T[] list, int index) {
-        if (index <= 0) return list;
+    /**
+     * The panel first, then the cards from the bottom of the screen up: a group's children come out from
+     * under the card above them, whose lens must be drawn over theirs. The list itself when already so.
+     */
+    static <T> T[] order(T[] list, float[][] rects) {
+        if (rects == null || list.length < 2) return list;
+        int panel = panelIndex(rects);
+        Integer[] by = new Integer[list.length];
+        for (int i = 0; i < by.length; i++) by[i] = i;
+        Arrays.sort(by, (a, b) -> a.equals(b) ? 0 : a == panel ? -1 : b == panel ? 1 : Float.compare(rects[b][1], rects[a][1]));
         T[] out = Arrays.copyOf(list, list.length);
-        System.arraycopy(list, 0, out, 1, index);
-        out[0] = list[index];
-        return out;
+        boolean same = true;
+        for (int i = 0; i < by.length; i++) { out[i] = list[by[i]]; same &= by[i] == i; }
+        return same ? list : out;
     }
 
     private static float width(float[] r) { return Math.max(0f, r[2] - r[0]); }

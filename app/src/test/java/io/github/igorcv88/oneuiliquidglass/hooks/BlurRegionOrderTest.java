@@ -11,7 +11,7 @@ public class BlurRegionOrderTest {
         return new float[]{radius, 1f, l, t, r, b, corner, corner, corner, corner, corner, corner, corner, corner};
     }
     private static float[][] ordered(float[]... list) {
-        return BlurRegionOrder.move(list, BlurRegionOrder.panelIndex(BlurRegionOrder.rects(list)));
+        return BlurRegionOrder.order(list, BlurRegionOrder.rects(list));
     }
     private final float[] panel = region(38, 0, 0, 0, 1440, 3120), other = region(32, 0, 0, 1858, 1440, 2848);
     private final float[] lower = region(12, 86.34f, 50, 654, 1390, 894), upper = region(12, 86.34f, 50, 390, 1390, 630);
@@ -27,11 +27,20 @@ public class BlurRegionOrderTest {
         assertArrayEquals("a card not drawn yet", new float[][]{panel, undrawn}, ordered(undrawn, panel));
     }
 
+    /** The group's second child was drawn over the first (28/12/2026 recording). */
+    @Test public void frontCardIsDrawnOverTheChildrenUnderIt() {
+        float[] front = region(12, 86, 50, 1854, 1390, 2094), second = region(12, 86, 50, 1928, 1390, 2168), third = region(12, 86, 50, 2190, 1390, 2430);
+        assertArrayEquals(new float[][]{panel, third, second, front}, ordered(front, second, panel, third));
+        assertArrayEquals(new float[][]{third, second, front}, ordered(second, front, third));
+        float[] tall = region(12, 86, 50, 1500, 1390, 2100);
+        assertArrayEquals("a tall front card is no panel", new float[][]{second, tall}, ordered(tall, second));
+    }
+
     @Test public void anyOtherListIsSentAsIs() {
-        float[][] right = {panel, lower, upper}, one = {panel}, cards = {lower, region(12, 0, 100, 0, 300, 2000)};
+        float[][] right = {panel, lower, upper}, one = {panel}, cards = {lower, upper};
         assertSame(right, ordered(right));
         assertSame(one, ordered(one));
-        assertSame("no region under all others", cards, ordered(cards));
+        assertSame("no panel, front card last", cards, ordered(cards));
         float[][] unknown = {lower, new float[]{1f, 2f}};
         assertSame("unknown format", unknown, ordered(unknown));
     }
