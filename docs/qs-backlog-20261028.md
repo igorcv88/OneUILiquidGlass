@@ -1,5 +1,13 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: segunda coleta no Galaxy (`e5a7b7a`, trace desligado)
+
+- **Parte válida (01 a 06 e 13), música tocando, contra `c0979cd` com trace:** tela inicial 59,8 → 48,6 % de CPU; notificações paradas 122 → 93 %, jank 7,7 → 1,7 %; ciclos da central 126 → 102 %, jank 20,0 → 16,8 %, P95 48 → 42 ms; ciclos das notificações 115 → 92 %, jank 26,9 → 14,1 %, P95 48 → 36 ms. O P99 não melhorou (81 e 89 ms). Correção e trace desligado mudaram juntos: a parcela de cada um não está separada, e o aparelho estava mais quente (SKIN 42 °C contra 37 °C).
+- ✅ **`GridReducer`:** `oulg-shadetone` de 11,1 para 3,7 % de um núcleo na tela inicial e de 10,3 para 2,5 % com a central parada; o trace não passa por essa redução.
+- **Parte inválida:** 07 a 12, 17 e 18 (limitação térmica: CPU máxima até 1,7 de 4,5 GHz, tela a 60 Hz) e 14 a 16 (tela apagada pelo botão de energia). A comparação com e sem música não existe ainda.
+- **Aberto: abrir e fechar.** Nos 20 % piores quadros da central (44 ms em média), 19 ms são espera da thread principal já ocupada antes do quadro e 10 ms são animação. O módulo soma ~0,6 ms por quadro com a central parada, mas em abertura há quadros com 32 a 47 ms de código do módulo e um `applyShade` de 27,5 ms, medidos com o aparelho limitado por calor; na coleta anterior, menos quente mas com trace, o maior `shade` foi 13 ms e o maior quadro, 35 ms. Falta o trace do Perfetto para atribuir o resto.
+- **Mídia, código da Samsung:** `WallpaperColors.fromBitmap` leva 21 a 28 % dos ciclos da SystemUI.
+
 ## Atualização — 29/12/2026: primeira coleta por função no Galaxy (`c0979cd`)
 
 - **Coleta "depois", sem "antes":** 13 cenários, simpleperf e `Perf`; módulo confirmado como `0.1.135-pr268+gc0979cd533`. Música tocando (SoundCloud) o tempo todo e **`debug.oulg.trace=1` ligado**. Não há comparação direta com a versão anterior, e o laudo original não registra o estado do trace.
