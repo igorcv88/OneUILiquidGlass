@@ -36,7 +36,12 @@
 - **Letra preta sem necessidade (captura de 29/12):** sobre céu azul, um único cartão com o branco a 1,94:1 trocou a letra de todos. Outra captura, a 2,04:1, ficou branca e foi aceita pelo dono.
   - 🔧 `ShadeInkPolicy.RESCUE` 2,0 → 1,7; `ShadeNeedDim` começa no mesmo ponto (0,78) e chega a tudo em 0,87. Páginas brancas (1,1 a 1,4:1) seguem com letra preta. A folga para manter a letra trocada passa de 0,25 para 0,35: com 0,25, a versão anterior já alternava entre aberturas em tons na fronteira (0,64–0,65), que o teste não cobria.
   - "Brilho de dois cartões somado" no grupo: não confirmado. O grupo recolhido mede 1,01–1,09× o painel; o minimizado, 1,07–1,11× em cima e embaixo, compatível com o escurecimento que faltava.
-- **☐ Sem prova física:** a segunda correção da linha; hora, data e ícones; o cartão claro demais; o novo limite da letra.
+- ✅ **Brilho dos cartões** (escurecimento igual ao do painel) aprovado pelo dono no Galaxy (29/12).
+- **Letra preta em pilha mista (vídeo e captura de 29/12):** três notificações sobre branco e duas sobre escuro abriram com letra preta em todas; ela sumia nas escuras, e o comando `FIELD_LIFT` do campo clareava esses cartões de cinza. Só voltou ao branco ao expandir o grupo.
+  - Causa (código, com as lumas do vídeo; sem log do aparelho): decidida do zero, essa pilha abre branca; a memória da abertura anterior (`ShadeInkMemory`, `holdable`) mantém o preto mesmo que ele falhe em alguns cartões. Os cartões a mais do grupo inverteram a conta.
+  - 🔧 `FIELD_LIFT` não é mais enviado: por decisão do dono, só a letra e o fundo do painel mudam, nunca o fundo do cartão.
+  - 🔧 Com o escurecimento do painel disponível, a letra preta só vale se ler em todas as notificações; senão, letra branca e painel escurecido desde a abertura. Com HDR na tela não há escurecimento e a regra anterior decide.
+- **☐ Sem prova física:** a segunda correção da linha; hora, data e ícones; o novo limite da letra.
 
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão
 

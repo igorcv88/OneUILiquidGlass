@@ -102,6 +102,7 @@ public final class ShadeNeedDimTest {
         String src = new String(Files.readAllBytes(Paths.get(
                 "src/main/java/io/github/igorcv88/oneuiliquidglass/hooks/HeadsUpHooks.java")), "UTF-8");
         assertFalse(src.contains("RegionalTone.FIELD_DIM"));
+        assertFalse("nor lifted under dark text", src.contains("RegionalTone.FIELD_LIFT"));
         assertTrue(src.contains("cardFill(fill, compBridge != null || cardRefracting, needDimCards)"));
         assertTrue("the compositor's srdim is not added on top", src.contains("!dimByNeed && panelDim && dim > 0f && opening != null"));
     }
