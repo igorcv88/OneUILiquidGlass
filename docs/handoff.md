@@ -41,6 +41,10 @@
   - Causa (código, com as lumas do vídeo; sem log do aparelho): decidida do zero, essa pilha abre branca; a memória da abertura anterior (`ShadeInkMemory`, `holdable`) mantém o preto mesmo que ele falhe em alguns cartões. Os cartões a mais do grupo inverteram a conta.
   - 🔧 `FIELD_LIFT` não é mais enviado: por decisão do dono, só a letra e o fundo do painel mudam, nunca o fundo do cartão.
   - 🔧 Com o escurecimento do painel disponível, a letra preta só vale se ler em todas as notificações; senão, letra branca e painel escurecido desde a abertura. Com HDR na tela não há escurecimento e a regra anterior decide.
+- **Pop-up embranquecido (captura de 29/12, Google Maps):** entre a barra de busca branca e os botões há ~80 px de mapa verde (218/247/227); dentro do cartão essa faixa sai cinza neutro (croma mediana 0).
+  - Causa (código mais conta com a fórmula do shader): `sf.hcneutral` tira a cor de todo tom claro e `sf.hclift` clareia o corpo. Com 1,0 e 0,35, o verde vira 249/249/249; com ambos em 0, fica igual. O vidro claro do APK (`lightglass`) não é desenhado na rota da lente: a 75 % de branco nada ficaria abaixo de 191, e o avatar atrás do vidro chega a 107.
+  - Decisão do dono: no pop-up muda a letra; o corpo não embranquece. 🔧 Padrões `sf.hclift` 0,30 → 0 e `sf.hcneutral` 0,75 → 0 (lente v0.71.0). Valores salvos vencem: quem os tem precisa restaurar os dois ajustes e reiniciar o userspace.
+  - Escurecimento do pop-up não implementado: sem captura que mostre a necessidade.
 - **☐ Sem prova física:** a segunda correção da linha; hora, data e ícones; o novo limite da letra.
 
 ## Continuidade prioritária — 28/12/2026: InstallerX, folha Miuix e blur do cartão

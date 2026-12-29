@@ -107,6 +107,7 @@ Sem música, sem limitação térmica, 8 ciclos por cenário. Os ganchos continu
 
 - ✅ **Cartão claro demais em cena mista (29/12):** cartão sem refração admitida não repetia o escurecimento do painel (1,41× mais claro na captura). Corrigido para todo cartão com região própria. ☐ Com HDR na tela não há escurecimento, por decisão anterior; brilho excessivo nesse caso segue sem medição.
 
+- 🔧 ☐ **Pop-up embranquecido (29/12):** `sf.hclift` e `sf.hcneutral` passam a 0 por padrão (lente v0.71.0); valores salvos continuam valendo.
 - 🔧 ☐ **Letra preta em pilha mista (29/12):** com o escurecimento do painel disponível, a letra preta só vale se ler em todas as notificações; senão, abre com letra branca e painel escurecido. O clareamento cinza do cartão sob letra preta foi removido.
 - 🔧 ☐ **Letra preta sem necessidade (29/12):** a troca de tinta passa de 2,0:1 para 1,7:1, e o escurecimento do painel começa no mesmo ponto.
 
