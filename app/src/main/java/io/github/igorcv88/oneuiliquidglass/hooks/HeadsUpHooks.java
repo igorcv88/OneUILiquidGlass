@@ -3379,6 +3379,8 @@ public final class HeadsUpHooks {
             panelEngaged = engaged;
             // Kept through an unlock under the open shade: the cards are still listed before the panel.
             if (!engaged) BlurRegionOrder.setActive(false);
+            // The blur can pass through 0 as the bar turns SHADE_LOCKED, with no card refreshed after it.
+            else if (Eligibility.locked(barState)) BlurRegionOrder.setActive(true);
             // Synchronous: the clock moves in the pull's first frame (round 12).
             io.github.igorcv88.oneuiliquidglass.clock.ClockHooks.onShadeOverLock(LockedShadeTone.clockFrozen(barState, panelEngaged));
             main.post(this::panelEngagedChanged);
