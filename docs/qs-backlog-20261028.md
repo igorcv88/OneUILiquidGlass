@@ -3,7 +3,7 @@
 ## Atualização — 29/12/2026: primeira coleta por função no Galaxy (`c0979cd`)
 
 - **Coleta "depois", sem "antes":** 13 cenários, simpleperf e `Perf`; módulo confirmado como `0.1.135-pr268+gc0979cd533`. Música tocando (SoundCloud) o tempo todo e **`debug.oulg.trace=1` ligado**. Não há comparação direta com a versão anterior, e o laudo original não registra o estado do trace.
-- ✅ **O laço de cor não aparece mais:** 0 linhas `QS_CENTRAL_CHROMA_ROUTE` em 15 s com a central parada; 0 a 30 redesenhos por abertura nos ciclos. Não prova que ele ocorria no travamento relatado.
+- ✅ **O laço de cor não aparece mais:** 0 linhas `QS_CENTRAL_CHROMA_ROUTE` em 15 s com a central parada sobre a tela inicial (sobre o Instagram, 1,8/s); 0 a 30 redesenhos por abertura nos ciclos. Não prova que ele ocorria no travamento relatado.
 - **Ainda não aprovado:** abrir e fechar a central com 20 % de jank, P95 48 ms, P99 81 ms; notificações com 27 %; SystemUI com 58–60 % de CPU na tela inicial.
 - **Trace, custo próprio do módulo:** `FrameTrace.describe` leva 8,2 dos 12,0 pontos de `State.onPreDraw` com a central parada; `ROW_FRAME` é a linha mais frequente nos ciclos (13 787 em 43 s). Só roda com o trace ligado.
 - **Mídia, código da Samsung:** quatro atualizações de mídia por segundo, e cada uma extrai de novo a paleta da mesma capa (`WallpaperColors.fromBitmap`: 16–19 % dos ciclos da SystemUI). Nenhum gancho do módulo está nesse caminho. A onda da barra de progresso é desenhada a cada quadro; é a candidata ao redesenho a ~120 fps com a central parada, sem prova.
