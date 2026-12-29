@@ -51,6 +51,27 @@ public final class Eligibility {
         return scaled || (fading && !(locked && waking));
     }
 
+    /**
+     * Whether a scaled row gives up its compositor region: a group's child drawn as a sliver under the
+     * collapsed group (0.92 x 1.0) and, outside the shade, any other row squeezed on one axis. A row
+     * scaled alike on both axes keeps it: the touch feedback (0.99) took the whole lens away, blur,
+     * refraction, body light and lit edge, for as long as the finger was down (28/12/2026 captures).
+     */
+    public static boolean suspendScaled(boolean groupChild, Integer surfaceBar, float sx, float sy) {
+        if (Math.abs(sx - 1f) <= 0.005f && Math.abs(sy - 1f) <= 0.005f) return false;
+        if (groupChild) return true;
+        return (surfaceBar == null || surfaceBar != BAR_SHADE) && Math.abs(sx - sy) > 0.005f;
+    }
+
+    /**
+     * Whether a card of the expanded shade takes its blur from the drawable. A heads-up over an app keeps
+     * the Samsung path; over the lock screen its card is already on the drawable, and changing path when
+     * the pull begins rebuilt the material under the finger.
+     */
+    public static boolean shadeDrawable(Integer surfaceBar, Boolean expanded, boolean headsUp, boolean overLock) {
+        return surfaceBar != null && surfaceBar == BAR_SHADE && Boolean.TRUE.equals(expanded) && (!headsUp || overLock);
+    }
+
     public static boolean locked(Integer state) {
         return state != null && (state == BAR_KEYGUARD || state == BAR_SHADE_LOCKED);
     }

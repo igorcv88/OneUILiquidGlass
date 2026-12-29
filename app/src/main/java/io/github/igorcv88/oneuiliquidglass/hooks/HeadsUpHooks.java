@@ -5741,12 +5741,11 @@ public final class HeadsUpHooks {
                 // compositor at a fractional, elliptical size that drops the corner tag (white behind
                 // groups over a white app). Such rows carry no region; the glass draws the sliver.
                 View sr = row.get();
-                // Only a child of a group: the shade scales every top-level row while it closes, and
-                // suspending those turned their region on and off frame by frame (device trace).
-                // Outside the unlocked shade (the lockscreen) the earlier rule stands: any scaled row.
+                // The shade scales every top-level row while it closes, and the lock screen the row under
+                // the finger: suspending those turned their region off and on (Eligibility.suspendScaled).
                 Integer sbar = surfaceBar();
-                boolean stacked = !pill && sr != null && (groupChild(sr) || sbar == null || sbar != Eligibility.BAR_SHADE)
-                        && (Math.abs(sr.getScaleX() - 1f) > 0.005f || Math.abs(sr.getScaleY() - 1f) > 0.005f);
+                boolean stacked = !pill && sr != null
+                        && Eligibility.suspendScaled(groupChild(sr), sbar, sr.getScaleX(), sr.getScaleY());
                 if (stacked != this.stacked) {
                     this.stacked = stacked;
                     Probe.log("ROW_STACKED", "viewId=" + Integer.toHexString(System.identityHashCode(v)) + " stacked=" + stacked);
@@ -5963,8 +5962,8 @@ public final class HeadsUpHooks {
             // Expanded shade, unlocked: the Samsung region ignored the card's fade (a ghost of every
             // card on a pull up); the drawable's region takes it. Heads-up cards keep the Samsung path.
             View r = row.get();
-            return t.shadeBlurPath == 1 && sb != null && sb == Eligibility.BAR_SHADE && Boolean.TRUE.equals(shadeExpanded)
-                    && r != null && !Boolean.TRUE.equals(Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp"));
+            return t.shadeBlurPath == 1 && r != null && Eligibility.shadeDrawable(sb, shadeExpanded,
+                    Boolean.TRUE.equals(Reflect.bool(r, "isHeadsUpState", "mIsHeadsUp")), shadeOverLock());
         }
         /**
          * Opt-in (debug.oulg.hublurpath=1): an unlocked heads-up with the compositor lens takes its

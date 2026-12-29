@@ -141,4 +141,23 @@ public final class EligibilityTest {
         assertTrue("pull-up fade long after wake", Eligibility.untagMotion(false, true, true, false));
         assertFalse("still", Eligibility.untagMotion(false, false, false, false));
     }
+
+    /** 28/12/2026: a touched lock-screen card (0.99 on both axes) lost its whole compositor lens. */
+    @Test public void touchedCardKeepsItsRegion() {
+        for (Integer bar : new Integer[]{Eligibility.BAR_KEYGUARD, Eligibility.BAR_SHADE_LOCKED, Eligibility.BAR_SHADE})
+            for (float s = 1f; s > 0.9f; s -= 0.001f) assertFalse(bar + " " + s, Eligibility.suspendScaled(false, bar, s, s));
+        assertTrue("group sliver", Eligibility.suspendScaled(true, Eligibility.BAR_KEYGUARD, 0.92f, 1f));
+        assertTrue("scaled group child", Eligibility.suspendScaled(true, Eligibility.BAR_SHADE, 0.92f, 0.92f));
+        assertTrue("squeezed row", Eligibility.suspendScaled(false, Eligibility.BAR_KEYGUARD, 0.92f, 1f));
+        assertFalse("shade closing", Eligibility.suspendScaled(false, Eligibility.BAR_SHADE, 0.92f, 1f));
+        assertFalse("child at rest", Eligibility.suspendScaled(true, Eligibility.BAR_KEYGUARD, 1f, 1f));
+    }
+
+    @Test public void arrivingCardKeepsItsBlurPathThroughThePull() {
+        assertTrue(Eligibility.shadeDrawable(Eligibility.BAR_SHADE, true, true, true));
+        assertFalse("over an app", Eligibility.shadeDrawable(Eligibility.BAR_SHADE, true, true, false));
+        assertTrue(Eligibility.shadeDrawable(Eligibility.BAR_SHADE, true, false, false));
+        assertFalse("closed", Eligibility.shadeDrawable(Eligibility.BAR_SHADE, false, false, false));
+        assertFalse(Eligibility.shadeDrawable(Eligibility.BAR_KEYGUARD, true, false, false));
+    }
 }
