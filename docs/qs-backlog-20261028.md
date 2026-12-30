@@ -1,5 +1,22 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: `DebugCallers` no Galaxy (`c3f0387`, lente v0.71.0)
+
+Quatro etapas na mesma execução, sem música, sem limitação térmica, 10 ciclos da central.
+
+| | antigo | novo | antigo | novo |
+|---|---|---|---|---|
+| P95 / P99 (ms) | 40 / 65 | 40 / 61 | 40 / 57 | 34 / 57 |
+| Média dos 20 % piores quadros (ms) | 38,8 | 34,4 | 37,0 | 30,8 |
+| CPU da SystemUI | 34,5 % | 30,3 % | 33,5 % | 31,9 % |
+
+- ✅ **`getCallers`:** de 5,9 % da thread principal para zero.
+- **Ganho pequeno:** a média dos piores quadros cai nas duas comparações; o P95 só em uma. Jank sem melhora (26 / 27 / 32 / 33 %).
+- **Imagem:** fotos paradas da central sem diferença visível entre as etapas. Não cobre a animação.
+- **Resto do módulo no perfil novo:** rotinas próprias e o que elas chamam, 14 %; ponte do LSPosed, 5 %, espalhada por mais de vinte ganchos, nenhum acima de 1 %.
+- **Leitura errada do perfil:** `reconcileCentralChroma` aparece com 8 % na primeira etapa, com a animação do painel abaixo de `QsBackdrop.ink`, que só lê um campo. É pilha trocada, não custo.
+- ☐ **Falta:** repetir módulo ativo / desativado / ativo com esta versão, para saber quanto da diferença de 57 a 65 contra 34 ms ainda existe.
+
 ## Atualização — 29/12/2026: custo por gancho na central (`1438bf8`)
 
 Quatro etapas, `debug.oulg.qsdeopt` 0 / normal / 0 / normal, com a pilha completa de cada amostra. Waze e Android Auto estavam rodando e houve mídia tocando em parte da coleta: os números absolutos não se comparam com os blocos abaixo.
@@ -10,7 +27,7 @@ Quatro etapas, `debug.oulg.qsdeopt` 0 / normal / 0 / normal, com a pilha complet
 - 🔧 **`DebugCallers`:** a SystemUI recebe texto vazio em `getCallers`; só a parte `caller=` dos logs muda. É um gancho num método do framework, restrito à SystemUI. `debug.oulg.callers=1` mantém o original.
 - 🔧 **`NotificationIconTreatment`:** a busca da entrada criava exceções para métodos que este firmware não tem (~0,9 %).
 - 🔧 **`ClockSettings.value`:** o texto da preferência era validado com `BigDecimal` a cada quadro da janela; agora só quando muda (~0,6 %).
-- ☐ **Falta:** medir `DebugCallers` no Galaxy (antigo / novo / antigo / novo). O resto do custo está espalhado: ponte do LSPosed nos ganchos de desenho do Canvas e do Compose, e os `onPreDraw`.
+- ✅ `DebugCallers` medido: bloco acima. O resto do custo está espalhado: ponte do LSPosed nos ganchos de desenho do Canvas e do Compose, e os `onPreDraw`.
 
 ## Atualização — 29/12/2026: módulo ativo, desativado no LSPosed e ativo (`1438bf8`)
 
