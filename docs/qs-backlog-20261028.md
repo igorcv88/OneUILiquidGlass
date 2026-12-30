@@ -1,5 +1,21 @@
 # Pendências OneUILiquidGlass, a partir do main pós-PR #83
 
+## Atualização — 29/12/2026: módulo ativo, desativado e ativo com as correções (`c3f0387`)
+
+Mesmo coletor do bloco de `1438bf8`: sem música, sem limitação térmica, 10 ciclos, SystemUI reiniciada antes de cada etapa.
+
+| | ativo | desativado | ativo |
+|---|---|---|---|
+| Central, ciclos: P95 / P99 (ms) | 38 / 61 | **28 / 48** | 36 / 65 |
+| Central, média dos 20 % piores quadros (ms) | 32,1 | **21,6** | 34,0 |
+| Notificações, ciclos: P95 / P99 (ms) | 18 / 24 | **14 / 18** | 14 / 17 |
+| Tela inicial, tudo fechado: CPU da SystemUI | 4,8 % | 0,1 % | 4,5 % |
+
+- ✅ **Diferença do módulo no P95:** central de 23 a 31 para 8 a 10 ms; notificações de 7 a 10 para 0 a 4 ms. Entre as duas coletas também entraram o #267 e a lente v0.71.0, e as condições do aparelho variam: a redução não é toda atribuível às correções.
+- ☐ **Não é 1:1.** A central ainda tem 8 a 10 ms a mais no P95 e a tela inicial, 4,5 pontos de CPU (captura de 8 Hz).
+- **Onde está o resto (perfil de `c3f0387`):** `onPreDraw` do módulo, 3,4 % da thread principal, em quatro rotinas (`HeadsUpHooks$State` 1,2 %, `QuickSettingsEdgeLight` 0,9 %, `NotificationCompactIconHooks` 0,6 %, relógio 0,6 %); gancho global de `ComposableLambdaImpl.invoke`, 1,0 %, o maior individual; o resto, abaixo de 0,6 % cada.
+- **Próximos candidatos, em PR separado:** não executar as rotinas das notificações quando só a central está visível; restringir o gancho de `ComposableLambdaImpl.invoke` aos blocos dos botões. Ambos mexem em quando o visual é aplicado e precisam de validação visual.
+
 ## Atualização — 29/12/2026: `DebugCallers` no Galaxy (`c3f0387`, lente v0.71.0)
 
 Quatro etapas na mesma execução, sem música, sem limitação térmica, 10 ciclos da central.
@@ -15,7 +31,7 @@ Quatro etapas na mesma execução, sem música, sem limitação térmica, 10 cic
 - **Imagem:** fotos paradas da central sem diferença visível entre as etapas. Não cobre a animação.
 - **Resto do módulo no perfil novo:** rotinas próprias e o que elas chamam, 14 %; ponte do LSPosed, 5 %, espalhada por mais de vinte ganchos, nenhum acima de 1 %.
 - **Leitura errada do perfil:** `reconcileCentralChroma` aparece com 8 % na primeira etapa, com a animação do painel abaixo de `QsBackdrop.ink`, que só lê um campo. É pilha trocada, não custo.
-- ☐ **Falta:** repetir módulo ativo / desativado / ativo com esta versão, para saber quanto da diferença de 57 a 65 contra 34 ms ainda existe.
+- ✅ Repetição com o módulo desativado: bloco acima.
 
 ## Atualização — 29/12/2026: custo por gancho na central (`1438bf8`)
 
